@@ -1303,7 +1303,7 @@ private struct FocusModeSettings: View {
             .font(.system(size: 11))
             .foregroundStyle(Color.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
-        Text("Runs your shortcut “Focus School” (Set Focus: School on) when a focus category starts and “Focus Off” for everything else, including when you stop. With Share across devices on, your iPhone and iPad follow. A mode you set yourself stays until a switch wants a different one.")
+        Text("Runs your shortcut “Focus School” (Set Focus: School on) when a focus category or Class starts and “Focus Off” for everything else, including when you stop. With Share across devices on, your iPhone and iPad follow. A mode you set yourself stays until a switch wants a different one.")
             .font(.system(size: 11))
             .foregroundStyle(Color.secondaryText)
             .fixedSize(horizontal: false, vertical: true)

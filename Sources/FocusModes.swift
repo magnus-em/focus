@@ -12,7 +12,7 @@ final class FocusModes: ObservableObject {
     static let shared = FocusModes()
 
     /// The user kept only School and Do Not Disturb (11/15): School while a
-    /// focus category runs, off for everything else.
+    /// focus category or Class runs, off for everything else.
     static let modes = ["School", "Off"]
     private static let mapKey = "focusModeMap"
     static let enabledKey = "focusModesOn"
@@ -37,6 +37,7 @@ final class FocusModes: ObservableObject {
     func mode(for category: String) -> String {
         if let m = (UserDefaults.standard.dictionary(forKey: Self.mapKey) as? [String: String])?[category],
            m.isEmpty || Self.modes.contains(m) { return m }
+        if category == "Class" { return "School" }
         return category == "Break" || FocusCategories.isLife(category) ? "Off" : "School"
     }
 
