@@ -280,3 +280,8 @@ Connected the unfinished daily experience form to Mac Health → Adderall, inclu
 - First real correction minutes after install (a Gemini chat read as Leisure during SWE → CPSC 3231) showed the teach scope was too wide: it also taught the block's other Leisure windows (a YouTube video, Gemini's home page). Fixed in `6bfc9fa` (spread only when the window named the block; chat home titles generic); the three wrong entries were removed from `screenMemory`/`screenCourseMemory` by hand.
 - Design review (separate agent): round 1 popover 72, Insights 74; fixes applied in `9191cbf`/`6bfc9fa`. Menu contents and the ⌃⌥⌘' panel weren't screenshotted (gallery windows take no clicks).
 - First accuracy numbers, 11/8–11/14: read right 78–79% (bar 90%), no label 10% (bar 5%), 5 of 29 auto-switches undone (bar 1 in 10).
+
+## 2026-11-15 — Codex: temporary YouTube recommendation blocks
+
+- Chrome extension 1.7.0 adds **Block all recommendations** at the top of YouTube focus. Choose 30 minutes, 1 hour, during focus blocks, or until turned off. The override hides Home, related videos and end-screen suggestions, suspends manual/AI feed filtering and preserves the saved settings. Timed blocks use a local deadline and Chrome alarm.
+- All 15 extension logic tests passed. An isolated headless Chrome fixture exercised the popup, Home, related and end screens, search, Subscriptions and restoration on open pages. Light/dark review scored 93/100 for each. The live extension needs a reload and open YouTube pages need a refresh.

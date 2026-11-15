@@ -29,6 +29,7 @@ const YOUTUBE_DEFAULT = { mode: 'focus', hideHome: true, hideRelated: true, hide
 const $ = (id) => document.getElementById(id);
 let dark = DARK_DEFAULT;
 let youtube = YOUTUBE_DEFAULT;
+let youtubeRequest = 0;
 
 async function saveDark(patch) {
   dark = { ...dark, ...patch };
@@ -120,28 +121,37 @@ async function showDark() {
 showDark();
 
 async function saveYouTube(patch) {
+  const request = ++youtubeRequest;
   youtube = { ...youtube, ...patch };
   const result = await chrome.runtime.sendMessage({ type: 'setYouTube', settings: youtube });
-  renderYouTube(result?.active);
+  if (request === youtubeRequest) renderYouTube(result?.active, result?.blocked);
 }
 
-function renderYouTube(active = false) {
+function renderYouTube(active = false, blocked = false) {
+  const block = youtube.blockRecommendations;
+  const timed = typeof block === 'number' && block > Date.now();
+  const until = $('youtubeBlockUntil');
+  until.hidden = !timed;
+  if (timed) until.textContent = 'Until ' + new Date(block).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  $('youtubeBlock').value = timed ? 'until' : ['focus', 'always'].includes(block) ? block : 'off';
+  $('youtubeBlock').disabled = false;
   for (const button of $('youtubeMode').children) {
     const selected = button.dataset.mode === youtube.mode;
     button.classList.toggle('on', selected);
     button.setAttribute('aria-pressed', String(selected));
   }
   const summary = youtube.mode === 'off' ? 'Off' : youtube.mode === 'always' ? 'Always on' : active ? 'Active now' : 'During focus';
-  $('youtubeSummary').textContent = summary;
-  $('youtubeWhen').textContent = youtube.mode === 'off' ? 'YouTube is unchanged'
+  $('youtubeSummary').textContent = blocked ? 'Recommendations hidden' : summary;
+  $('youtubeWhen').textContent = youtube.mode === 'off' ? 'Distraction controls are off'
     : youtube.mode === 'always' ? 'Distractions stay hidden even when Focus is idle'
-      : active ? 'Recommendations are hidden for this focus block' : 'Turns on with your next focus block';
+      : active ? 'On for this focus block' : 'Turns on with your next focus block';
   for (const button of $('youtubeFilter').children) {
     const selected = button.dataset.filter === youtube.filter;
     button.classList.toggle('on', selected);
     button.setAttribute('aria-pressed', String(selected));
   }
-  $('youtubeFilterWhen').textContent = youtube.filter === 'off' ? 'Home and related videos are YouTube\u2019s full picks'
+  $('youtubeFilterWhen').textContent = blocked ? 'Your feed choice resumes when the recommendation block ends.'
+    : youtube.filter === 'off' ? 'No per-video filtering'
     : youtube.filter === 'manual' ? 'YouTube\u2019s full picks. Hover a video to hide it; Focus logs what you hide'
       : 'AI keeps only videos worth your time: no politics, news or drama' + (youtube.filter === 'focus' ? ', during focus' : '');
   $('youtubeSettings').classList.toggle('disabled', youtube.mode === 'off');
@@ -152,14 +162,22 @@ function renderYouTube(active = false) {
 }
 
 async function showYouTube() {
+  const request = ++youtubeRequest;
   const [stored, state] = await Promise.all([
     chrome.storage.local.get('youtubeFocus'),
     chrome.runtime.sendMessage({ type: 'youtubeState' }).catch(() => null),
   ]);
-  youtube = { ...YOUTUBE_DEFAULT, ...(stored.youtubeFocus || state?.settings) };
-  renderYouTube(!!state?.active);
+  if (request !== youtubeRequest) return;
+  youtube = { ...YOUTUBE_DEFAULT, ...(state?.settings || stored.youtubeFocus) };
+  renderYouTube(!!state?.active, !!state?.blocked);
 }
 
+$('youtubeBlock').onchange = () => {
+  const value = $('youtubeBlock').value;
+  if (value === 'until') return;
+  const blockRecommendations = value === '30' || value === '60' ? Date.now() + Number(value) * 60_000 : value;
+  saveYouTube({ blockRecommendations });
+};
 for (const button of $('youtubeMode').children) button.onclick = () => saveYouTube({ mode: button.dataset.mode });
 for (const button of $('youtubeFilter').children) button.onclick = () => saveYouTube({ filter: button.dataset.filter });
 for (const input of document.querySelectorAll('[data-youtube]')) {
@@ -170,12 +188,14 @@ showYouTube();
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.dark || changes.darkNight || changes.darkSites)) showDark();
   if (area === 'local' && changes.youtubeFocus) showYouTube();
+  if (area === 'session' && (changes.youtubeRecommendationsBlocked || changes.youtubeFocusActive)) showYouTube();
 });
 chrome.runtime.onMessage.addListener((message) => {
   if (message?.type === 'darkStatusChanged') showDark();
   if (message?.type === 'youtubeFocusChanged') {
     youtube = { ...YOUTUBE_DEFAULT, ...message.settings };
-    renderYouTube(!!message.active);
+    ++youtubeRequest;
+    renderYouTube(!!message.active, !!message.blocked);
   }
 });
 

@@ -28,10 +28,10 @@ const shots = path.resolve(root, '../.shots/youtube-focus');
           } : null,
           onMessage: { addListener: (listener) => runtimeListeners.push(listener) },
         },
-        storage: { onChanged: { addListener: (listener) => storageListeners.push(listener) } },
+        storage: { local: { get: async () => ({}) }, onChanged: { addListener: (listener) => storageListeners.push(listener) } },
       };
-      window.sendYouTube = (settings, active = true) => {
-        for (const listener of runtimeListeners) listener({ type: 'youtubeFocusChanged', settings, active });
+      window.sendYouTube = (settings, active = true, blocked = false, filter = false) => {
+        for (const listener of runtimeListeners) listener({ type: 'youtubeFocusChanged', settings, active, blocked, filter });
       };
     });
     await page.route('https://www.youtube.com/**', (route) => route.fulfill({
@@ -47,6 +47,22 @@ const shots = path.resolve(root, '../.shots/youtube-focus');
     await page.screenshot({ path: path.join(shots, 'youtube-home.png') });
 
     await page.evaluate(() => {
+      window.usual = { mode: 'off', hideHome: false, hideRelated: false, hideEndScreens: false, hideComments: true, filter: 'manual' };
+      sendYouTube(usual, false, false, true);
+    });
+    await page.locator('ytd-rich-grid-renderer').waitFor({ state: 'visible' });
+    await page.evaluate(() => sendYouTube(usual, false, true));
+    await page.locator('ytd-rich-grid-renderer').waitFor({ state: 'hidden' });
+    await page.locator('#focus-youtube-home-message').waitFor({ state: 'visible' });
+    for (const url of ['/results?search_query=lectures', '/feed/subscriptions']) {
+      await page.evaluate((url) => {
+        history.pushState({}, '', url);
+        window.dispatchEvent(new Event('yt-navigate-finish'));
+      }, url);
+      await page.locator('ytd-rich-grid-renderer').waitFor({ state: 'visible' });
+    }
+
+    await page.evaluate(() => {
       history.pushState({}, '', '/watch?v=lesson');
       document.body.innerHTML = '<header style="height:56px;border-bottom:1px solid #ddd"></header><main><video></video><button class="ytp-autonav-toggle-button" aria-checked="true">Autoplay</button><div class="ytp-ce-element">End suggestion</div><ytd-comments id="comments">Useful comments</ytd-comments></main><aside id="related">Related videos</aside>';
       document.querySelector('.ytp-autonav-toggle-button').onclick = (event) => event.currentTarget.setAttribute('aria-checked', 'false');
@@ -56,6 +72,12 @@ const shots = path.resolve(root, '../.shots/youtube-focus');
     assert.equal(await page.locator('#related').evaluate((element) => getComputedStyle(element).display), 'none');
     assert.equal(await page.locator('.ytp-ce-element').evaluate((element) => getComputedStyle(element).display), 'none');
     assert.notEqual(await page.locator('#comments').evaluate((element) => getComputedStyle(element).display), 'none');
+    await page.locator('video').waitFor({ state: 'attached' });
+    await page.evaluate(() => sendYouTube(usual, false, false, true));
+    await page.locator('#related').waitFor({ state: 'visible' });
+    await page.locator('.ytp-ce-element').waitFor({ state: 'visible' });
+    await page.evaluate(() => sendYouTube({ ...usual, mode: 'focus', disableAutoplay: true }, true));
+    await page.waitForFunction(() => document.querySelector('.ytp-autonav-toggle-button').getAttribute('aria-checked') === 'false');
     assert.equal(await page.locator('.ytp-autonav-toggle-button').getAttribute('aria-checked'), 'false');
 
     await page.evaluate(() => sendYouTube({ mode: 'focus', hideHome: true, hideRelated: true, hideShorts: true,
@@ -82,7 +104,7 @@ const shots = path.resolve(root, '../.shots/youtube-focus');
 
     const popup = await browser.newPage({ viewport: { width: 360, height: 720 } });
     await popup.addInitScript(() => {
-      const youtubeFocus = { mode: 'focus', hideHome: true, hideRelated: true, hideShorts: true,
+      let youtubeFocus = { mode: 'focus', hideHome: true, hideRelated: true, hideShorts: true,
         hideEndScreens: true, disableAutoplay: true, hideComments: false };
       const noOpEvent = { addListener() {} };
       window.chrome = {
@@ -90,7 +112,10 @@ const shots = path.resolve(root, '../.shots/youtube-focus');
           sendMessage: async (message) => {
             if (message.type === 'popup') return { state: { connected: true, blocking: true, isFocus: true, label: 'AI', todayBlocked: 4, domains: [] }, pending: 0 };
             if (message.type === 'youtubeState') return { settings: youtubeFocus, active: true };
-            if (message.type === 'setYouTube') return { settings: message.settings, active: true };
+            if (message.type === 'setYouTube') {
+              youtubeFocus = message.settings;
+              return { settings: youtubeFocus, active: true, blocked: youtubeFocus.blockRecommendations !== 'off' };
+            }
             return { ok: true };
           },
           onMessage: noOpEvent,
@@ -100,6 +125,7 @@ const shots = path.resolve(root, '../.shots/youtube-focus');
           onChanged: noOpEvent,
         },
         tabs: { query: async () => [], sendMessage: async () => null },
+        commands: { getAll: async () => [] },
       };
     });
     const popupHTML = fs.readFileSync(path.join(root, 'popup.html'), 'utf8').replace('<script src="popup.js"></script>', '');
@@ -112,6 +138,16 @@ const shots = path.resolve(root, '../.shots/youtube-focus');
     await popup.screenshot({ path: path.join(shots, 'popup.png'), fullPage: true });
     assert.equal(await popup.locator('[data-youtube="hideComments"]').isChecked(), false);
     assert.equal(await popup.locator('[data-mode="focus"]').getAttribute('aria-pressed'), 'true');
+    await popup.getByLabel('Block all recommendations').selectOption('30');
+    await popup.waitForFunction(() => document.querySelector('#youtubeBlock').value === 'until');
+    assert.equal(await popup.locator('#youtubeSummary').textContent(), 'Recommendations hidden');
+    for (const colorScheme of ['light', 'dark']) {
+      await popup.emulateMedia({ colorScheme });
+      await popup.locator('#youtubeBlock').scrollIntoViewIfNeeded();
+      await popup.screenshot({ path: path.join(shots, 'recommendation-block-' + colorScheme + '.png') });
+    }
+    await popup.getByLabel('Block all recommendations').selectOption('off');
+    await popup.waitForFunction(() => document.querySelector('#youtubeSummary').textContent === 'Active now');
 
     console.log('PASS YouTube home, watch, Shorts, inactive restoration, and popup settings UI.');
   } finally {

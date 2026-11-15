@@ -15,6 +15,7 @@
   const attributes = ['hideHome', 'hideRelated', 'hideShorts', 'hideEndScreens', 'hideComments'];
   let settings = DEFAULT;
   let active = false;
+  let blocked = false;
   let filterActive = false;
   let timers = [];
 
@@ -26,13 +27,13 @@
   }
 
   function ensureHomeMessage() {
-    if (!active || !settings.hideHome || page() !== 'home' || filtering()) return;
+    if (!(blocked || (active && settings.hideHome)) || page() !== 'home' || filtering()) return;
     const host = document.querySelector('ytd-browse[page-subtype="home"], ytd-browse[browse-id="FEwhat_to_watch"], ytm-browse');
     if (!host || host.querySelector('#focus-youtube-home-message')) return;
     const message = document.createElement('div');
     message.id = 'focus-youtube-home-message';
     message.setAttribute('role', 'status');
-    message.innerHTML = '<strong>Choose what to watch</strong><p>Recommendations are hidden while Focus is running. Search above, open Subscriptions, or use a saved link.</p><a href="/feed/subscriptions">Open Subscriptions</a>';
+    message.innerHTML = '<strong>Recommendations are hidden</strong><p>Search for a video, open Subscriptions, or use a saved link.</p><a href="/feed/subscriptions">Open Subscriptions</a>';
     host.append(message);
   }
 
@@ -451,9 +452,12 @@
       }
       judgedBy = settings.filter;
     }
-    root.toggleAttribute('data-focus-youtube-active', active && settings.mode !== 'off');
+    root.toggleAttribute('data-focus-youtube-active', active || blocked);
     root.setAttribute('data-focus-youtube-page', page());
-    for (const key of attributes) root.toggleAttribute(`data-focus-youtube-${key.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())}`, !!settings[key]);
+    for (const key of attributes) {
+      const hide = (active && settings[key]) || (blocked && ['hideHome', 'hideRelated', 'hideEndScreens'].includes(key));
+      root.toggleAttribute(`data-focus-youtube-${key.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())}`, !!hide);
+    }
     ensureHomeMessage();
     ensureShortsBlock();
     turnOffAutoplay();
@@ -466,28 +470,36 @@
     timers = [0, 100, 500, 1500, 4000].map((delay) => setTimeout(render, delay));
   }
 
+  function applyState(state) {
+    receivedUpdate = true;
+    settings = { ...DEFAULT, ...state.settings };
+    active = !!state.active;
+    blocked = !!state.blocked;
+    filterActive = !!state.filter && !blocked;
+    if (!filterActive) queued.clear();
+    schedule();
+  }
+  let receivedUpdate = false;
   globalThis.focusRuntime.listen((message) => {
     if (message?.type !== 'youtubeFocusChanged') return;
-    settings = { ...DEFAULT, ...message.settings };
-    active = !!message.active;
-    filterActive = !!message.filter;
-    schedule();
-  });
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== 'local' || !changes.youtubeFocus) return;
-    settings = { ...DEFAULT, ...(changes.youtubeFocus.newValue || {}) };
-    schedule();
+    applyState(message);
   });
   for (const event of ['DOMContentLoaded', 'load', 'popstate', 'yt-navigate-finish', 'yt-page-data-updated']) {
     window.addEventListener(event, schedule);
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(); });
 
+  // The local block can hide the feed before the Mac answers a fresh timer-state request.
+  chrome.storage.local.get('youtubeFocus').then(({ youtubeFocus }) => {
+    if (receivedUpdate) return;
+    const block = youtubeFocus?.blockRecommendations;
+    if (block === 'always' || (typeof block === 'number' && block > Date.now())) {
+      blocked = true;
+      render();
+    }
+  });
   send({ type: 'youtubeState' }).then((state) => {
-    settings = { ...DEFAULT, ...state?.settings };
-    active = !!state?.active;
-    filterActive = !!state?.filter;
-    schedule();
+    if (state && !receivedUpdate) applyState(state);
   }).catch(() => schedule());
   schedule();
 })();

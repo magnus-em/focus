@@ -25,6 +25,17 @@
   <details class="feature youtube" id="youtube">
     <summary><span>YouTube focus</span><span class="summaryValue" id="youtubeSummary">During focus</span></summary>
     <div class="featureBody">
+      <label class="blockRecommendations" for="youtubeBlock">Block all recommendations</label>
+      <select id="youtubeBlock" aria-describedby="youtubeBlockWhen" disabled>
+        <option value="off">Use my usual feed</option>
+        <option value="30">For 30 minutes</option>
+        <option value="60">For 1 hour</option>
+        <option value="focus">During focus blocks</option>
+        <option value="always">Until I turn it off</option>
+        <option value="until" id="youtubeBlockUntil" hidden></option>
+      </select>
+      <div class="muted" id="youtubeBlockWhen">Hides Home, related videos and end-screen suggestions.</div>
+      <h3 class="subhead">Distraction controls</h3>
       <div class="seg three" id="youtubeMode" role="group" aria-label="YouTube focus mode">
         <button data-mode="off">Off</button><button data-mode="focus">During focus</button><button data-mode="always">Always</button>
       </div>

@@ -24,6 +24,7 @@ html[data-focus-youtube-active][data-focus-youtube-hide-shorts] ytm-pivot-bar-it
 
 html[data-focus-youtube-active][data-focus-youtube-hide-end-screens] .ytp-ce-element,
 html[data-focus-youtube-active][data-focus-youtube-hide-end-screens] .ytp-endscreen-content,
+html[data-focus-youtube-active][data-focus-youtube-hide-end-screens] .ytp-pause-overlay,
 html[data-focus-youtube-active][data-focus-youtube-hide-end-screens] .ytp-autonav-endscreen-upnext-container,
 html[data-focus-youtube-active][data-focus-youtube-hide-end-screens] .ytp-suggestion-set {
   display: none !important;

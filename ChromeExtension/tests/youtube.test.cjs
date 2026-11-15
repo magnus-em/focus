@@ -10,6 +10,8 @@ function worker() {
   const local = { dark: { mode: 'off', from: 1140, to: 420, brightness: 100, contrast: 100 } };
   const session = {};
   const sent = [];
+  const alarms = new Map();
+  let onAlarm;
   const tabs = [
     { id: 7, url: 'https://www.youtube.com/' },
     { id: 8, url: 'https://m.youtube.com/watch?v=lesson' },
@@ -47,13 +49,18 @@ function worker() {
       declarativeNetRequest: { getDynamicRules: async () => [], updateDynamicRules: async () => {} },
       windows: { onFocusChanged: event() },
       idle: { setDetectionInterval() {}, onStateChanged: event() },
-      alarms: { get: (_name, reply) => reply ? reply(null) : Promise.resolve(null), create: async () => {}, clear: async () => {}, onAlarm: event() },
+      alarms: {
+        get: (_name, reply) => reply ? reply(null) : Promise.resolve(null),
+        create: async (name, alarm) => alarms.set(name, alarm),
+        clear: async (name) => alarms.delete(name),
+        onAlarm: { addListener: (listener) => { onAlarm = listener; } },
+      },
       webNavigation: { onBeforeNavigate: event() },
     },
   });
   context.importScripts = (file) => vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(root, 'background.js'), 'utf8'), context);
-  return { local, session, sent, run: (source) => vm.runInContext(source, context) };
+  return { local, session, sent, alarms, onAlarm, run: (source) => vm.runInContext(source, context) };
 }
 
 test('YouTube settings use focus-safe defaults and ignore malformed values', () => {
@@ -68,6 +75,7 @@ test('YouTube settings use focus-safe defaults and ignore malformed values', () 
     disableAutoplay: true,
     hideComments: true,
     filter: 'manual',
+    blockRecommendations: 'off',
   });
   assert.equal(w.run("normalizeYouTube({filter:'focus'}).filter"), 'focus');
   assert.equal(w.run("normalizeYouTube({filter:'sometimes'}).filter"), 'manual');
@@ -108,4 +116,31 @@ test('manifest installs the YouTube guard at document start', () => {
   assert.deepEqual(script.matches, ['*://www.youtube.com/*', '*://m.youtube.com/*']);
   assert.deepEqual(script.css, ['youtube.css']);
   assert.equal(script.run_at, 'document_start');
+});
+
+test('a timed block takes priority while idle and restores the saved feed on expiry', async () => {
+  const w = worker();
+  const until = Date.now() + 1_800_000;
+  const result = await w.run(`setYouTube({mode:'off', filter:'always', hideHome:false, blockRecommendations:${until}})`);
+  assert.equal(result.blocked, true);
+  assert.equal(result.active, false);
+  assert.equal(result.filter, false);
+  assert.equal(w.alarms.get('youtubeBlockEnd').when, until);
+  w.local.youtubeFocus.blockRecommendations = Date.now() - 1;
+  await w.onAlarm({ name: 'youtubeBlockEnd' });
+  assert.deepEqual(w.sent.slice(-2).map(({ message }) => [message.blocked, message.filter]), [[false, true], [false, true]]);
+  assert.equal(w.local.youtubeFocus.hideHome, false);
+  assert.equal(w.local.youtubeFocus.filter, 'always');
+});
+
+test('the focus-only block yields to the manual feed outside focus and can be cancelled', async () => {
+  const w = worker();
+  await w.run("setYouTube({mode:'off', filter:'manual', blockRecommendations:'focus'})");
+  for (const focusing of [true, false]) {
+    const result = await w.run(`syncYouTube({isFocus:${focusing}})`);
+    assert.equal(result.blocked, focusing);
+    assert.equal(result.filter, !focusing);
+  }
+  assert.equal((await w.run("setYouTube({blockRecommendations:'always'})")).blocked, true);
+  assert.equal((await w.run("setYouTube({blockRecommendations:'off'})")).filter, true);
 });

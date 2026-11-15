@@ -22,6 +22,7 @@ const YOUTUBE_DEFAULT = {
   disableAutoplay: true,
   hideComments: false,
   filter: 'manual',
+  blockRecommendations: 'off',
 };
 
 const local = chrome.storage.local;
@@ -126,9 +127,11 @@ function isBlocked(url, state) {
 function normalizeYouTube(value = {}) {
   const mode = ['off', 'focus', 'always'].includes(value.mode) ? value.mode : YOUTUBE_DEFAULT.mode;
   const filter = ['off', 'manual', 'focus', 'always'].includes(value.filter) ? value.filter : YOUTUBE_DEFAULT.filter;
-  const result = { ...YOUTUBE_DEFAULT, mode, filter };
-  for (const key of Object.keys(YOUTUBE_DEFAULT).filter((key) => key !== 'mode' && key !== 'filter')) {
-    if (typeof value[key] === 'boolean') result[key] = value[key];
+  const block = value.blockRecommendations;
+  const blockRecommendations = block === 'focus' || block === 'always' || (Number.isSafeInteger(block) && block > Date.now()) ? block : 'off';
+  const result = { ...YOUTUBE_DEFAULT, mode, filter, blockRecommendations };
+  for (const key of Object.keys(YOUTUBE_DEFAULT)) {
+    if (typeof YOUTUBE_DEFAULT[key] === 'boolean' && typeof value[key] === 'boolean') result[key] = value[key];
   }
   return result;
 }
@@ -149,17 +152,20 @@ async function syncYouTube(state, force = false) {
   const stored = await local.get('youtubeFocus');
   const settings = normalizeYouTube(stored.youtubeFocus);
   const active = isYouTubeActive(settings, state);
-  const filter = isYouTubeFilterActive(settings, state);
-  const old = await session.get(['youtubeFocusActive', 'youtubeFilterActive']);
-  const changed = old.youtubeFocusActive !== active || old.youtubeFilterActive !== filter;
-  if (changed) await session.set({ youtubeFocusActive: active, youtubeFilterActive: filter });
+  const block = settings.blockRecommendations;
+  const blocked = typeof block === 'number' || isYouTubeActive({ mode: block }, state);
+  const filter = !blocked && isYouTubeFilterActive(settings, state);
+  const old = await session.get(['youtubeFocusActive', 'youtubeFilterActive', 'youtubeRecommendationsBlocked']);
+  const changed = old.youtubeFocusActive !== active || old.youtubeFilterActive !== filter || old.youtubeRecommendationsBlocked !== blocked;
+  if (changed) await session.set({ youtubeFocusActive: active, youtubeFilterActive: filter, youtubeRecommendationsBlocked: blocked });
+  const result = { settings, active, filter, blocked };
   if (force || changed) {
     const tabs = await chrome.tabs.query({ url: ['*://www.youtube.com/*', '*://m.youtube.com/*'] });
     await Promise.all(tabs.map((tab) => chrome.tabs.sendMessage(tab.id, {
-      type: 'youtubeFocusChanged', settings, active, filter,
+      type: 'youtubeFocusChanged', ...result,
     }).catch(() => {})));
   }
-  return { settings, active, filter };
+  return result;
 }
 
 // The app labels each video (its cache, the user's channel rules, then the
@@ -221,6 +227,11 @@ switchToHidingByHand().catch(() => {});
 async function setYouTube(value) {
   const settings = normalizeYouTube(value);
   await local.set({ youtubeFocus: settings });
+  if (typeof settings.blockRecommendations === 'number') {
+    await chrome.alarms.create('youtubeBlockEnd', { when: settings.blockRecommendations });
+  } else {
+    await chrome.alarms.clear('youtubeBlockEnd');
+  }
   const stored = await session.get('state');
   return syncYouTube(stored.state, true);
 }
@@ -1051,6 +1062,11 @@ function ensureAlarm() {
 chrome.runtime.onInstalled.addListener(() => { ensureAlarm(); ensureMenus(); refreshState(true); });
 chrome.runtime.onStartup.addListener(() => { ensureAlarm(); refreshState(true); });
 chrome.alarms.onAlarm.addListener(async (a) => {
+  if (a.name === 'youtubeBlockEnd') {
+    const { state } = await session.get('state');
+    await syncYouTube(state);
+    return;
+  }
   if (a.name === 'darkBoundary') { await syncDark(); return; }
   if (a.name !== 'tick') return;
   watchDark();

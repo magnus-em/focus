@@ -35,6 +35,7 @@ Last touched: 2026-11-14 (Claude: Wrong?, course on every reading, reading accur
 
 ## YouTube focus — 10/21 (Codex)
 
+- Pending activation (11/15): reload Focus Blocker 1.7.0 in Chrome and refresh existing YouTube tabs. Check the new **Block all recommendations** control on the live site. The hidden browser fixture covered Home, watch, Search, Subscriptions and the popup.
 - Extension 1.2.0 adds Off/During focus/Always controls. During focus follows the app's explicit `isFocus` state, not every running life category. Defaults hide Home recommendations, related videos, Shorts, end-screen suggestions and autoplay; comments remain visible unless selected. Search, Subscriptions, playlists, direct videos and player controls stay available.
 - Node logic suite and hidden Chrome Home/watch/Shorts/popup fixture pass; screenshots `.shots/youtube-focus`. Extension-only change: reload Focus Blocker at chrome://extensions, then refresh existing YouTube tabs. Live youtube.com structure still needs a real-use smoke check after reload because the automated fixture is intentionally local.
 
