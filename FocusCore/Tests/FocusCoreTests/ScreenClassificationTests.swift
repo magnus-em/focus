@@ -599,4 +599,16 @@ final class SocialFeedPolicyTests: XCTestCase {
         XCTAssertTrue(ScreenClassificationPolicy.cloudLabelFits(category: "Math", app: "Google Chrome",
             title: "chromatic number of a planar graph - Google Search"))
     }
+
+    func testLeetCodeInChatNeedsACodingProblem() {
+        let ipc = ScreenClassificationPolicy.evaluate(category: "LeetCode", app: "ChatGPT", title: "Video concepts questions",
+            text: "I found the video: IPC: To Share Memory Or To Send Messages. Process isolation, virtual memory, shared memory, system calls.\nReview recent interview prep chats")
+        XCTAssertNil(ipc.category)
+        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "LeetCode", app: "ChatGPT", title: "Review Heap Code",
+            text: "You're implementing the binary heap yourself. pop() with one element").category, "LeetCode")
+        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "LeetCode", app: "ChatGPT", title: "Fix course schedule cycle detection",
+            text: "class Solution:\n def canFinish(self, numCourses: int, prereqs) -> bool:").category, "LeetCode")
+        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "LeetCode", app: "ChatGPT", title: "Choosing Difference Or Spread",
+            text: "the best sell offers down here on our two min heaps").category, "LeetCode")
+    }
 }

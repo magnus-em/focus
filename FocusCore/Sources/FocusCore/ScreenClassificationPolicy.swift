@@ -136,6 +136,11 @@ public enum ScreenClassificationPolicy {
         if category == "Recruiting", source == .model, !supportsRecruiting(title: title, text: text) {
             return Decision(category: nil, reason: "Recruiting needs something about jobs, applications or recruiters on screen", uncertain: true)
         }
+        // 11/14: a ChatGPT chat quizzing the user on an IPC video (shared memory, system calls) was
+        // LeetCode for 10 min and auto-switched SWE to LeetCode (undone); the reason just copied the title.
+        if category == FocusCategories.leetCode, source == .model, isAssistantApp(app), !showsCodingProblem(title: title, text: text) {
+            return Decision(category: nil, reason: "LeetCode in a chat needs a coding problem, algorithm or data structure on screen", uncertain: true)
+        }
         if category == "Reading" {
             // 10/19: "nature machine intelligence - Google Search" was Reading.
             if isSearchResults(title: title) {
@@ -323,6 +328,18 @@ public enum ScreenClassificationPolicy {
     public static func isAssistantApp(_ app: String) -> Bool {
         let app = normalized(app)
         return ["chatgpt", "claude", "codex"].contains { app.contains($0) }
+    }
+
+    private static func showsCodingProblem(title: String, text: String) -> Bool {
+        let content = normalized(String(title.prefix(240)) + "\n" + String(text.prefix(2400)))
+        // No "interview": ChatGPT's recents ("Review recent interview prep…") sit beside every chat.
+        let marks = ["leetcode", "neetcode", "class solution", "example 1", "constraints:", "complexity", "o(n", "o(log", "o(1)",
+                     "min heap", "max heap", "min-heap", "max-heap", "binary heap", "heapq", "heapify", "two pointer",
+                     "sliding window", "dynamic programming", "binary search", "hash map", "hashmap", "linked list", "binary tree",
+                     "bfs", "dfs", "topological", "backtracking", "memoization", "subarray", "substring", "nums", "prefix sum",
+                     "monotonic", "union find", "union-find", "trie", "dijkstra", "greedy", "graph", "adjacency", "indegree",
+                     "order book"]
+        return marks.contains { content.range(of: #"\b"# + NSRegularExpression.escapedPattern(for: $0), options: .regularExpression) != nil }
     }
 
     private static func showsMathSubject(title: String, text: String) -> Bool {
