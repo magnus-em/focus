@@ -11,7 +11,9 @@ import FocusCore
 final class FocusModes: ObservableObject {
     static let shared = FocusModes()
 
-    static let modes = ["School", "Personal", "Sleep", "Off"]
+    /// The user kept only School and Do Not Disturb (11/15): School while a
+    /// focus category runs, off for everything else.
+    static let modes = ["School", "Off"]
     private static let mapKey = "focusModeMap"
     static let enabledKey = "focusModesOn"
 
@@ -33,14 +35,9 @@ final class FocusModes: ObservableObject {
 
     /// "" = leave the mode alone.
     func mode(for category: String) -> String {
-        if let m = (UserDefaults.standard.dictionary(forKey: Self.mapKey) as? [String: String])?[category] { return m }
-        switch category {
-        case "Break": return "Off"
-        case "Sleep": return "Sleep"
-        case "Class": return "School"
-        // Life time (Admin, Leisure, Meals…) shouldn't filter notifications.
-        default: return FocusCategories.isLife(category) ? "Off" : "School"
-        }
+        if let m = (UserDefaults.standard.dictionary(forKey: Self.mapKey) as? [String: String])?[category],
+           m.isEmpty || Self.modes.contains(m) { return m }
+        return category == "Break" || FocusCategories.isLife(category) ? "Off" : "School"
     }
 
     func setMode(_ mode: String, for category: String) {
@@ -73,7 +70,9 @@ final class FocusModes: ObservableObject {
 
     private func update(_ timer: TimerManager) {
         runScene(timer)
-        guard enabled, let m = wanted(timer), m != applied else { return }
+        // Stopping isn't focusing: turn School off if Focus turned it on.
+        let target = wanted(timer) ?? (applied == "School" ? "Off" : nil)
+        guard enabled, let m = target, m != applied else { return }
         applied = m
         let name = Self.shortcutName(m)
         Task.detached {
