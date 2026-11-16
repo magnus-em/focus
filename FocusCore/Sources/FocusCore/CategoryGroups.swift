@@ -47,7 +47,7 @@ public enum CategoryGroup: String, CaseIterable, Codable, Sendable {
     public var color: Color {
         switch self {
         case .school: return Self.schoolColor
-        case .career: return Color(red: 0.90, green: 0.40, blue: 0.08)
+        case .career: return Self.careerColor
         case .learning: return Self.learningColor
         case .wellbeing: return Self.wellbeingColor
         case .sleep: return Self.sleepColor
@@ -58,10 +58,43 @@ public enum CategoryGroup: String, CaseIterable, Codable, Sendable {
 
     // Built once: two dynamic colours built separately never compare equal.
     private static let schoolColor = dynamic(light: (0.12, 0.36, 1.00), dark: (0.43, 0.52, 1.00))
+    private static let careerColor = Color(red: 0.90, green: 0.40, blue: 0.08)
     // Dark: lighter and toward violet-magenta, or it matched dark School (review 11/13).
     private static let learningColor = dynamic(light: (0.70, 0.55, 0.95), dark: (0.84, 0.62, 0.98))
     private static let wellbeingColor = dynamic(light: (0.16, 0.51, 0.59), dark: (0.30, 0.64, 0.71))
     private static let sleepColor = dynamic(light: (0.28, 0.30, 0.46), dark: (0.40, 0.42, 0.62))
+
+    /// A focus category drawn as a shade of its group's hue, for the one chart
+    /// that splits focus by category (How much you focused; user 11/15: "these
+    /// categories are too broad for this sort of graph"). Each group's main
+    /// category keeps the group colour. Any two of these can touch in a stack
+    /// (a group's own shades, or the top of one group and the bottom of the
+    /// next, or the grey above them all), so every pair was checked in OKLab:
+    /// normal-vision ΔE ≥ 15 and protan/deutan ΔE ≥ 8 (7.9 for Recruiting under
+    /// the grey, which never touch while Quant or AI is there), light and dark.
+    /// Dark mode keeps every shade but HW at 3:1 on the page; its Recruiting
+    /// turns salmon because a brick red that bright sat too close to LeetCode.
+    /// Other categories take the group colour.
+    public static func shade(of label: String) -> Color {
+        if let c = shades[label.lowercased()] { return c }
+        return of(label, isLife: false).color
+    }
+
+    static let shadeLabels: Set<String> = Set(stackOrder.map { $0.lowercased() })
+
+    /// Where each category sits in a stack, bottom first, the same in every
+    /// range so a category never moves between Week and Year.
+    public static let stackOrder = ["Math", "SWE", "HW", "LeetCode", "Recruiting", "Quant", "AI"]
+
+    private static let shades: [String: Color] = [
+        "math": schoolColor,
+        "swe": dynamic(light: (0.12, 0.56, 0.75), dark: (0.04, 0.48, 0.60)),
+        "hw": dynamic(light: (0.12, 0.17, 0.55), dark: (0.16, 0.29, 0.85)),
+        "leetcode": careerColor,
+        "recruiting": dynamic(light: (0.64, 0.20, 0.09), dark: (1.00, 0.61, 0.59)),
+        "quant": dynamic(light: (0.94, 0.69, 0.19), dark: (0.94, 0.81, 0.44)),
+        "ai": learningColor,
+    ]
 
     /// Untracked time in charts of the groups: a grey that reads as a fill,
     /// not as empty plot area.

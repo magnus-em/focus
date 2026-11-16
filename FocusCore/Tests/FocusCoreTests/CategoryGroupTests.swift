@@ -51,4 +51,16 @@ final class CategoryGroupTests: XCTestCase {
         XCTAssertEqual(categoryColor("Break"), CategoryGroup.freeTime.color)
         XCTAssertEqual(FocusColors.breakBlue, CategoryGroup.freeTime.color)
     }
+
+    /// Every focus category gets its own shade in the focus chart; each group's
+    /// main one keeps the group colour, a new category falls back on it.
+    func testFocusCategoriesHaveShades() {
+        let focus = CategoryGroup.table.filter { $0.value.holdsFocus && $0.key != "Class" }.keys.map { $0.lowercased() }
+        XCTAssertEqual(Set(focus), CategoryGroup.shadeLabels)
+        XCTAssertEqual(CategoryGroup.shade(of: "Math"), CategoryGroup.school.color)
+        XCTAssertEqual(CategoryGroup.shade(of: "LeetCode"), CategoryGroup.career.color)
+        XCTAssertEqual(CategoryGroup.shade(of: "ai"), CategoryGroup.learning.color)
+        XCTAssertNotEqual(CategoryGroup.shade(of: "SWE"), CategoryGroup.school.color)
+        XCTAssertEqual(CategoryGroup.shade(of: "Stat 110"), CategoryGroup.learning.color)
+    }
 }

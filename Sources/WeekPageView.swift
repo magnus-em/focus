@@ -203,7 +203,7 @@ struct WeekPage: View {
             }
             ForEach(rows) { row in
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Circle().fill(WeekLedger.group(row.category).color).frame(width: 8, height: 8)
+                    Circle().fill(CategoryGroup.shade(of: row.category)).frame(width: 8, height: 8)
                     Text(row.code).font(.system(size: 14, weight: .semibold)).frame(width: 96, alignment: .leading)
                     Text(durationText(minutes: row.minutes)).font(.system(size: 14)).monospacedDigit()
                         .frame(width: 70, alignment: .leading)
@@ -219,7 +219,7 @@ struct WeekPage: View {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(quiet.prefix(4), id: \.label) { q in
                     HStack(spacing: 8) {
-                        Circle().fill(WeekLedger.group(q.label).color).frame(width: 6, height: 6)
+                        Circle().fill(CategoryGroup.shade(of: q.label)).frame(width: 6, height: 6)
                         Text(q.last.map { "\(q.label): nothing this week, last on \($0.formatted(.dateTime.month(.abbreviated).day()))" }
                              ?? "\(q.label): never tracked")
                             .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
@@ -329,18 +329,47 @@ struct FocusHistorySection: View {
         var id: String { rawValue }
     }
 
-    struct Bar: Identifiable {
+    /// One category's slice of one bar, in stack order. Bars split by category (user, 11/15: the three groups were
+    /// "too broad for this sort of graph"), drawn in shades of their group.
+    struct Segment: Identifiable {
         let start: Date
-        let group: CategoryGroup
+        let label: String
         let hoursPerDay: Double
-        /// Hours a day of each category inside the group, largest first.
-        let parts: [(label: String, hours: Double)]
-        var id: String { "\(start.timeIntervalSince1970)|\(group.rawValue)" }
+        /// Nothing stacked above it, so it keeps its full height.
+        let isTop: Bool
+        var id: String { "\(start.timeIntervalSince1970)|\(label)" }
+    }
+
+    /// A category over the whole range, in stack order (bottom first):
+    /// School, Career, Learning & projects, each in `CategoryGroup.stackOrder`,
+    /// then blocks without a category.
+    struct Series: Identifiable {
+        let label: String
+        /// nil for focus blocks saved without a category (21.8 h, May to 11/7).
+        let group: CategoryGroup?
+        let minutes: Double
+        var id: String { label }
+    }
+
+    static let noCategory = "No category"
+
+    /// A neutral grey on top of the stack, so blocks without a category don't
+    /// borrow a group's colour.
+    private static let noCategoryColor = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.58, green: 0.58, blue: 0.58, alpha: 1)
+            : NSColor(srgbRed: 0.74, green: 0.75, blue: 0.78, alpha: 1)
+    })
+
+    private static func color(_ label: String) -> Color {
+        label == noCategory ? noCategoryColor : CategoryGroup.shade(of: label)
     }
 
     struct Summary {
-        var bars: [Bar] = []
+        var segments: [Segment] = []
+        var series: [Series] = []
         var buckets: [Date] = []
+        var tallest: Double = 0
         var totalMinutes: Double = 0
         var days = 0
         var daysAtGoal = 0
@@ -350,6 +379,7 @@ struct FocusHistorySection: View {
     @AppStorage("focusHistoryRange") private var range: Range = .month
     @State private var summary = Summary()
     @State private var selected: Date?
+    @State private var plotHeight: CGFloat = 170
 
     private var unit: Calendar.Component {
         switch range {
@@ -359,11 +389,60 @@ struct FocusHistorySection: View {
         }
     }
 
+    private var yStep: Double {
+        let raw = max(summary.tallest, goalHours) * 1.08
+        return raw <= 4 ? 1 : raw <= 8 ? 2 : raw <= 20 ? 5 : 10
+    }
+    private var yTop: Double { max(yStep, (max(summary.tallest, goalHours) * 1.08 / yStep).rounded(.up) * yStep) }
+    private var hoursPerPoint: Double { yTop / Double(max(plotHeight, 1)) }
+
+    private var span: String {
+        switch range {
+        case .week: "week"
+        case .month: "month"
+        case .quarter: "3 months"
+        case .year: "year"
+        }
+    }
+
+    /// A slice as drawn. Every slice is at least 4 pt tall, the extra taken
+    /// from the bar's largest slice so the bar's height stays true (a 4-minute
+    /// slice was a hairline that read as a border); a bar too short to pay for
+    /// that keeps its true slices. Two slices both 6 pt or taller leave 1.5 pt
+    /// of page between them; a smaller one sits flush, so it doesn't float.
+    struct Drawn: Identifiable {
+        let segment: Segment
+        let low: Double
+        let high: Double
+        var id: String { segment.id }
+    }
+
+    private var drawn: [Drawn] {
+        let minimum = 4 * hoursPerPoint, gap = 1.5 * hoursPerPoint
+        var out: [Drawn] = []
+        for bar in Dictionary(grouping: summary.segments, by: \.start).values {
+            var heights = bar.map { max($0.hoursPerDay, minimum) }
+            let extra = zip(heights, bar).reduce(0) { $0 + $1.0 - $1.1.hoursPerDay }
+            if let big = heights.indices.max(by: { heights[$0] < heights[$1] }), heights[big] - extra >= minimum * 2 {
+                heights[big] -= extra
+            } else {
+                heights = bar.map(\.hoursPerDay)
+            }
+            var low = 0.0
+            for (i, (s, h)) in zip(bar, heights).enumerated() {
+                let roomy = h >= minimum * 1.5 && i + 1 < heights.count && heights[i + 1] >= minimum * 1.5
+                out.append(Drawn(segment: s, low: low, high: low + h - (roomy ? gap : 0)))
+                low += h
+            }
+        }
+        return out
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
                 SectionTitle("How much you focused",
-                             subtitle: "Focus hours a day on your timer. Class, life time and breaks don't count.")
+                             subtitle: "Focus hours a day on your timer, by category. Class, life time and breaks don't count. Hover a bar for details.")
                 Spacer()
                 Picker("Range", selection: $range) {
                     ForEach(Range.allCases) { Text($0.rawValue).tag($0) }
@@ -410,18 +489,18 @@ struct FocusHistorySection: View {
     }
 
     private var chart: some View {
-        Chart {
-            ForEach(summary.bars) { b in
-                BarMark(x: .value("When", b.start, unit: unit), y: .value("Hours per day", b.hoursPerDay))
-                    .foregroundStyle(b.group.color)
-                    .opacity(selected == nil || Calendar.current.isDate(b.start, equalTo: selected!, toGranularity: unit) ? 1 : 0.4)
+        let ticks = Array(stride(from: 0, through: yTop, by: yStep))
+        let clearance = 14 * hoursPerPoint
+        return Chart {
+            ForEach(drawn) { d in
+                BarMark(x: .value("When", d.segment.start, unit: unit), yStart: .value("From", d.low), yEnd: .value("To", d.high))
+                    .foregroundStyle(Self.color(d.segment.label))
+                    .cornerRadius(d.segment.isTop ? 3 : 0)
+                    .opacity(selected == nil || Calendar.current.isDate(d.segment.start, equalTo: selected!, toGranularity: unit) ? 1 : 0.4)
             }
             RuleMark(y: .value("Goal", goalHours))
                 .foregroundStyle(Color.secondaryText.opacity(0.6))
                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                .annotation(position: .top, alignment: .leading) {
-                    Text("\(goalHours.formatted())h goal").font(.system(size: 11)).foregroundStyle(Color.secondaryText)
-                }
             if let s = selected, let bucket = summary.buckets.last(where: { $0 <= s }) {
                 RuleMark(x: .value("When", bucket, unit: unit))
                     .foregroundStyle(.clear)
@@ -430,39 +509,67 @@ struct FocusHistorySection: View {
                     }
             }
         }
+        .chartYScale(domain: 0...yTop)
         .chartXSelection(value: $selected)
+        .chartPlotStyle { plot in
+            plot.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { plotHeight = $0 }
+        }
         .chartYAxis {
-            AxisMarks(position: .leading) { v in
+            // The goal's label sits in the axis, where no bar can cover it.
+            AxisMarks(position: .leading, values: ticks) { v in
                 AxisGridLine()
-                AxisValueLabel { if let h = v.as(Double.self) { Text("\(h.formatted())h") } }
+                AxisValueLabel {
+                    if let h = v.as(Double.self), abs(h - goalHours) >= clearance { Text("\(h.formatted())h") }
+                }
+            }
+            AxisMarks(position: .leading, values: [goalHours]) { _ in
+                AxisValueLabel { Text("\(goalHours.formatted())h goal") }
             }
         }
         .chartXAxis {
             switch range {
-            case .week: AxisMarks(values: .stride(by: .day)) { _ in AxisValueLabel(format: .dateTime.weekday(.abbreviated)) }
-            case .month: AxisMarks(values: .stride(by: .day, count: 7)) { _ in AxisValueLabel(format: .dateTime.month(.abbreviated).day()) }
+            case .week: AxisMarks(values: .stride(by: .day)) { _ in AxisValueLabel(format: .dateTime.weekday(.abbreviated), centered: true) }
+            case .month: AxisMarks(values: .stride(by: .day, count: 7)) { _ in AxisValueLabel(format: .dateTime.month(.abbreviated).day(), centered: true) }
             case .quarter: AxisMarks(values: .stride(by: .month)) { _ in AxisValueLabel(format: .dateTime.month(.abbreviated)) }
-            case .year: AxisMarks(values: .stride(by: .month)) { _ in AxisValueLabel(format: .dateTime.month(.narrow)) }
+            case .year: AxisMarks(values: .stride(by: .month)) { _ in AxisValueLabel(format: .dateTime.month(.abbreviated), centered: true) }
             }
         }
     }
 
+    /// Each group's name, then its categories with their total over the range.
+    /// A group wraps as one piece, so a category never lands on a row away from
+    /// its group's name.
     private var legend: some View {
-        let shown = Set(summary.bars.map(\.group))
-        return HStack(spacing: 14) {
-            ForEach(CategoryGroup.allCases.filter { shown.contains($0) }, id: \.self) { group in
-                HStack(spacing: 5) {
-                    Circle().fill(group.color).frame(width: 7, height: 7)
-                    Text(group.rawValue).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+        let groups = summary.series.reduce(into: [[Series]]()) { out, s in
+            if let last = out.last?.last, last.group == s.group { out[out.count - 1].append(s) } else { out.append([s]) }
+        }
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            FlowLayout(spacing: 10) {
+                ForEach(groups, id: \.first!.id) { members in
+                    HStack(spacing: 12) {
+                        Text(members[0].group?.rawValue ?? "Other").font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.secondaryText)
+                        ForEach(members) { s in
+                            HStack(spacing: 5) {
+                                RoundedRectangle(cornerRadius: 2).fill(Self.color(s.label)).frame(width: 9, height: 9)
+                                Text(s.label).font(.system(size: 12))
+                                Text(durationText(minutes: s.minutes)).font(.system(size: 12)).monospacedDigit()
+                                    .foregroundStyle(Color.secondaryText)
+                            }
+                        }
+                    }
+                    .padding(.trailing, 14)
+                    .fixedSize()
                 }
             }
-            Spacer(minLength: 0)
-            Text("Hover a bar for its breakdown").font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text("Totals for the \(span)").font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                .fixedSize()
         }
     }
 
     private func readout(_ bucket: Date) -> some View {
-        let parts = summary.bars.filter { $0.start == bucket }
+        let parts = Array(summary.segments.filter { $0.start == bucket }.reversed())
         let total = parts.reduce(0) { $0 + $1.hoursPerDay }
         let when: String = switch range {
         case .week, .month: bucket.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
@@ -473,17 +580,11 @@ struct FocusHistorySection: View {
             Text(when).font(.system(size: 12, weight: .semibold))
             Text(durationText(minutes: total * 60) + (unit == .day ? "" : " a day")).font(.system(size: 12)).monospacedDigit()
             ForEach(parts) { p in
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 5) {
-                        Circle().fill(p.group.color).frame(width: 6, height: 6)
-                        Text("\(p.group.rawValue) \(durationText(minutes: p.hoursPerDay * 60))")
-                            .font(.system(size: 11, weight: .medium)).monospacedDigit()
-                    }
-                    if p.parts.count > 1 || p.parts.first?.label != p.group.rawValue {
-                        Text(p.parts.map { "\($0.label) \(durationText(minutes: $0.hours * 60))" }.joined(separator: " · "))
-                            .font(.system(size: 11)).monospacedDigit().foregroundStyle(Color.secondaryText)
-                            .padding(.leading, 11)
-                    }
+                HStack(spacing: 5) {
+                    RoundedRectangle(cornerRadius: 2).fill(Self.color(p.label)).frame(width: 8, height: 8)
+                    Text(p.label).font(.system(size: 11, weight: .medium))
+                    Text(durationText(minutes: p.hoursPerDay * 60)).font(.system(size: 11)).monospacedDigit()
+                        .foregroundStyle(Color.secondaryText)
                 }
             }
         }
@@ -512,26 +613,40 @@ struct FocusHistorySection: View {
 
         var byDay: [Date: [String: Double]] = [:]
         for s in focus {
+            let trimmed = s.label?.trimmingCharacters(in: .whitespaces) ?? ""
+            let label = trimmed.isEmpty ? noCategory : trimmed
             var a = max(s.startTime, previousStart)
             let end = min(s.startTime.addingTimeInterval(s.durationMinutes * 60), now)
             while a < end {
                 let day = cal.startOfDay(for: a)
                 let next = cal.date(byAdding: .day, value: 1, to: day)!
-                byDay[day, default: [:]][s.label ?? "Unlabeled", default: 0] += min(end, next).timeIntervalSince(a) / 60
+                byDay[day, default: [:]][label, default: 0] += min(end, next).timeIntervalSince(a) / 60
                 a = next
             }
         }
 
         var out = Summary()
         let start = max(periodStart, firstDay)
+        var rangeTotals: [String: Double] = [:]
         var day = start
         while day < tomorrow {
             let m = byDay[day]?.values.reduce(0, +) ?? 0
+            for (k, v) in byDay[day] ?? [:] { rangeTotals[k, default: 0] += v }
             out.totalMinutes += m
             out.days += 1
             if m >= goalHours * 60 { out.daysAtGoal += 1 }
             day = cal.date(byAdding: .day, value: 1, to: day)!
         }
+        let rank = Dictionary(uniqueKeysWithValues: CategoryGroup.allCases.enumerated().map { ($1, $0) })
+        out.series = rangeTotals.filter { $0.value >= 1 }
+            .map { Series(label: $0.key, group: $0.key == noCategory ? nil : CategoryGroup.of($0.key, isLife: false), minutes: $0.value) }
+            .sorted { a, b in
+                let ra = a.group.map { rank[$0]! } ?? rank.count, rb = b.group.map { rank[$0]! } ?? rank.count
+                let order = CategoryGroup.stackOrder
+                let oa = order.firstIndex { $0.caseInsensitiveCompare(a.label) == .orderedSame } ?? order.count
+                let ob = order.firstIndex { $0.caseInsensitiveCompare(b.label) == .orderedSame } ?? order.count
+                return (ra, oa, -a.minutes, a.label) < (rb, ob, -b.minutes, b.label)
+            }
 
         var bucket = cal.dateInterval(of: unit, for: start)!.start
         while bucket < tomorrow {
@@ -545,14 +660,11 @@ struct FocusHistorySection: View {
                 d = cal.date(byAdding: .day, value: 1, to: d)!
             }
             out.buckets.append(bucket)
-            var byGroup: [CategoryGroup: [String: Double]] = [:]
-            for (k, v) in totals { byGroup[CategoryGroup.of(k, isLife: false), default: [:]][k] = v }
-            for g in CategoryGroup.allCases {
-                guard let cats = byGroup[g] else { continue }
-                let perDay = { (m: Double) in m / 60 / Double(days) }
-                out.bars.append(Bar(start: bucket, group: g, hoursPerDay: perDay(cats.values.reduce(0, +)),
-                                    parts: cats.sorted { $0.value > $1.value }.map { ($0.key, perDay($0.value)) }))
+            let slices = out.series.compactMap { s in totals[s.label].map { (s.label, $0 / 60 / Double(days)) } }.filter { $0.1 > 0 }
+            for (i, (label, hours)) in slices.enumerated() {
+                out.segments.append(Segment(start: bucket, label: label, hoursPerDay: hours, isTop: i == slices.count - 1))
             }
+            out.tallest = max(out.tallest, slices.reduce(0) { $0 + $1.1 })
             bucket = next
         }
 

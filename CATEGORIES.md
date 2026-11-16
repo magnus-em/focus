@@ -145,7 +145,7 @@ Each step ships on its own.
 2. **A course on every reading.** Built 11/14 (`ScreenCourse`): your answer, the cloud reading's course, a code in the title or address, the calendar class, or the same window earlier. Not from the category alone, and not from neighbours: AI and SWE are also your own projects, so a reading without evidence shows no course and Wrong? names it.
    - Uses the cloud readings already approved, so it adds no new spend.
 3. **The seven groups everywhere.**
-   - **Week page done (11/13):** How much you focused stacks the three focus groups; Where time went lists the seven groups (categories inside) and adds Week by week, 8 weeks stacked to 24 h. Old rows are translated at read time; nothing is rewritten.
+   - **Week page done (11/13):** How much you focused stacks the three focus groups (by category since 11/15, each in a shade of its group: the user found the groups too broad for that chart); Where time went lists the seven groups (categories inside) and adds Week by week, 8 weeks stacked to 24 h. Old rows are translated at read time; nothing is rewritten.
    - **Rest of the app done (11/13):** popover title, Details totals, Stats split, Day page totals, menu bar, phone Now/Today/Week; every category draws in its group's colour (`categoryColor`). Insights still follows goals, which map onto the groups.
    - Detail (course, kind of work) opens under each group.
    - Goals point at groups plus courses.

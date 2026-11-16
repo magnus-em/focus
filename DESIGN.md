@@ -92,6 +92,22 @@ Career, Learning & projects) vivid, the rest quieter; distinct in lightness,
 not only hue. Break draws in Free time's color, the group it counts in. Show the category itself as text
 (detail), not as another color.
 
+One exception (user, 11/15: the groups were "too broad for this sort of
+graph"): **How much you focused** on the Week page stacks each day by focus
+category, each a shade of its group's hue (`CategoryGroup.shade(of:)`: SWE,
+Math, HW in School blues; LeetCode, Recruiting, Quant in Career oranges; AI in
+Learning purple), with the group's main category in the group colour, in one
+fixed stack order (`CategoryGroup.stackOrder`), 1.5 pt of page between slices,
+every slice at least 4 pt (taken from the bar's largest; a bar too short to
+spare it keeps its true slices, so a bar's height is always its total), only the bar's top
+rounded, and a legend grouped by group with each category's total for the
+range. Blocks without a category are a neutral grey on top, under "Other".
+Every pair of shades was checked in OKLab (normal ΔE ≥ 15, protan/deutan ≥ 8,
+light and dark; dark mode is its own set, not a flip); re-run that check
+before adding a shade. Not courses: the screen knows the
+course for only ~3% of focus readings, so a course split would be mostly
+"unknown".
+
 ## SwiftUI rules
 
 - macOS 26: `glassEffect`, `GlassEffectContainer` for things that morph
