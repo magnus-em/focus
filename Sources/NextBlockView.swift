@@ -28,7 +28,7 @@ final class NextBlockStore: ObservableObject {
         let previous = Calendar.current.date(byAdding: .day, value: -1, to: day)!
         return NextBlockPlanner.suggest(on: day, startWith: EveningLog.entry(for: previous)?.firstTask,
             commitment: commitment, exams: ClassCalendar.shared.exams.map {
-                .init(title: $0.title, date: $0.date, category: $0.category)
+                .init(title: $0.name, date: $0.date, category: $0.category)
             })
     }
 }

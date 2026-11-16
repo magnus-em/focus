@@ -2,7 +2,8 @@ import Charts
 import FocusCore
 import SwiftUI
 
-/// The week's day stories, built off the main thread for the Week page.
+/// The week's day stories, built off the main thread for the Week page, then
+/// the three weeks before and the day records, for the Exams card.
 @MainActor
 final class WeekStoryModel: ObservableObject {
     struct Day: Identifiable {
@@ -12,17 +13,54 @@ final class WeekStoryModel: ObservableObject {
     }
 
     @Published private(set) var days: [Day] = []
+    /// The 21 days before `days`, oldest first.
+    @Published private(set) var earlier: [Day] = []
+    /// Every saved day record, for what each course covered this semester.
+    @Published private(set) var records: [CoachDay.Record] = []
     private var task: Task<Void, Never>?
     private var key = ""
 
+    private typealias Input = (Date, [DayStory.Tracked], CoachDay.Record?, [DayStory.CalendarEvent], [DayStory.Screen], [DayStory.Note])
+
     func refresh(endDay: Date, sessions: [WorkSession], live: Set<UUID>, focus: Set<String>, categories: Set<String>) {
         let cal = Calendar.current
-        let dates = (0..<7).reversed().compactMap { cal.date(byAdding: .day, value: -$0, to: cal.startOfDay(for: endDay)) }
+        let dates = (0..<28).reversed().compactMap { cal.date(byAdding: .day, value: -$0, to: cal.startOfDay(for: endDay)) }
         let newKey = "\(endDay.timeIntervalSince1970)|\(sessions.count)|\(Int(Date().timeIntervalSince1970 / 300))"
         guard newKey != key else { return }
         key = newKey
         let now = Date()
-        let inputs: [(Date, [DayStory.Tracked], CoachDay.Record?, [DayStory.CalendarEvent], [DayStory.Screen], [DayStory.Note])] = dates.map { day in
+        let prefixes = ClassCalendar.shared.coursePrefixes
+        let week = Self.inputs(Array(dates.suffix(7)), sessions: sessions, live: live, now: now)
+        let weekContext = CoachDayWorker.courseContext(for: Array(dates.suffix(7)))
+        let build: @Sendable ([Input], CoachCourse.Context) -> [Day] = { inputs, context in
+            inputs.map { day, tracked, record, events, screen, notes in
+                let observations = DayStoryModel.observations(for: day)
+                return Day(date: day, story: DayStory.build(day: day, now: now, tracked: tracked, record: record,
+                                                            observations: observations, events: events, screen: screen,
+                                                            notes: notes, focus: focus, coursePrefixes: prefixes,
+                                                            categories: categories,
+                                                            course: CoachCourse.resolver(observations, context: context)))
+            }
+        }
+        task?.cancel()
+        task = Task { [weak self] in
+            let built = await Task.detached(priority: .utility) { build(week, weekContext) }.value
+            guard !Task.isCancelled, let self else { return }
+            self.days = built
+            let before = Self.inputs(Array(dates.prefix(21)), sessions: sessions, live: live, now: now)
+            let context = CoachDayWorker.courseContext(for: Array(dates.prefix(21)))
+            let (older, records) = await Task.detached(priority: .utility) {
+                (build(before, context), Self.allRecords())
+            }.value
+            guard !Task.isCancelled else { return }
+            self.earlier = older
+            self.records = records
+        }
+    }
+
+    private static func inputs(_ dates: [Date], sessions: [WorkSession], live: Set<UUID>, now: Date) -> [Input] {
+        let cal = Calendar.current
+        return dates.map { day in
             let end = cal.date(byAdding: .day, value: 1, to: day)!
             let tracked = sessions.filter { $0.startTime < end && $0.startTime.addingTimeInterval($0.durationMinutes * 60) > day }
                 .map { DayStory.Tracked(start: $0.startTime, end: $0.startTime.addingTimeInterval($0.durationMinutes * 60),
@@ -35,22 +73,16 @@ final class WeekStoryModel: ObservableObject {
             let (screen, notes) = DayStoryModel.screen(from: day, to: min(end, now))
             return (day, tracked, CoachDayWorker.shared.record(for: day), events, screen, notes)
         }
-        let prefixes = ClassCalendar.shared.coursePrefixes
-        let context = CoachDayWorker.courseContext(for: dates)
-        task?.cancel()
-        task = Task { [weak self] in
-            let built = await Task.detached(priority: .utility) {
-                inputs.map { day, tracked, record, events, screen, notes in
-                    let observations = DayStoryModel.observations(for: day)
-                    return Day(date: day, story: DayStory.build(day: day, now: now, tracked: tracked, record: record,
-                                                                observations: observations, events: events, screen: screen,
-                                                                notes: notes, focus: focus, coursePrefixes: prefixes,
-                                                                categories: categories,
-                                                                course: CoachCourse.resolver(observations, context: context)))
-                }
-            }.value
-            guard !Task.isCancelled else { return }
-            self?.days = built
+    }
+
+    nonisolated private static func allRecords() -> [CoachDay.Record] {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Focus/days", isDirectory: true)
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return files.filter { $0.pathExtension == "json" }.compactMap { url in
+            (try? Data(contentsOf: url)).flatMap { try? decoder.decode(CoachDay.Record.self, from: $0) }
         }
     }
 }
@@ -69,6 +101,7 @@ struct WeekPage: View {
     @StateObject private var model = WeekStoryModel()
     private var storyCategories: Set<String> { Set(settings.tags + ["Break", "Sleep"]) }
     @ObservedObject private var calendar = ClassCalendar.shared
+    @State private var openLists: Set<String> = []
 
     private var cal: Calendar { Calendar.current }
     private var start: Date { cal.date(byAdding: .day, value: -6, to: cal.startOfDay(for: endDay))! }
@@ -100,7 +133,7 @@ struct WeekPage: View {
                 var row = rows[code] ?? CourseRow(code: code, category: c.category, minutes: 0, days: 0, activity: [:], shaky: 0)
                 row.minutes += c.minutes
                 row.days += c.minutes >= 5 ? 1 : 0
-                row.shaky += c.shaky.count
+                row.shaky += c.shaky.filter { !ExamPrep.onlySaysUnseen($0) }.count
                 for (k, v) in c.activity { row.activity[k, default: 0] += v }
                 rows[code] = row
             }
@@ -143,6 +176,7 @@ struct WeekPage: View {
                 }
             }
             coursesCard
+            examsCard
             fixesCard
         }
         .onAppear { model.refresh(endDay: endDay, sessions: sessions, live: live, focus: focus, categories: storyCategories) }
@@ -158,7 +192,7 @@ struct WeekPage: View {
         let rows = courses
         if let (row, exam) = rows.lazy.compactMap({ r in nextExam(for: r).map { (r, $0) } })
             .min(by: { $0.1.date < $1.1.date }), daysUntil(exam.date) <= 30 {
-            var line = "\(exam.title) is \(examWhen(exam)). \(row.code) had \(durationText(minutes: row.minutes)) on your screen this week"
+            var line = "The \(exam.name) is \(examWhen(exam)). \(row.code) had \(durationText(minutes: row.minutes)) on your screen this week"
             if let p = row.practice {
                 line += p < 0.25 ? ", mostly reading and asking AI; test yourself more" : p >= 0.5 ? ", much of it solving on your own" : ""
             }
@@ -185,7 +219,7 @@ struct WeekPage: View {
 
     private var coursesCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionTitle("Courses and goals", subtitle: "How long each course was on your screen this week, as Focus saw it, and its next exam. Below: goals that went quiet.")
+            SectionTitle("Courses and goals", subtitle: "How long each course was on your screen this week, as Focus saw it, and how you studied it. Below: goals that went quiet.")
             let rows = courses
             if rows.isEmpty {
                 Text("No course work seen this week. Course time shows up once cloud AI has seen some study.")
@@ -197,7 +231,6 @@ struct WeekPage: View {
                     Text("Course").frame(width: 96, alignment: .leading)
                     Text("On screen").frame(width: 70, alignment: .leading)
                     Text("How you studied").frame(maxWidth: .infinity, alignment: .leading)
-                    Text("Next exam")
                 }
                 .font(.system(size: 11, weight: .medium)).foregroundStyle(Color.secondaryText)
             }
@@ -209,10 +242,6 @@ struct WeekPage: View {
                         .frame(width: 70, alignment: .leading)
                     Text(how(row)).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if let exam = nextExam(for: row) {
-                        Text(examText(exam)).font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(daysUntil(exam.date) <= 3 ? Color.attention : Color.secondaryText)
-                    }
                 }
             }
             Divider()
@@ -254,13 +283,7 @@ struct WeekPage: View {
     }
 
     private func nextExam(for row: CourseRow) -> ClassCalendar.Exam? {
-        let number = row.code.split(separator: " ").last.map(String.init) ?? ""
-        let sameCategory = courses.filter { $0.category == row.category }.count == 1
-        return calendar.exams.first { exam in
-            let digits = exam.title.components(separatedBy: CharacterSet.decimalDigits.inverted).first { $0.count >= 3 } ?? ""
-            if !digits.isEmpty, !number.isEmpty, digits.hasPrefix(number) || number.hasPrefix(digits) { return true }
-            return digits.isEmpty && sameCategory && exam.category == row.category
-        }
+        calendar.exams.first { $0.covers(row.code) }
     }
 
     private func daysUntil(_ date: Date) -> Int {
@@ -272,7 +295,168 @@ struct WeekPage: View {
         return d <= 0 ? "today" : d == 1 ? "tomorrow" : "in \(d) days"
     }
 
-    private func examText(_ exam: ClassCalendar.Exam) -> String { "\(exam.title) \(examWhen(exam))" }
+    // MARK: Exams
+
+    /// One row per exam on the calendar (only on this week's page: the exams
+    /// are the ones still ahead), with the course's time on screen over four
+    /// weeks and what the day records saw of it all semester.
+    @ViewBuilder
+    private var examsCard: some View {
+        let exams = Array(calendar.exams.prefix(4))
+        if cal.isDateInToday(endDay), !exams.isEmpty {
+            let stories = (model.earlier + model.days).map {
+                ExamPrep.Day(date: $0.date, courses: $0.story.courses, seen: $0.story.hasCoach)
+            }
+            let weeks = exams.map { ExamPrep.weeks(of: $0, days: stories, endingOn: endDay) }
+            VStack(alignment: .leading, spacing: 16) {
+                SectionTitle("Exams", subtitle: "From your calendar, with what Focus saw of each course: time on screen, what you studied and where you got stuck")
+                ForEach(Array(exams.enumerated()), id: \.element.id) { i, exam in
+                    if i > 0 { Divider() }
+                    let coverage = ExamPrep.coverage(of: exam, records: model.records)
+                    let lastStudied = ([coverage.lastDay] + stories.filter { d in
+                        d.courses.contains { exam.covers($0.code) && $0.minutes >= 5 }
+                    }.map(\.date)).compactMap { $0 }.max()
+                    examRow(exam, weeks: weeks[i], coverage: coverage, lastStudied: lastStudied)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
+            .id("week-exams")
+        }
+    }
+
+    private func examRow(_ exam: ClassCalendar.Exam, weeks: [ExamPrep.Week],
+                         coverage: ExamPrep.Coverage, lastStudied: Date?) -> some View {
+        let days = daysUntil(exam.date)
+        let color = CategoryGroup.shade(of: exam.category ?? "")
+        let plan = exam.plan.filter { $0.date >= cal.startOfDay(for: Date()) }
+        return HStack(alignment: .top, spacing: 14) {
+            VStack(spacing: 0) {
+                Text(days <= 0 ? "Today" : "\(days)")
+                    .font(.system(size: days <= 0 ? 15 : 22, weight: .semibold, design: .rounded).monospacedDigit())
+                if days > 0 { Text(days == 1 ? "day" : "days").font(.system(size: 11)).foregroundStyle(Color.secondaryText) }
+            }
+            .frame(width: 52)
+            .foregroundStyle(days <= 3 ? Color.attention : .primary)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Circle().fill(color).frame(width: 8, height: 8)
+                            Text(exam.name.prefix(1).uppercased() + exam.name.dropFirst()).font(.system(size: 14, weight: .semibold))
+                            Text(exam.course.code).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                        }
+                        Text(exam.timeConfirmed
+                             ? exam.date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute())
+                             : exam.date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) + ", time not confirmed")
+                            .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                        (Text("Your plan  ").fontWeight(.medium)
+                         + Text(plan.isEmpty ? "nothing on your calendar to prepare for it yet"
+                                : plan.map { "\($0.date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())): \($0.what)" }
+                                    .joined(separator: " · ")))
+                            .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    studyTime(weeks, lastStudied: lastStudied)
+                }
+                coverageView(exam, coverage)
+            }
+        }
+    }
+
+    /// The last 7 days as a number and the three weeks before in words
+    /// (review 11/16: unlabeled bars made the reader guess at "almost nothing").
+    private func studyTime(_ weeks: [ExamPrep.Week], lastStudied: Date?) -> some View {
+        let recent = weeks.last?.minutes ?? 0
+        let before = weeks.dropLast()
+        let beforeMinutes = before.reduce(0) { $0 + $1.minutes }
+        let beforeText = model.earlier.isEmpty ? " "
+            : !before.contains(where: \.seen) ? "no screen summaries the 3 weeks before"
+            : beforeMinutes >= 1 ? "\(durationText(minutes: beforeMinutes)) in the 3 weeks before" : "none in the 3 weeks before"
+        return VStack(alignment: .trailing, spacing: 1) {
+            Text(recent >= 1 ? durationText(minutes: recent) : "None")
+                .font(.system(size: 15, weight: .semibold).monospacedDigit())
+            Text("on screen, last 7 days").font(.system(size: 11)).foregroundStyle(Color.secondaryText)
+            Text(beforeText).font(.system(size: 11)).foregroundStyle(Color.secondaryText)
+                .help(before.map { w in
+                    "Week of \(w.start.formatted(.dateTime.month(.abbreviated).day())): "
+                        + (w.seen ? durationText(minutes: w.minutes) : "no screen summaries")
+                }.joined(separator: "\n"))
+            if recent < 1, let lastStudied {
+                Text("last on \(lastStudied.formatted(.dateTime.month(.abbreviated).day()))")
+                    .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
+            }
+        }
+    }
+
+    /// Where you got stuck first: three weeks out, what's still shaky matters
+    /// more than what's been done (review 11/16).
+    @ViewBuilder
+    private func coverageView(_ exam: ClassCalendar.Exam, _ coverage: ExamPrep.Coverage) -> some View {
+        if coverage.topics.isEmpty && coverage.stuck.isEmpty {
+            Text(model.earlier.isEmpty ? " " : "Focus's day summaries haven't seen study for \(exam.course.code) yet.")
+                .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                if !coverage.stuck.isEmpty {
+                    let stuckKey = exam.id + "|stuck"
+                    let stuck = openLists.contains(stuckKey) ? coverage.stuck : Array(coverage.stuck.prefix(3))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Where you got stuck this semester, newest first")
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(Color.secondaryText)
+                        ForEach(Array(stuck.enumerated()), id: \.offset) { _, item in
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(item.day.formatted(.dateTime.month(.abbreviated).day()))
+                                    .font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.secondaryText)
+                                    .frame(width: 44, alignment: .leading)
+                                Text(item.text).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: 676, alignment: .leading)
+                            }
+                        }
+                        if coverage.stuck.count > 3 { showAll(stuckKey, count: coverage.stuck.count) }
+                    }
+                }
+                if !coverage.topics.isEmpty {
+                    let topicsKey = exam.id + "|topics"
+                    let open = openLists.contains(topicsKey)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("What you studied this semester, on \(coverage.days) \(coverage.days == 1 ? "day" : "days"), newest first")
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(Color.secondaryText)
+                        // Whole topics only (review 11/16: a line limit cut "set-associative ca…").
+                        let shown = open ? coverage.topics : Array(coverage.topics.prefix(8))
+                        let more = coverage.topics.count > 8
+                        FlowLayout(spacing: 5) {
+                            ForEach(Array(shown.enumerated()), id: \.offset) { i, topic in
+                                Text(topic.text + (i < shown.count - 1 || more ? " ·" : ""))
+                                    .font(.system(size: 13)).fixedSize()
+                            }
+                            if more {
+                                showAll(topicsKey, count: coverage.topics.count,
+                                        label: open ? "Show fewer" : "\(coverage.topics.count - shown.count) more")
+                            }
+                        }
+                        .frame(maxWidth: 720, alignment: .leading)
+                    }
+                }
+            }
+        }
+    }
+
+    private func showAll(_ key: String, count: Int, label: String? = nil) -> some View {
+        let open = openLists.contains(key)
+        return Button {
+            if open { openLists.remove(key) } else { openLists.insert(key) }
+        } label: {
+            HStack(spacing: 4) {
+                Text(label ?? (open ? "Show fewer" : "Show all \(count)"))
+                Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .semibold))
+            }
+        }
+        .buttonStyle(.plainHit).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.secondaryText)
+        .frame(minHeight: 36).padding(.vertical, -10)
+    }
 
     // MARK: Days to fix
 

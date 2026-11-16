@@ -306,6 +306,20 @@ final class DayStoryTests: XCTestCase {
         XCTAssertEqual(DayStory.codes("CS 101", prefixes: [:]), ["CS 101"], "a course outside the roster stays as written")
     }
 
+    /// 11/14: a course-planning chat that named next term's CPSC 3232 was a CPSC 3232 block.
+    func testACourseOnlyNamedInPassingIsntOne() {
+        let content = CoachDay.Content(headline: "h", timeline: [
+            entry("09:00", "10:00", "SWE", "CPSC 3231 notes on virtual memory."),
+            entry("10:00", "10:40", "SWE", "A ChatGPT course-recommendation chat naming CPSC 3232 and CPSC 4770."),
+        ], study: [.init(course: "CPSC 3231", category: "SWE", topics: ["virtual memory"], digest: "", shaky: [])],
+           questions: [], other: [], planVsActual: nil, observations: [])
+        let rec = CoachDay.Record(day: "2026-10-15", content: content, generatedAt: at(11, 0), model: "m", costUSD: 0,
+                                  images: 0, promptVersion: 3)
+        let s = DayStory.build(day: day, now: at(12, 0), tracked: [.init(start: at(9, 0), end: at(10, 40), label: "SWE")],
+                               record: rec, observations: [], focus: focus, calendar: calendar)
+        XCTAssertEqual(s.courses.map(\.code), ["CPSC 3231"])
+    }
+
     /// 11/8: rows the coach called "Study" showed as Study instead of the tracked AI.
     func testACoachCategoryTheUserDoesntHaveTakesTheTrackedLabel() {
         let content = CoachDay.Content(headline: "h", timeline: [entry("09:00", "10:00", "Study", "Bigram model in the notebook."),

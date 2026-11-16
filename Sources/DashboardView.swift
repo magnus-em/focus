@@ -833,7 +833,6 @@ struct DashboardView: View {
         WeekPage(endDay: weekEndDay, sessions: liveSessions, live: Set(liveBlocks.map(\.id)), problems: problemStore.problems,
                  focus: focusCategories, settings: settings,
                  onSelectDay: { selectedDay = $0; destination = .day })
-        ExamRadarSection(sessions: liveSessions)
         WhereTimeWentSection(store: sessionStore, settings: settings, live: liveBlocks,
                             endDay: weekEndDay, selectedDay: selectedDay,
                             onSelectDay: { selectedDay = $0; destination = .day })
@@ -2993,64 +2992,6 @@ struct DayRingSection: View {
 
     private func fmt(_ m: Double) -> String {
         durationText(minutes: m)
-    }
-}
-
-
-// MARK: - Exams
-
-/// Exams from your calendar with a countdown and the focus hours you've put
-/// into that subject over the two weeks before (CLAUDE.md roadmap: exam radar).
-struct ExamRadarSection: View {
-    @ObservedObject var calendar = ClassCalendar.shared
-    let sessions: [WorkSession]
-
-    private func hours(_ category: String?, from: Date, to: Date) -> Double {
-        sessions.filter { $0.isFocus && (category == nil || $0.label == category) }.reduce(0) { sum, s in
-            let e = s.startTime.addingTimeInterval(s.durationMinutes * 60)
-            return sum + max(0, min(e, to).timeIntervalSince(max(s.startTime, from))) / 3600
-        }
-    }
-
-    var body: some View {
-        if !calendar.exams.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionTitle("Exams", subtitle: "Coming up on your calendar, with how much of that subject you tracked this week")
-                ForEach(calendar.exams.prefix(4)) { exam in
-                    let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: Date()),
-                                                               to: Calendar.current.startOfDay(for: exam.date)).day ?? 0
-                    let twoWeeks = hours(exam.category, from: exam.date.addingTimeInterval(-14 * 86400), to: min(Date(), exam.date))
-                    let week = hours(exam.category, from: Date().addingTimeInterval(-7 * 86400), to: Date())
-                    HStack(alignment: .center, spacing: 14) {
-                        VStack(spacing: 0) {
-                            Text(days <= 0 ? "Today" : "\(days)")
-                                .font(.system(size: days <= 0 ? 15 : 22, weight: .semibold, design: .rounded).monospacedDigit())
-                            if days > 0 { Text(days == 1 ? "day" : "days").font(.system(size: 11)).foregroundStyle(Color.secondaryText) }
-                        }
-                        .frame(width: 52)
-                        .foregroundStyle(days <= 3 ? Color.orange : .primary)
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                if let c = exam.category { Circle().fill(categoryColor(c)).frame(width: 8, height: 8) }
-                                Text(exam.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                            }
-                            Text(exam.date.formatted(.dateTime.weekday(.abbreviated).month().day().hour().minute()))
-                                .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
-                        }
-                        Spacer()
-                        if let c = exam.category {
-                            VStack(alignment: .trailing, spacing: 1) {
-                                Text(durationText(minutes: week * 60)).font(.system(size: 15, weight: .semibold).monospacedDigit())
-                                Text("\(c) on your timer this week").font(.system(size: 11)).foregroundStyle(Color.secondaryText)
-                            }
-                            .help("\(durationText(minutes: twoWeeks * 60)) of \(c) in the two weeks before it")
-                        }
-                    }
-                }
-            }
-            .padding(16)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
-        }
     }
 }
 

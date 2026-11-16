@@ -219,7 +219,11 @@ public enum DayStory {
                 // "Untracked", "personal"); those rows take the tracked label.
                 let category = (categories?.contains(e.category) ?? true) ? e.category
                     : (trackedLabel(tracked, at: start, end: end) ?? e.category)
+                // Prose names courses it isn't about: 11/14's "a ChatGPT course-recommendation
+                // chat naming CPSC 3232 and CPSC 4770" became 1h 48m of CPSC 3232. Only the
+                // roster and the courses the record studied count.
                 let found = codes(e.what, prefixes: coursePrefixes).map { canonical($0, known: known) }
+                    .filter { code in known.contains(code) || CoachCourse.known.contains { sameCourse($0.code, code) } }
                 items.append(Item(start: start, end: end, category: category,
                                   course: found.first { fits($0, category: category) },
                                   moment: Moment(start: start, end: end, text: e.what, category: category),

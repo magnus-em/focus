@@ -9,13 +9,9 @@ final class ClassCalendar: ObservableObject {
 
     @Published private(set) var status = "Not connected"
 
-    struct Exam: Identifiable {
-        let title: String
-        let date: Date
-        let category: String?
-        var id: String { "\(title)|\(date.timeIntervalSince1970)" }
-    }
-    /// Exams, midterms and finals in the next 30 days.
+    typealias Exam = ExamPrep.Exam
+    /// Exams, midterms and finals in the next 60 days (the whole finals period
+    /// in mid-November), each with the user's prep events for it.
     @Published private(set) var exams: [Exam] = []
     /// Course number → subject letters from class events ("3231" → "CPSC").
     let coursePrefixes = Dictionary(uniqueKeysWithValues: CoachCourse.known.compactMap { course -> (String, String)? in
@@ -64,17 +60,10 @@ final class ClassCalendar: ObservableObject {
             withStart: start, end: cal.date(byAdding: .day, value: 1, to: start)!, calendars: nil))
         today = events.filter { Self.isClass($0) && Self.isLocal($0) }.sorted { $0.startDate < $1.startDate }
         let ahead = store.events(matching: store.predicateForEvents(
-            withStart: Date(), end: cal.date(byAdding: .day, value: 30, to: start)!, calendars: nil))
+            withStart: Date(), end: cal.date(byAdding: .day, value: 60, to: start)!, calendars: nil))
         exams = Self.enrolledExams(in: ahead)
         status = today.isEmpty ? "No classes on your calendar today"
             : "\(today.count) class\(today.count == 1 ? "" : "es") today: " + today.map { $0.title ?? "" }.joined(separator: ", ")
-    }
-
-    /// "PSET 5 — start after exam" mentions an exam; it isn't one.
-    nonisolated static func isExam(_ title: String) -> Bool {
-        title.range(of: #"(?i)\b(exam|midterm|final)\b"#, options: .regularExpression) != nil
-            && title.range(of: #"(?i)\b(review session|office hours|pset|problem set|homework|hw|due|after (the )?exam|study|prep)\b"#,
-                            options: .regularExpression) == nil
     }
 
     /// Classes (and exams) on any day, one per title and start.
@@ -98,18 +87,14 @@ final class ClassCalendar: ObservableObject {
         let start = cal.startOfDay(for: day)
         let events = store.events(matching: store.predicateForEvents(
             withStart: start, end: cal.date(byAdding: .day, value: 1, to: start)!, calendars: nil))
-        return Self.enrolledExams(in: events.filter { !$0.isAllDay })
+        return Self.enrolledExams(in: events).filter { cal.isDate($0.date, inSameDayAs: day) }
     }
 
+    /// Prep reminders ("3231 Final — review begins") become the exam's plan, not exams.
     private static func enrolledExams(in events: [EKEvent]) -> [Exam] {
-        var seen = Set<String>()
-        return events.compactMap { event -> Exam? in
-            let title = event.title ?? ""
-            guard isExam(title), let course = CoachCourse.enrolledCourse(forCalendarTitle: title) else { return nil }
-            return Exam(title: title, date: event.startDate, category: course.category)
-        }
-        .filter { seen.insert($0.id).inserted }
-        .sorted { $0.date < $1.date }
+        ExamPrep.exams(in: events.filter { !$0.isAllDay }.map {
+            ExamPrep.Event(title: $0.title ?? "", start: $0.startDate, busy: $0.availability != .free)
+        })
     }
 
     /// 10/26: travelling on Pacific time, the Eastern-time CPSC 3231 and an audit class

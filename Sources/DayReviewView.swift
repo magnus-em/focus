@@ -822,7 +822,7 @@ private struct ExamDebriefCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("How did \(exam.title) go?").font(.system(size: 11.5, weight: .bold))
+            Text("How did your \(exam.name) go?").font(.system(size: 11.5, weight: .bold))
             if saved || UserDefaults.standard.bool(forKey: key) {
                 Text("Saved. The weekly review will compare it with how you prepared.")
                     .font(.system(size: 10)).foregroundStyle(.secondary)

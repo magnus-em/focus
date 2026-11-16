@@ -128,7 +128,7 @@ struct CommitmentView: View {
         let previous = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
         return NextBlockPlanner.suggest(on: Date(), startWith: EveningLog.entry(for: previous)?.firstTask,
             commitment: text.isEmpty ? dayStore.todayRecord?.commitmentText : text,
-            exams: calendar.exams.map { .init(title: $0.title, date: $0.date, category: $0.category) })
+            exams: calendar.exams.map { .init(title: $0.name, date: $0.date, category: $0.category) })
     }
 
     private var greeting: String {
