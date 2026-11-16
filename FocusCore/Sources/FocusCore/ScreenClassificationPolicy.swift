@@ -72,6 +72,11 @@ public enum ScreenClassificationPolicy {
             if category == "Admin", isShopping(title: title, text: text) {
                 return Decision(category: "Leisure", reason: "Shopping is Leisure, not an errand", uncertain: false)
             }
+            // 11/15: an Anduril "Submit Availability" form and its ModernLoop status page ("scheduling your
+            // next interview") were Recruiting and auto-switched Admin to Recruiting; undone, kept Admin.
+            if category == "Recruiting", !isMailThread(app: app, title: title), showsInterviewScheduling(title: title, text: text) {
+                return Decision(category: "Admin", reason: "Scheduling an interview is an errand", uncertain: false)
+            }
             // 10/17: Amazon.jobs sign-up, a résumé upload in a job-application agent and a chat
             // about which internships to apply to were called Admin while Recruiting ran.
             if category == "Admin" || category == "SWE", showsJobApplication(title: title, text: category == "Admin" ? text : "") {
@@ -229,6 +234,15 @@ public enum ScreenClassificationPolicy {
                          "upload resume", "uploading resume", "upload your resume", "cover letter", "apply now",
                          "submit application", "applied to", "recruiter", "careers page"]
         return bodyMarks.filter(body.contains).count >= 2
+    }
+
+    public static func showsInterviewScheduling(title: String, text: String) -> Bool {
+        let title = normalized(String(title.prefix(240)))
+        let body = normalized(String(text.prefix(2400)))
+        let marks = ["modernloop", "goodtime", "calendly", "view availability", "submit availability", "your availability",
+                     "scheduling your next interview", "schedule your interview", "times shown in", "select all ("]
+        let found = marks.filter(body.contains).count
+        return title.contains("availability") && found >= 1 || found >= 2
     }
 
     public static func supportsRecruiting(title: String, text: String) -> Bool {

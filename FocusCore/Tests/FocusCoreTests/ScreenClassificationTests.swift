@@ -397,6 +397,18 @@ final class SocialFeedPolicyTests: XCTestCase {
             title: "Compiler Explorer", text: "", source: .learned).category, "Recruiting")
     }
 
+    func testInterviewSchedulingIsAdmin() {
+        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Recruiting", app: "Google Chrome",
+            title: "Submit Availability", text: "Times shown in ET\nNovember - December 2026\nSelect all (16)\nMorning").category, "Admin")
+        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Recruiting", app: "Google Chrome",
+            title: "Home", text: "for 2027 Software Engineer Intern at Anduril\nYour recruiting team is scheduling your next\ninterview\nView availability\nPowered by ModernLoop").category, "Admin")
+        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Recruiting", app: "Google Chrome",
+            title: "Hi from Anduril! - magnus…yale.edu - Yale University Mail",
+            text: "Intern Interview process\nI'll go ahead and have my coordinator reach out to schedule your first tech screen. Recruiter").category, "Recruiting")
+        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Recruiting", app: "Google Chrome",
+            title: "Software Engineer Intern | Anduril Careers", text: "Apply now").category, "Recruiting")
+    }
+
     func testFocusLogoChatsRemindersAndSignInPages() {
         XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "SWE", app: "Claude", title: "Focus Logo Round 1",
             text: "Logo design for Focus").category, "Admin")
