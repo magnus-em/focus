@@ -1965,6 +1965,19 @@ final class ScreenCoach {
               transition || hour >= 15 else { return }
         var nudged = UserDefaults.standard.dictionary(forKey: Self.nudgedKey) as? [String: String] ?? [:]
         let today = CoachDay.dayKey(now)
+        // Before the interview only prep is asked for; homework nudges wait.
+        if let sprint = PrepSprint.current(now: now) {
+            guard nudged["prep"] != today, !(active && sprint.counts(label)), let first = sprint.categories.first else { return }
+            let prep = Goals.Goal(title: "\(sprint.title) prep", why: "Marathon LeetCode and interview prep until \(sprint.whenText).",
+                                  categories: sprint.categories, dailyMinutes: sprint.dailyMinutes)
+            let done = minutesToday(prep)
+            guard done < sprint.dailyMinutes, transition || done == 0 else { return }
+            nudged["prep"] = today
+            UserDefaults.standard.set(nudged, forKey: Self.nudgedKey)
+            showGoalNudge(prep, first: first, done: done, minimum: sprint.dailyMinutes, running: active ? label : nil,
+                          subtitle: "Interview \(sprint.whenText), \(sprint.timeLeft(now: now)) left. Start prep now?")
+            return
+        }
         for g in GoalsStore.shared.avoided {
             guard let minimum = g.dailyMinutes, minimum > 0, let first = g.categories.first,
                   nudged[g.id.uuidString] != today else { continue }
@@ -1978,12 +1991,13 @@ final class ScreenCoach {
         }
     }
 
-    private func showGoalNudge(_ g: Goals.Goal, first: String, done: Double, minimum: Double, running: String?) {
+    private func showGoalNudge(_ g: Goals.Goal, first: String, done: Double, minimum: Double, running: String?,
+                               subtitle: String? = nil) {
         let rank = (GoalsStore.shared.active.firstIndex { $0.id == g.id } ?? 0) + 1
         let m = AwayPromptModel(
             icon: "flag",
             title: done < 1 ? "\(g.title): nothing yet today" : "\(g.title): \(Int(done)) of \(Int(minimum)) min today",
-            subtitle: "Your #\(rank) goal, one you put off. Start \(Int((minimum - done).rounded())) min now?",
+            subtitle: subtitle ?? "Your #\(rank) goal, one you put off. Start \(Int((minimum - done).rounded())) min now?",
             question: g.why,
             keep: "Not now",
             options: g.categories.prefix(2).map { Optional($0) }, tags: settings.tags

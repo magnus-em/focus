@@ -166,10 +166,10 @@ final class CoachDayWorker: ObservableObject {
             }
             let text = CoachDay.prompt(pack)
             let model = XAIClient.Model.strong
-            let estimate = XAIClient.estimateUSD(model: model, text: CoachDay.system + text, images: images.count,
+            let estimate = XAIClient.estimateUSD(model: model, text: PrepSprint.system(CoachDay.system) + text, images: images.count,
                                                  maxOutputTokens: 16000, reasoningEffort: "low")
             let reply = try await Coach.budget.run(estimateUSD: estimate, model: model, purpose: "day \(key)") {
-                try await client.complete(model: model, system: CoachDay.system, text: text, images: images,
+                try await client.complete(model: model, system: PrepSprint.system(CoachDay.system), text: text, images: images,
                                           schema: CoachDay.schema, reasoningEffort: "low", maxOutputTokens: 16000,
                                           timeout: 600)
             }

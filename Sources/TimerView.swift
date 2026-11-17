@@ -97,6 +97,7 @@ struct TimerView: View {
                     done: { leetCode.finishPractice(); onOpenLeetCode() }
                 )
             }
+            if let sprint = PrepSprint.current() { prepRow(sprint) }
             attention
             controlBar
             detailsButton
@@ -534,6 +535,27 @@ struct TimerView: View {
         case nil:
             EmptyView()
         }
+    }
+
+    private func prepRow(_ sprint: PrepSprint) -> some View {
+        let now = Date()
+        let today = Calendar.current.startOfDay(for: now)
+        let todayMinutes = sprint.categories.reduce(0.0) { $0 + (todayCategoryTotals[$1] ?? 0) }
+        var total = store.sessions.reduce(0.0) { acc, s in
+            guard s.type == .work, sprint.counts(s.label) else { return acc }
+            let end = s.startTime.addingTimeInterval(s.durationMinutes * 60)
+            return acc + max(0, end.timeIntervalSince(max(s.startTime, sprint.start))) / 60
+        }
+        if let live = timer.currentInProgressSession, live.type == .work, sprint.counts(live.label) {
+            total += live.durationMinutes
+        }
+        let prepping = timer.isActive && !timer.isOnBreak && sprint.counts(timer.currentLabel)
+        let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: sprint.start), to: today).day ?? 0
+        var facts = ["Today \(hm(todayMinutes))", leetCode.todayCount == 1 ? "1 problem" : "\(leetCode.todayCount) problems"]
+        if days > 0 { facts.append("\(hm(total)) since \(sprint.start.formatted(.dateTime.weekday(.abbreviated)))") }
+        return PrepSprintRow(title: "\(sprint.title) · \(sprint.whenText)", left: "\(sprint.timeLeft(now: now)) left",
+                             facts: facts.joined(separator: " · "), prepping: prepping,
+                             start: { timer.switchTo(sprint.categories.first ?? FocusCategories.leetCode) })
     }
 
     private func fixText(_ f: DayStory.Fix) -> String {
@@ -1385,6 +1407,47 @@ struct LeetCodeSessionRow: View {
         .padding(.horizontal, 12)
         .frame(minHeight: 46)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
+    }
+}
+
+/// The countdown to the interview the prep sprint is for (`PrepSprint`).
+struct PrepSprintRow: View {
+    let title: String
+    let left: String
+    let facts: String
+    let prepping: Bool
+    let start: () -> Void
+
+    private var color: Color { categoryColor(FocusCategories.leetCode) }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "flag.checkered")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(color)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(left).font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(color)
+                }
+                Text("Prep: \(facts)")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(Color.secondaryText)
+                    .lineLimit(1)
+            }
+            if !prepping {
+                Button("Prep", action: start)
+                    .buttonStyle(.plainHit)
+                    .font(.system(size: 12, weight: .semibold))
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(Capsule().fill(color.opacity(0.16)))
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 46)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(color.opacity(0.08)))
     }
 }
 

@@ -26,16 +26,16 @@ enum InsightsWriter {
     static func write(facts: String, period: DateInterval) async throws -> InsightsReport.Report {
         let user = "Write this week's analysis from these facts.\n\n" + facts
         if RecallCoach.isConfigured {
-            let r = try await RecallCoach.insights(system: InsightsReport.system, user: user, schema: InsightsReport.schema)
+            let r = try await RecallCoach.insights(system: PrepSprint.system(InsightsReport.system), user: user, schema: InsightsReport.schema)
             return InsightsReport.Report(writtenAt: Date(), periodStart: period.start, periodEnd: period.end,
                                          model: RecallCoach.model, author: "Focus", costUSD: nil,
                                          content: try InsightsReport.decode(r.json))
         }
         guard let client = Coach.client else { throw Failure.noModel }
         let model = XAIClient.Model.strong
-        let estimate = XAIClient.estimateUSD(model: model, text: InsightsReport.system + user, images: 0, maxOutputTokens: 8000)
+        let estimate = XAIClient.estimateUSD(model: model, text: PrepSprint.system(InsightsReport.system) + user, images: 0, maxOutputTokens: 8000)
         let reply = try await budget.run(estimateUSD: estimate, model: model, purpose: "insights") {
-            try await client.complete(model: model, system: InsightsReport.system, text: user, schema: InsightsReport.schema,
+            try await client.complete(model: model, system: PrepSprint.system(InsightsReport.system), text: user, schema: InsightsReport.schema,
                                       reasoningEffort: "high", maxOutputTokens: 8000, timeout: 600)
         }
         return InsightsReport.Report(writtenAt: Date(), periodStart: period.start, periodEnd: period.end,
