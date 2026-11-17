@@ -95,9 +95,9 @@ struct TimerView: View {
                     ($0.title, leetCode.problem(for: $0).difficulty.rawValue)
                 } : nil, history: attemptHistory,
                     unlogged: attempts.isRunning ? nil : attempts.state.done.last { Calendar.current.isDateInToday($0.start) && !leetCode.isLogged($0) },
-                    log: { a in leetCode.logAttempt(a); onOpenLeetCode() })
-            }
-            if showsLeetCodeContext && detent == .small {
+                    log: { a in leetCode.logAttempt(a); onOpenLeetCode() },
+                    logSolve: leetCode.workingOnProblem ? { leetCode.finishPractice(); onOpenLeetCode() } : nil)
+            } else if showsLeetCodeContext && detent == .small {
                 LeetCodeSessionRow(
                     title: leetCode.workingOnProblem ? leetCode.activePractice?.title : nil,
                     seconds: leetCode.activeSeconds,
@@ -1435,6 +1435,8 @@ struct LeetCodeAttemptCard: View {
     /// Today's latest attempt that never made it into the solve log.
     var unlogged: LeetCodeAttempt? = nil
     var log: (LeetCodeAttempt) -> Void = { _ in }
+    /// Log the problem on screen without timing it (the old Done).
+    var logSolve: (() -> Void)? = nil
 
     private var color: Color { categoryColor(FocusCategories.leetCode) }
 
@@ -1471,8 +1473,19 @@ struct LeetCodeAttemptCard: View {
                 }
                 .buttonStyle(.plainHit)
             }
-            if let history {
-                Text(history).font(.system(size: 11, weight: .medium).monospacedDigit()).lineLimit(1)
+            if history != nil || (logSolve != nil && store.state.running == nil && unlogged == nil) {
+                HStack(spacing: 6) {
+                    Text(history ?? "").font(.system(size: 11, weight: .medium).monospacedDigit()).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if let logSolve, store.state.running == nil, unlogged == nil {
+                        Button("Log solve", action: logSolve)
+                            .buttonStyle(.plainHit)
+                            .font(.system(size: 11, weight: .semibold))
+                            .padding(.horizontal, 10)
+                            .frame(height: 24)
+                            .background(Capsule().fill(color.opacity(0.16)))
+                    }
+                }
             }
             if let u = unlogged {
                 HStack(spacing: 6) {
@@ -1518,9 +1531,6 @@ struct LeetCodeAttemptCard: View {
             parts.append(s.count == 1 ? "1 attempt today" : "\(s.count) attempts today")
             parts.append("\(s.withinTarget) in time")
             if let m = s.medianSeconds { parts.append("median \(LeetCodeAttempts.clock(m))") }
-        }
-        if let last = store.state.done.last, store.state.running == nil {
-            parts.append("last \(LeetCodeAttempts.clock(last.seconds))")
         }
         return parts.joined(separator: " · ") + "  ·  ⌃⌥⌘]"
     }
