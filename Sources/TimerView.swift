@@ -93,7 +93,9 @@ struct TimerView: View {
             if PrepSprint.current() != nil || showsLeetCodeContext || attempts.isRunning {
                 LeetCodeAttemptCard(store: attempts, problem: leetCode.workingOnProblem ? leetCode.activePractice.map {
                     ($0.title, leetCode.problem(for: $0).difficulty.rawValue)
-                } : nil)
+                } : nil, history: attemptHistory,
+                    unlogged: attempts.isRunning ? nil : attempts.state.done.last { Calendar.current.isDateInToday($0.start) && !leetCode.isLogged($0) },
+                    log: { a in leetCode.logAttempt(a); onOpenLeetCode() })
             }
             if showsLeetCodeContext && detent == .small {
                 LeetCodeSessionRow(
@@ -541,6 +543,12 @@ struct TimerView: View {
         case nil:
             EmptyView()
         }
+    }
+
+    private var attemptHistory: String? {
+        let running = attempts.state.running
+        guard let slug = running?.slug ?? (leetCode.workingOnProblem ? leetCode.activePractice?.slug : nil) else { return nil }
+        return leetCode.attemptHistory(slug: slug, times: attempts.state.done, excluding: running?.start)
     }
 
     private func prepRow(_ sprint: PrepSprint) -> some View {
@@ -1422,6 +1430,11 @@ struct LeetCodeAttemptCard: View {
     @ObservedObject var store: LeetCodeAttemptStore
     /// The problem on screen now (title, difficulty), for an attempt not yet started.
     let problem: (title: String, difficulty: String)?
+    /// "Solved 2× before · best 9:33" for this problem.
+    var history: String? = nil
+    /// Today's latest attempt that never made it into the solve log.
+    var unlogged: LeetCodeAttempt? = nil
+    var log: (LeetCodeAttempt) -> Void = { _ in }
 
     private var color: Color { categoryColor(FocusCategories.leetCode) }
 
@@ -1457,6 +1470,22 @@ struct LeetCodeAttemptCard: View {
                         .background(Capsule().fill(running == nil ? color.opacity(0.2) : Color.red.opacity(0.18)))
                 }
                 .buttonStyle(.plainHit)
+            }
+            if let history {
+                Text(history).font(.system(size: 11, weight: .medium).monospacedDigit()).lineLimit(1)
+            }
+            if let u = unlogged {
+                HStack(spacing: 6) {
+                    Text("\(u.title ?? "Last attempt") in \(LeetCodeAttempts.clock(u.seconds)) isn't logged")
+                        .font(.system(size: 11)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button("Log it") { log(u) }
+                        .buttonStyle(.plainHit)
+                        .font(.system(size: 11, weight: .semibold))
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
+                        .background(Capsule().fill(color.opacity(0.16)))
+                }
             }
             Text(footer).font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.secondaryText).lineLimit(1)
         }

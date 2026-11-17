@@ -146,6 +146,11 @@ struct FocusApp: App {
             return (s.title, s.slug, leetCode.problem(for: s).difficulty.rawValue)
         }
         let leetCodeCtrl = LeetCodeWindowController()
+        LeetCodeAttemptStore.shared.onStopped = { [weak leetCode, weak leetCodeCtrl] a in
+            guard let leetCode, let leetCodeCtrl, a.slug != nil else { return }
+            leetCode.logAttempt(a)
+            leetCodeCtrl.open(store: leetCode, settings: appSettings)
+        }
         _leetCodeStore       = StateObject(wrappedValue: leetCode)
         _leetCodeController  = StateObject(wrappedValue: leetCodeCtrl)
         let recall = RecallStore(container: focusContainer)

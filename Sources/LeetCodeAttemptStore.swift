@@ -16,6 +16,8 @@ final class LeetCodeAttemptStore: ObservableObject {
     /// The problem you're on, from the LeetCode store (title, slug, difficulty).
     var currentProblem: () -> (title: String, slug: String, difficulty: String)? = { nil }
     weak var timer: TimerManager?
+    /// Opens the solve log for a stopped attempt (LeetCode window).
+    var onStopped: ((LeetCodeAttempt) -> Void)?
 
     private init() {
         state = UserDefaults.standard.data(forKey: Self.key)
@@ -51,6 +53,7 @@ final class LeetCodeAttemptStore: ObservableObject {
         let a = state.stop(at: Date())
         SyncLog.event("lcAttemptStop", ["seconds": Int(a?.seconds ?? 0), "problem": a?.slug ?? ""])
         save()
+        if let a { onStopped?(a) }
         return a
     }
 

@@ -412,6 +412,22 @@ struct LeetCodeView: View {
                 Button("Open on LeetCode") { openOnLeetCode(p) }
                 Button("Mark solved…") { logTarget = p }
             }
+            let timed = LeetCodeAttemptStore.shared.state.done.filter { $0.slug == p.slug }
+            if !timed.isEmpty {
+                Divider()
+                Text("STOPWATCH").font(.system(size: 9, weight: .bold)).tracking(1).foregroundStyle(.tertiary)
+                ForEach(timed.suffix(10).reversed()) { a in
+                    HStack(spacing: 8) {
+                        Circle().fill(a.withinTarget ? Color.green : Color.red).frame(width: 7, height: 7)
+                        Text(a.start.formatted(date: .abbreviated, time: .shortened))
+                            .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+                        Text(LeetCodeAttempts.clock(a.seconds)).font(.system(size: 11, weight: .medium).monospacedDigit())
+                        Text("target \(a.targetMinutes) min").font(.system(size: 10)).foregroundStyle(.secondary)
+                        Spacer()
+                        if !store.isLogged(a) { Button("Log it") { store.logAttempt(a) }.controlSize(.small) }
+                    }
+                }
+            }
             if !history.isEmpty {
                 Divider()
                 Text("YOUR ATTEMPTS").font(.system(size: 9, weight: .bold)).tracking(1).foregroundStyle(.tertiary)

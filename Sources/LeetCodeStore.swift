@@ -264,6 +264,42 @@ final class LeetCodeStore: ObservableObject {
         refreshPractice(forceSave: true)
     }
 
+    /// A stopped attempt goes through the same log form as Done, with the
+    /// stopwatch's time instead of the screen-filled work clock (user, 11/17:
+    /// Merge Intervals in 9:30 didn't count as done).
+    func logAttempt(_ a: LeetCodeAttempt) {
+        guard finishingPractice == nil, let slug = a.slug else { return }
+        refreshPractice()
+        if practice.active?.slug != slug {
+            practice.select(slug: slug, title: a.title ?? slug, at: a.start)
+        }
+        guard var session = practice.finish(at: Date()) else { return }
+        session.seconds = a.seconds
+        finishingPractice = session
+        refreshPractice(forceSave: true)
+    }
+
+    /// Logged as a solve, or answered "not solved yet", after this attempt started.
+    func isLogged(_ a: LeetCodeAttempt) -> Bool {
+        guard let slug = a.slug else { return true }
+        let from = a.start.addingTimeInterval(-60)
+        return attempts.contains { $0.problem.slug == slug && $0.date >= from }
+            || practice.sessions.contains { $0.slug == slug && $0.outcome != .draft && ($0.finishedAt ?? .distantPast) >= from }
+    }
+
+    /// "Solved 2× before · best 9:33 · last 12:10", for the stopwatch card.
+    func attemptHistory(slug: String, times: [LeetCodeAttempt], excluding running: Date? = nil) -> String {
+        let solves = attempts.filter { $0.problem.slug == slug && (running == nil || $0.date < running!) }
+        let timed = times.filter { $0.slug == slug }.map(\.seconds)
+        var parts: [String] = []
+        if solves.isEmpty && timed.isEmpty { return "First time on this one" }
+        parts.append(solves.isEmpty ? "Not solved before" : "Solved \(solves.count)× before")
+        if let best = timed.min() { parts.append("best \(LeetCodeAttempts.clock(best))") }
+        else if let m = solves.compactMap(\.entry.solveMinutes).min() { parts.append("best \(m) min") }
+        if timed.count > 1, let last = timed.last { parts.append("last \(LeetCodeAttempts.clock(last))") }
+        return parts.joined(separator: " · ")
+    }
+
     func reviewPractice(_ session: LeetCodePracticeState.Session) {
         guard finishingPractice == nil else { return }
         if session.id == practice.activeID { finishPractice(); return }
