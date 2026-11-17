@@ -1439,13 +1439,7 @@ struct LeetCodeAttemptCard: View {
                 Text("target \(target):00").font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.secondaryText)
             }
             HStack(alignment: .center, spacing: 12) {
-                if running != nil {
-                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                        clock(store.state.elapsed(at: ctx.date), target: target)
-                    }
-                } else {
-                    clock(0, target: target)
-                }
+                clock(running == nil ? 0 : store.state.elapsed(at: store.now), target: target)
                 Spacer(minLength: 4)
                 if running != nil {
                     Button { store.discard() } label: {

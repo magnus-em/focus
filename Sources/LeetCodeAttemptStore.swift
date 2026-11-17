@@ -9,6 +9,10 @@ final class LeetCodeAttemptStore: ObservableObject {
     private static let key = "leetCode.attempts.v1"
 
     @Published private(set) var state: LeetCodeAttempts
+    /// Ticks once a second while an attempt runs. A TimelineView in the
+    /// menu bar label re-rendered itself in a loop and froze the app (11/17).
+    @Published private(set) var now = Date()
+    private var ticker: Timer?
     /// The problem you're on, from the LeetCode store (title, slug, difficulty).
     var currentProblem: () -> (title: String, slug: String, difficulty: String)? = { nil }
     weak var timer: TimerManager?
@@ -16,6 +20,18 @@ final class LeetCodeAttemptStore: ObservableObject {
     private init() {
         state = UserDefaults.standard.data(forKey: Self.key)
             .flatMap { try? JSONDecoder().decode(LeetCodeAttempts.self, from: $0) } ?? LeetCodeAttempts()
+        updateTicker()
+    }
+
+    private func updateTicker() {
+        now = Date()
+        if state.running == nil { ticker?.invalidate(); ticker = nil; return }
+        guard ticker == nil else { return }
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.now = Date() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        ticker = t
     }
 
     var isRunning: Bool { state.running != nil }
@@ -50,6 +66,7 @@ final class LeetCodeAttemptStore: ObservableObject {
     func remove(_ id: UUID) { state.remove(id); save() }
 
     private func save() {
+        updateTicker()
         if let data = try? JSONEncoder().encode(state) { UserDefaults.standard.set(data, forKey: Self.key) }
     }
 }

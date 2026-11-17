@@ -461,11 +461,8 @@ struct MenuBarTitle: View {
 
     var body: some View {
         if let r = attempts.state.running {
-            TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                let t = "LC  \(LeetCodeAttempts.clock(ctx.date.timeIntervalSince(r.start))) / \(r.targetMinutes):00"
-                Image(nsImage: Self.image(t, symbol: "stopwatch", ""))
-                    .accessibilityLabel("LeetCode attempt \(t)")
-            }
+            let t = "LC  \(LeetCodeAttempts.clock(attempts.now.timeIntervalSince(r.start))) / \(r.targetMinutes):00"
+            Text(t).accessibilityLabel("LeetCode attempt \(t)")
         } else {
             main
         }
