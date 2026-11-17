@@ -32,6 +32,7 @@ struct TimerView: View {
     @ObservedObject private var syncMonitor = CloudSyncMonitor.shared
     @ObservedObject private var watcher = ScreenWatcher.shared
     @ObservedObject private var streak = FocusStreakStore.shared
+    @ObservedObject private var attempts = LeetCodeAttemptStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var savedCategoryTotals: [String: Double] = [:]
     @State private var whereWasI: WhereWasI.Line?
@@ -88,6 +89,11 @@ struct TimerView: View {
             hero
             if !timer.isActive {
                 if !FocusCategories.isLife(timer.currentLabel) { presets }
+            }
+            if PrepSprint.current() != nil || showsLeetCodeContext || attempts.isRunning {
+                LeetCodeAttemptCard(store: attempts, problem: leetCode.workingOnProblem ? leetCode.activePractice.map {
+                    ($0.title, leetCode.problem(for: $0).difficulty.rawValue)
+                } : nil)
             }
             if showsLeetCodeContext && detent == .small {
                 LeetCodeSessionRow(
@@ -1407,6 +1413,93 @@ struct LeetCodeSessionRow: View {
         .padding(.horizontal, 12)
         .frame(minHeight: 46)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
+    }
+}
+
+/// Start/stop stopwatch for one LeetCode attempt against the interview pace
+/// for its difficulty (`LeetCodeAttempts`); ⌃⌥⌘] does the same from anywhere.
+struct LeetCodeAttemptCard: View {
+    @ObservedObject var store: LeetCodeAttemptStore
+    /// The problem on screen now (title, difficulty), for an attempt not yet started.
+    let problem: (title: String, difficulty: String)?
+
+    private var color: Color { categoryColor(FocusCategories.leetCode) }
+
+    var body: some View {
+        let running = store.state.running
+        let title = running.map { $0.title ?? "LeetCode attempt" } ?? problem?.title ?? "LeetCode attempt"
+        let difficulty = running?.difficulty ?? problem?.difficulty
+        let target = LeetCodeAttempts.target(difficulty)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "stopwatch").font(.system(size: 12, weight: .semibold)).foregroundStyle(color)
+                Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                if let difficulty { Text(difficulty).font(.system(size: 11)).foregroundStyle(Color.secondaryText) }
+                Spacer(minLength: 4)
+                Text("target \(target):00").font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.secondaryText)
+            }
+            HStack(alignment: .center, spacing: 12) {
+                if running != nil {
+                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                        clock(store.state.elapsed(at: ctx.date), target: target)
+                    }
+                } else {
+                    clock(0, target: target)
+                }
+                Spacer(minLength: 4)
+                if running != nil {
+                    Button { store.discard() } label: {
+                        Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Color.secondaryText)
+                            .iconTarget()
+                    }
+                    .buttonStyle(.plainHit)
+                    .help("Drop this attempt")
+                }
+                Button { store.toggle() } label: {
+                    Label(running == nil ? "Start" : "Stop", systemImage: running == nil ? "play.fill" : "stop.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .padding(.horizontal, 16)
+                        .frame(height: 34)
+                        .background(Capsule().fill(running == nil ? color.opacity(0.2) : Color.red.opacity(0.18)))
+                }
+                .buttonStyle(.plainHit)
+            }
+            Text(footer).font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.secondaryText).lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(color.opacity(0.08)))
+    }
+
+    private func clock(_ seconds: Double, target: Int) -> some View {
+        let over = seconds > Double(target * 60)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(LeetCodeAttempts.clock(seconds))
+                .font(.system(size: 34, weight: .semibold, design: .rounded).monospacedDigit())
+                .foregroundStyle(store.isRunning ? (over ? Color.red : Color.primary) : Color.secondaryText)
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.08))
+                    Capsule().fill(over ? Color.red : color)
+                        .frame(width: g.size.width * min(1, seconds / Double(target * 60)))
+                }
+            }
+            .frame(width: 120, height: 4)
+        }
+    }
+
+    private var footer: String {
+        let s = store.state.summary(on: Date())
+        var parts: [String] = []
+        if s.count == 0 { parts.append("No attempts today") } else {
+            parts.append(s.count == 1 ? "1 attempt today" : "\(s.count) attempts today")
+            parts.append("\(s.withinTarget) in time")
+            if let m = s.medianSeconds { parts.append("median \(LeetCodeAttempts.clock(m))") }
+        }
+        if let last = store.state.done.last, store.state.running == nil {
+            parts.append("last \(LeetCodeAttempts.clock(last.seconds))")
+        }
+        return parts.joined(separator: " · ") + "  ·  ⌃⌥⌘]"
     }
 }
 

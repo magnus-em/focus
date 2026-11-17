@@ -140,6 +140,11 @@ struct FocusApp: App {
         let leetCode = LeetCodeStore(catalog: .shared, problemStore: problems, settings: appSettings)
         leetCode.onStartPractice = { [weak timer] in timer?.switchTo(FocusCategories.leetCode) }
         leetCode.connectPractice(timer: timer)
+        LeetCodeAttemptStore.shared.timer = timer
+        LeetCodeAttemptStore.shared.currentProblem = { [weak leetCode] in
+            guard let leetCode, let s = leetCode.activePractice else { return nil }
+            return (s.title, s.slug, leetCode.problem(for: s).difficulty.rawValue)
+        }
         let leetCodeCtrl = LeetCodeWindowController()
         _leetCodeStore       = StateObject(wrappedValue: leetCode)
         _leetCodeController  = StateObject(wrappedValue: leetCodeCtrl)
@@ -452,8 +457,22 @@ struct MenuBarTitle: View {
     @ObservedObject var timer: TimerManager
     @ObservedObject var settings: AppSettings
     @ObservedObject private var streak = FocusStreakStore.shared
+    @ObservedObject private var attempts = LeetCodeAttemptStore.shared
 
     var body: some View {
+        if let r = attempts.state.running {
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                let t = "LC  \(LeetCodeAttempts.clock(ctx.date.timeIntervalSince(r.start))) / \(r.targetMinutes):00"
+                Image(nsImage: Self.image(t, symbol: "stopwatch", ""))
+                    .accessibilityLabel("LeetCode attempt \(t)")
+            }
+        } else {
+            main
+        }
+    }
+
+    @ViewBuilder
+    private var main: some View {
         let name = timer.isOnBreak ? "Break" : timer.currentLabel.isEmpty ? "Focus" : CategoryGroup.of(timer.currentLabel).rawValue
         let title = "\(name)  \(timer.menuBarTimeText)"
         if let extra {

@@ -53,6 +53,7 @@ final class QuickSwitch {
         bind(UInt32(kVK_ANSI_Semicolon)) { [weak self] in self?.openRecall?() }
         bind(UInt32(kVK_ANSI_0)) { [weak self] in self?.stop() }
         bind(UInt32(kVK_ANSI_Quote)) { [weak self] in MainActor.assumeIsolated { self?.showCorrection() } }
+        bind(UInt32(kVK_ANSI_RightBracket)) { [weak self] in MainActor.assumeIsolated { self?.toggleAttempt() } }
         for (i, k) in Self.categoryKeys.enumerated() {
             bind(UInt32(k.code)) { [weak self] in
                 guard let self, i < self.settings.tags.count else { return }
@@ -68,6 +69,20 @@ final class QuickSwitch {
             case .stop: self.toast.show(icon: "iphone", title: "Stopped", detail: "from another device")
             case .startBreak: self.toast.show(icon: "iphone", title: "Break started", detail: "from another device")
             }
+        }
+    }
+
+    /// ⌃⌥⌘] starts or stops the LeetCode attempt stopwatch.
+    @MainActor
+    func toggleAttempt() {
+        let store = LeetCodeAttemptStore.shared
+        if let a = store.toggle() {
+            toast.show(icon: "stopwatch", title: "Attempt: \(LeetCodeAttempts.clock(a.seconds))",
+                       detail: "\(a.title ?? "LeetCode") · target \(a.targetMinutes) min\(a.withinTarget ? ", made it" : "")")
+        } else if let r = store.state.running {
+            toast.show(icon: "stopwatch", title: "Attempt started", detail: "\(r.title ?? "LeetCode") · target \(r.targetMinutes) min")
+        } else {
+            toast.show(icon: "stopwatch", title: "Attempt dropped", detail: "under 10 seconds")
         }
     }
 
@@ -152,6 +167,7 @@ final class QuickSwitch {
         case "toggle": toggle()
         case "switcher": showSwitcher()
         case "recall": openRecall?()
+        case "attempt": MainActor.assumeIsolated { toggleAttempt() }
         case "insights":
             Task { @MainActor in
                 let store = InsightsStore.shared
