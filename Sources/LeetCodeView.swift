@@ -1,5 +1,4 @@
 import AppKit
-import Charts
 import FocusCore
 import SwiftUI
 
@@ -58,6 +57,7 @@ struct LeetCodeView: View {
     @ObservedObject var store: LeetCodeStore
     @ObservedObject var catalog: LeetCodeCatalog
     @ObservedObject var settings: AppSettings
+    var initialTab: Tab = .grind
 
     enum StatusFilter: String, CaseIterable, Identifiable {
         case all = "All", todo = "To do", solved = "Solved", review = "Review"
@@ -80,6 +80,7 @@ struct LeetCodeView: View {
     @State private var logTarget: LCProblem?
     @State private var pick: LCPick?
     @State private var pickMode: PickMode = .smart
+    @State private var showAllDays = false
 
     private var filtered: [LCProblem] {
         var pool = catalog.problems
@@ -130,6 +131,7 @@ struct LeetCodeView: View {
             .frame(maxWidth: .infinity)
         }
         .frame(minWidth: 920, minHeight: 620)
+        .onAppear { tab = initialTab }
         .overlay(alignment: .top) { celebrationBanner }
         .onChange(of: selectedSlug) { _, slug in
             if let slug, let problem = catalog.problem(slug: slug) { store.start(problem) }
@@ -144,7 +146,7 @@ struct LeetCodeView: View {
             }
         }
         .sheet(item: $store.finishingPractice) { session in
-            LCLogSheet(problem: store.problem(for: session), suggestedMinutes: session.minutes,
+            LCLogSheet(problem: store.problem(for: session), suggestedMinutes: session.minutes, suggestedSeconds: session.seconds > 0 ? session.seconds : nil,
                        allowUnsolved: true, workedAt: session.startedAt, draft: session.draftDetails,
                        onDefer: { store.keepPracticeDetails(id: session.id, details: $0) }) { details in
                 store.completePractice(session, details: details)
@@ -228,7 +230,7 @@ struct LeetCodeView: View {
                     .contextMenu {
                         Button("Open on LeetCode") { openOnLeetCode(p) }
                         Button("Start timer") { store.start(p); selectedSlug = p.slug }
-                        Button("Mark solved…") { logTarget = p }
+                        Button("Log it…") { logTarget = p }
                     }
             }
             .listStyle(.inset)
@@ -431,7 +433,7 @@ struct LeetCodeView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(lcOrange)
                 Button("Open on LeetCode") { openOnLeetCode(p) }
-                Button("Mark solved…") { logTarget = p }
+                Button("Log it…") { logTarget = p }
             }
             let timed = LeetCodeAttemptStore.shared.state.done.filter { $0.slug == p.slug }
             if !timed.isEmpty {
@@ -631,298 +633,226 @@ struct LeetCodeView: View {
 
     @ViewBuilder
     private var statsTab: some View {
-        summaryRow
-        chartCard
-        patternCard
-        HStack(alignment: .top, spacing: 14) {
-            mixCard
-            speedCard
+        let reps = store.reps
+        if reps.isEmpty {
+            Text("Log a problem and this fills in: how each week went, the problems you’ve redone and whether they got better, and which patterns still trip you up.")
+                .font(.system(size: 13)).foregroundStyle(Color.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            thisWeekCard(reps)
+            redoCard(reps)
+            weeksCard(reps)
+            patternsCard(reps)
+            repsCard(reps)
         }
-        HStack(alignment: .top, spacing: 14) {
-            qualityCard
-            listsCard
-        }
-        milestonesCard
         catalogFooter
     }
 
-    private var summaryRow: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(store.uniqueSolved)").font(.system(size: 30, weight: .bold, design: .rounded))
-                Text("unique solved · \(store.attempts.count) attempts").font(.system(size: 10)).foregroundStyle(.secondary)
-            }
-            Spacer()
-            ForEach(ProblemDifficulty.allCases, id: \.self) { d in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(store.uniqueSolved(d))")
-                        .font(.system(size: 20, weight: .semibold, design: .rounded))
-                        .foregroundStyle(d.color)
-                    Text("\(d.rawValue) / \(store.catalogCount(d))").font(.system(size: 10)).foregroundStyle(.secondary)
-                }
-                .frame(minWidth: 80, alignment: .leading)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(store.bestDay)").font(.system(size: 20, weight: .semibold, design: .rounded))
-                Text("best day").font(.system(size: 10)).foregroundStyle(.secondary)
-            }
-            .frame(minWidth: 60, alignment: .leading)
-        }
-        .padding(14)
-        .glassCard(cornerRadius: 12)
-    }
+    private func secs(_ s: Double?) -> String { s.map { LeetCodeAttempts.clock($0) } ?? "—" }
+    private func pct(_ x: Double?) -> String { x.map { "\(Int(($0 * 100).rounded()))%" } ?? "—" }
 
-    private var chartCard: some View {
-        let days = store.series(days: 28)
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                sectionLabel("Last 28 days")
+    private func thisWeekCard(_ reps: [LeetCodeProgress.Rep]) -> some View {
+        let w = LeetCodeProgress.lastSevenDays(reps, now: Date())
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                sectionLabel("Last 7 days")
+                Text("vs the 7 before").font(.system(size: 11)).foregroundStyle(Color.secondaryText)
                 Spacer()
-                Text("dashed line = daily goal").font(.system(size: 9)).foregroundStyle(.tertiary)
+                Text("\(store.uniqueSolved) problems done all-time").font(.system(size: 11)).foregroundStyle(Color.secondaryText)
             }
-            Chart {
-                ForEach(days) { day in
-                    ForEach([(ProblemDifficulty.easy, day.easy), (.medium, day.medium), (.hard, day.hard)], id: \.0) { d, n in
-                        BarMark(x: .value("Day", day.date, unit: .day), y: .value("Solved", n))
-                            .foregroundStyle(by: .value("Difficulty", d.rawValue))
-                    }
-                }
-                RuleMark(y: .value("Goal", store.dailyGoal))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    .foregroundStyle(.secondary)
+            HStack(alignment: .top, spacing: 0) {
+                weekStat("\(w.now.reps)", "problems logged", change: w.before.reps == 0 ? nil : "\(w.now.reps - w.before.reps >= 0 ? "+" : "")\(w.now.reps - w.before.reps)",
+                         better: w.now.reps >= w.before.reps)
+                weekStat(pct(w.now.cleanShare), "got it, no help", change: delta(w.now.cleanShare, w.before.cleanShare),
+                         better: (w.now.cleanShare ?? 0) >= (w.before.cleanShare ?? 0))
+                weekStat(pct(w.now.onPaceShare), "within interview time", change: delta(w.now.onPaceShare, w.before.onPaceShare),
+                         better: (w.now.onPaceShare ?? 0) >= (w.before.onPaceShare ?? 0))
+                weekStat(secs(w.now.medianMediumSeconds), "typical Medium", change: timeDelta(w.now.medianMediumSeconds, w.before.medianMediumSeconds),
+                         better: (w.now.medianMediumSeconds ?? 0) <= (w.before.medianMediumSeconds ?? .infinity))
             }
-            .chartForegroundStyleScale([
-                "Easy": ProblemDifficulty.easy.color,
-                "Medium": ProblemDifficulty.medium.color,
-                "Hard": ProblemDifficulty.hard.color,
-            ])
-            .chartXAxis { AxisMarks(values: .stride(by: .day, count: 7)) { AxisValueLabel(format: .dateTime.month(.abbreviated).day()) } }
-            .frame(height: 150)
+            Text("Interview time: Easy 15 min, Medium 25, Hard 40.")
+                .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
         }
-        .padding(14)
+        .padding(16)
         .glassCard(cornerRadius: 12)
     }
 
-    private var patternCard: some View {
-        let stats = store.patternStats
-        let focus = Set(store.weakestPatterns.prefix(3).map(\.category))
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                sectionLabel("Pattern coverage")
+    private func delta(_ a: Double?, _ b: Double?) -> String? {
+        guard let a, let b else { return nil }
+        let d = Int(((a - b) * 100).rounded())
+        return d == 0 ? "same" : "\(d > 0 ? "+" : "")\(d) pts"
+    }
+
+    private func timeDelta(_ a: Double?, _ b: Double?) -> String? {
+        guard let a, let b else { return nil }
+        let d = a - b
+        return abs(d) < 30 ? "same" : "\(LeetCodeAttempts.clock(abs(d))) \(d < 0 ? "faster" : "slower")"
+    }
+
+    private func weekStat(_ value: String, _ label: String, change: String?, better: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value).font(.system(size: 24, weight: .semibold, design: .rounded).monospacedDigit())
+            Text(label).font(.system(size: 11)).foregroundStyle(Color.secondaryText)
+            if let change {
+                Text(change).font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(change == "same" ? Color.secondaryText : better ? Color.green : Color.orange)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func repChip(_ r: LeetCodeProgress.Rep) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(r.rating.color).frame(width: 7, height: 7)
+            Text(r.rating.rawValue).font(.system(size: 11, weight: .medium))
+            if let s = r.seconds {
+                Text(LeetCodeAttempts.clock(s)).font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(r.onPace == true ? Color.primary : Color.orange)
+            }
+            if r.usedHelp { Text("help").font(.system(size: 10)).foregroundStyle(.orange) }
+        }
+        .padding(.horizontal, 7).padding(.vertical, 3)
+        .background(Capsule().fill(Color.primary.opacity(0.05)))
+        .help(r.date.formatted(date: .abbreviated, time: .shortened))
+    }
+
+    @ViewBuilder
+    private func redoCard(_ reps: [LeetCodeProgress.Rep]) -> some View {
+        let redos = LeetCodeProgress.redos(reps)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                sectionLabel("Problems you’ve redone")
                 Spacer()
-                Text("orange = focus next · click to filter").font(.system(size: 9)).foregroundStyle(.tertiary)
-            }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], spacing: 8) {
-                ForEach(stats) { s in
-                    Button {
-                        pattern = s.category
-                        status = .todo
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(s.category).font(.system(size: 11, weight: .semibold)).lineLimit(1)
-                                Spacer()
-                                Text("\(s.solved)").font(.system(size: 13, weight: .bold, design: .rounded))
-                            }
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(Color.secondary.opacity(0.12))
-                                    Capsule()
-                                        .fill(confidenceColor(s.avgConfidence))
-                                        .frame(width: geo.size.width * min(1, Double(s.solved) / 10))
-                                }
-                            }
-                            .frame(height: 4)
-                            Text(s.lastPracticed.map { "last \(relative($0))" } ?? "not started")
-                                .font(.system(size: 9))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .padding(8)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.06)))
-                        .overlay(RoundedRectangle(cornerRadius: 8)
-                            .stroke(focus.contains(s.category) ? lcOrange.opacity(0.7) : .clear, lineWidth: 1.2))
-                    }
-                    .buttonStyle(.plainHit)
+                if !redos.isEmpty {
+                    Text("\(redos.filter(\.improved).count) of \(redos.count) got better")
+                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondaryText)
                 }
             }
-            Text("Bar fills at 10 solved; colour is average confidence. Aim for 5–10 solid solves per pattern.")
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
-        }
-        .padding(14)
-        .glassCard(cornerRadius: 12)
-    }
-
-    private func confidenceColor(_ avg: Double?) -> Color {
-        guard let avg else { return .secondary }
-        return avg >= 1.5 ? Confidence.solid.color : avg >= 0.8 ? Confidence.shaky.color : Confidence.struggled.color
-    }
-
-    private var mixCard: some View {
-        let mix = store.difficultyMix()
-        return VStack(alignment: .leading, spacing: 8) {
-            sectionLabel("Difficulty mix, 30 days")
-            ForEach(mix, id: \.0) { d, share in
-                let target = LeetCodeStore.targetMix[d]!
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack {
-                        Text(d.rawValue).font(.system(size: 11, weight: .medium))
+            if redos.isEmpty {
+                Text("When you do a problem again, each go shows here side by side, so you can see it get easier.")
+                    .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+            }
+            ForEach(redos.prefix(12)) { r in
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Text(r.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                        Text(r.difficulty.rawValue).font(.system(size: 11)).foregroundStyle(r.difficulty.color)
                         Spacer()
-                        Text("\(Int((share * 100).rounded()))% · target \(Int(target * 100))%")
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                        if r.improved { Label("better", systemImage: "arrow.up.right").font(.system(size: 11, weight: .medium)).foregroundStyle(.green) }
+                        else if r.worse { Label("worse", systemImage: "arrow.down.right").font(.system(size: 11, weight: .medium)).foregroundStyle(.orange) }
                     }
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.secondary.opacity(0.12))
-                            Capsule().fill(d.color).frame(width: geo.size.width * share)
-                            Rectangle().fill(Color.primary.opacity(0.6)).frame(width: 1.5)
-                                .offset(x: geo.size.width * target)
+                    HStack(spacing: 4) {
+                        ForEach(Array(r.reps.suffix(5).enumerated()), id: \.element.id) { i, rep in
+                            if i > 0 { Image(systemName: "arrow.right").font(.system(size: 9)).foregroundStyle(.tertiary) }
+                            repChip(rep)
                         }
                     }
-                    .frame(height: 6)
                 }
+                .contentShape(Rectangle())
+                .onTapGesture { selectedSlug = r.slug; tab = .grind }
             }
-            Text(mixAdvice(mix)).font(.system(size: 10)).foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassCard(cornerRadius: 12)
     }
 
-    private func mixAdvice(_ mix: [(ProblemDifficulty, Double)]) -> String {
-        guard store.attempts.count >= 5 else { return "Interviews are mostly Mediums — let them be ~60% of your reps." }
-        let gaps = mix.map { ($0.0, LeetCodeStore.targetMix[$0.0]! - $0.1) }
-        guard let biggest = gaps.max(by: { $0.1 < $1.1 }), biggest.1 > 0.08 else { return "Mix looks interview-shaped. Keep it." }
-        return "Lean into \(biggest.0.rawValue)s — you're \(Int((biggest.1 * 100).rounded())) pts under target."
-    }
-
-    private var speedCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionLabel("Median solve time")
-            ForEach(ProblemDifficulty.allCases, id: \.self) { d in
-                let target = LeetCodeStore.targetMinutes[d]!
-                HStack {
-                    Circle().fill(d.color).frame(width: 7, height: 7)
-                    Text(d.rawValue).font(.system(size: 11, weight: .medium))
-                    Spacer()
-                    if let m = store.medianMinutes(d) {
-                        Text("\(m)m").font(.system(size: 13, weight: .semibold, design: .rounded))
-                            .foregroundStyle(m <= target ? Color.green : .orange)
-                        if let t = store.speedTrend(d), t != 0 {
-                            Image(systemName: t < 0 ? "arrow.down.right" : "arrow.up.right")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(t < 0 ? .green : .orange)
-                                .help(t < 0 ? "Getting faster" : "Getting slower")
-                        }
-                    } else {
-                        Text("—").foregroundStyle(.tertiary)
-                    }
-                    Text("/ \(target)m").font(.system(size: 10)).foregroundStyle(.tertiary)
-                }
-            }
-            Text("Targets are interview pace. Use Start so times are real, not guessed.")
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard(cornerRadius: 12)
-    }
-
-    private var qualityCard: some View {
-        let split = store.confidenceSplit()
-        let total = max(1, split.reduce(0) { $0 + $1.1 })
+    private func weeksCard(_ reps: [LeetCodeProgress.Rep]) -> some View {
+        let weeks = LeetCodeProgress.weeks(reps, now: Date()).filter { $0.reps > 0 }
         return VStack(alignment: .leading, spacing: 8) {
-            sectionLabel("Quality, last 30")
-            GeometryReader { geo in
-                HStack(spacing: 0) {
-                    ForEach(split, id: \.0) { c, n in
-                        Rectangle().fill(c.color).frame(width: geo.size.width * Double(n) / Double(total))
+            sectionLabel("Week by week")
+            Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 6) {
+                GridRow {
+                    ForEach(["Week of", "Logged", "Got it, no help", "In time", "Typical Medium"], id: \.self) {
+                        Text($0).font(.system(size: 11, weight: .medium)).foregroundStyle(Color.secondaryText)
                     }
                 }
-                .clipShape(Capsule())
-            }
-            .frame(height: 8)
-            HStack(spacing: 10) {
-                ForEach(split, id: \.0) { c, n in
-                    HStack(spacing: 3) {
-                        Circle().fill(c.color).frame(width: 6, height: 6)
-                        Text("\(c.rawValue) \(n)").font(.system(size: 10))
+                Divider().gridCellUnsizedAxes(.horizontal)
+                ForEach(weeks, id: \.start) { w in
+                    GridRow {
+                        Text(w.start.formatted(.dateTime.month(.abbreviated).day()))
+                        Text("\(w.reps)").monospacedDigit()
+                        Text(pct(w.cleanShare)).monospacedDigit()
+                        Text(pct(w.onPaceShare)).monospacedDigit()
+                        Text(secs(w.medianMediumSeconds)).monospacedDigit()
                     }
+                    .font(.system(size: 12))
                 }
-            }
-            if let r = store.independentRate {
-                Text("\(Int((r * 100).rounded()))% solved without hints or AI")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(r >= 0.8 ? Color.green : r >= 0.6 ? .orange : .red)
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassCard(cornerRadius: 12)
     }
 
-    private var listsCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionLabel("Curated lists")
-            ForEach(LCList.allCases) { l in
-                let p = store.progress(in: l)
-                Button { list = l; status = .todo } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack {
-                            Text(l.title).font(.system(size: 11, weight: .medium))
-                            Spacer()
-                            Text("\(p.solved)/\(p.total)").font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
-                        }
-                        ProgressView(value: Double(p.solved), total: Double(max(p.total, 1)))
-                            .tint(p.solved == p.total ? .green : .yellow)
-                            .controlSize(.small)
+    private func patternsCard(_ reps: [LeetCodeProgress.Rep]) -> some View {
+        let patterns = LeetCodeProgress.patterns(reps)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                sectionLabel("By pattern")
+                Text("weakest first · click to find more").font(.system(size: 11)).foregroundStyle(Color.secondaryText)
+            }
+            Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 6) {
+                GridRow {
+                    ForEach(["Pattern", "Problems", "Got it, no help", "Typical time", "Last"], id: \.self) {
+                        Text($0).font(.system(size: 11, weight: .medium)).foregroundStyle(Color.secondaryText)
                     }
                 }
-                .buttonStyle(.plainHit)
+                Divider().gridCellUnsizedAxes(.horizontal)
+                ForEach(patterns) { p in
+                    GridRow {
+                        Button(p.name) { pattern = p.name; status = .todo }
+                            .buttonStyle(.plainHit).foregroundStyle(Color.primary)
+                        Text("\(p.problems)").monospacedDigit()
+                        Text("\(p.clean) of \(p.reps)").monospacedDigit()
+                            .foregroundStyle(p.cleanShare >= 0.7 ? Color.primary : Color.orange)
+                        Text(secs(p.medianSeconds)).monospacedDigit()
+                        Text(relative(p.last)).foregroundStyle(Color.secondaryText)
+                    }
+                    .font(.system(size: 12))
+                }
+            }
+            let untouched = ProblemDomain.swe.categories.filter { c in !patterns.contains { $0.name == c } }
+            if !untouched.isEmpty {
+                Text("Not started: " + untouched.joined(separator: ", "))
+                    .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassCard(cornerRadius: 12)
     }
 
-    private var milestonesCard: some View {
-        let all = store.milestones
-        let unlocked = all.filter(\.unlocked)
-        let next = all.filter { !$0.unlocked }.sorted { $0.progress > $1.progress }.prefix(4)
+    private func repsCard(_ reps: [LeetCodeProgress.Rep]) -> some View {
+        let days = LeetCodeProgress.days(reps)
         return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                sectionLabel("Milestones")
-                Text("\(unlocked.count)/\(all.count)").font(.system(size: 10)).foregroundStyle(.secondary)
-            }
-            if !unlocked.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 6)], spacing: 6) {
-                    ForEach(unlocked) { m in
-                        HStack(spacing: 5) {
-                            Image(systemName: m.icon).foregroundStyle(lcOrange)
-                            Text(m.title).font(.system(size: 10, weight: .semibold)).lineLimit(1)
+            sectionLabel("Everything you’ve logged")
+            ForEach(days.prefix(showAllDays ? days.count : 7), id: \.day) { d in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(d.day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
+                        .font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.secondaryText)
+                    ForEach(d.reps) { r in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(r.title).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                            Text(r.difficulty.rawValue).font(.system(size: 11)).foregroundStyle(r.difficulty.color)
+                            repChip(r)
+                            if !r.notes.isEmpty {
+                                Text(r.notes).font(.system(size: 11)).foregroundStyle(Color.secondaryText).lineLimit(1)
+                            }
+                            Spacer()
                         }
-                        .padding(.horizontal, 8).padding(.vertical, 5)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Capsule().fill(lcOrange.opacity(0.12)))
+                        .contextMenu { Button("Delete", role: .destructive) { store.deleteRep(id: r.id) } }
                     }
                 }
             }
-            ForEach(Array(next)) { m in
-                HStack(spacing: 8) {
-                    Image(systemName: m.icon).foregroundStyle(.tertiary).frame(width: 16)
-                    Text(m.title).font(.system(size: 11)).frame(width: 150, alignment: .leading)
-                    ProgressView(value: m.progress).tint(lcOrange).controlSize(.small)
-                    Text("\(m.current)/\(m.goal)").font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
-                        .frame(width: 60, alignment: .trailing)
-                }
+            if days.count > 7 {
+                Button(showAllDays ? "Show fewer" : "Show all \(days.count) days") { showAllDays.toggle() }
+                    .buttonStyle(.link).font(.system(size: 12))
             }
         }
-        .padding(14)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .glassCard(cornerRadius: 12)
     }
 
@@ -1024,6 +954,7 @@ private struct LCRow: View {
 
 struct LCLogSheet: View {
     let problem: LCProblem
+    /// From a practice draft: closing keeps the answers for later.
     let allowUnsolved: Bool
     let workedAt: Date?
     let onSave: (LeetCodeLogDetails) -> Bool
@@ -1033,136 +964,152 @@ struct LCLogSheet: View {
     @State private var title: String
     @State private var difficulty: ProblemDifficulty?
     @State private var categories: Set<String>
-    @State private var outcome: String
-    @State private var confidence: Confidence?
+    @State private var rating: Confidence?
     @State private var minutes: Int
     @State private var timed: Bool
     @State private var usedHelp = false
     @State private var notes = ""
+    @State private var editing: Bool
     @State private var error: String?
-    private let wasTimed: Bool
+    private let stopwatch: Double?
 
-    init(problem: LCProblem, suggestedMinutes: Int?, allowUnsolved: Bool = false, workedAt: Date? = nil,
-         previewReady: Bool = false, draft: LeetCodePracticeState.Details? = nil,
+    init(problem: LCProblem, suggestedMinutes: Int?, suggestedSeconds: Double? = nil, allowUnsolved: Bool = false,
+         workedAt: Date? = nil, previewReady: Bool = false, draft: LeetCodePracticeState.Details? = nil,
          onDefer: ((LeetCodePracticeState.Details) -> Void)? = nil, onSave: @escaping (LeetCodeLogDetails) -> Bool) {
         self.problem = problem; self.allowUnsolved = allowUnsolved; self.workedAt = workedAt; self.onSave = onSave; self.onDefer = onDefer
-        wasTimed = suggestedMinutes != nil
+        stopwatch = suggestedSeconds
+        let known = !(problem.number == 0 && problem.category.isEmpty)
         _title = State(initialValue: draft?.title ?? problem.title)
-        _difficulty = State(initialValue: draft?.difficulty ?? (problem.number == 0 && problem.category.isEmpty ? nil : problem.difficulty))
+        _difficulty = State(initialValue: draft?.difficulty ?? (known ? problem.difficulty : nil))
         _categories = State(initialValue: Set(draft?.categories ?? problem.categories))
-        _outcome = State(initialValue: draft?.solved.map { $0 ? "Solved" : "Not solved yet" } ?? (allowUnsolved && !previewReady ? "" : "Solved"))
-        _confidence = State(initialValue: draft?.confidence ?? (previewReady ? .shaky : nil))
-        _minutes = State(initialValue: draft?.minutes ?? suggestedMinutes ?? 1)
-        _timed = State(initialValue: draft.map { $0.minutes != nil } ?? (suggestedMinutes != nil))
+        _rating = State(initialValue: draft?.confidence ?? (previewReady ? .solid : nil))
+        let suggested = suggestedSeconds.map { max(1, Int(($0 / 60).rounded())) } ?? suggestedMinutes
+        _minutes = State(initialValue: draft?.minutes ?? suggested ?? 20)
+        _timed = State(initialValue: draft.map { $0.minutes != nil } ?? (suggested != nil))
         _usedHelp = State(initialValue: draft?.usedHelp ?? false)
         _notes = State(initialValue: draft?.notes ?? "")
+        _editing = State(initialValue: !known)
     }
 
-    private var canSave: Bool {
-        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !categories.isEmpty
-            && confidence != nil && difficulty != nil && !outcome.isEmpty
+    private var accent: Color { categoryColor(FocusCategories.leetCode) }
+    private var ready: Bool {
+        rating != nil && difficulty != nil && !categories.isEmpty
+            && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-
-    private var missingFields: String {
-        var fields: [String] = []
-        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { fields.append("a title") }
-        if difficulty == nil { fields.append("difficulty") }
-        if categories.isEmpty { fields.append("a pattern") }
-        if outcome.isEmpty { fields.append("an outcome") }
-        if confidence == nil { fields.append("confidence") }
-        return "Choose " + fields.joined(separator: ", ") + " to save."
-    }
+    private static let ratings: [(Confidence, String, String)] = [
+        (.solid, "Got it", "Could do it again cold"),
+        (.shaky, "Shaky", "Got there, wouldn’t bet on it"),
+        (.struggled, "Struggled", "Didn’t get it or needed the answer"),
+    ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(allowUnsolved ? "Finish your practice log" : "Log your solve")
-                .font(.system(size: 22, weight: .semibold))
-            Text(workedAt.map { "Started \($0.formatted(.dateTime.month(.abbreviated).day().hour().minute())). Your work time is already saved." }
-                 ?? "Check the problem details, then record how it went.")
-                .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    TextField("Problem title", text: $title).textFieldStyle(.roundedBorder)
-                    Text("Difficulty").font(.system(size: 13, weight: .semibold))
-                    HStack(spacing: 8) {
-                        ForEach(ProblemDifficulty.allCases, id: \.self) { choice in
-                            Button { difficulty = choice } label: {
-                                Text(choice.rawValue).frame(maxWidth: .infinity, minHeight: 36)
-                                    .background(Capsule().fill(difficulty == choice ? categoryColor(FocusCategories.leetCode).opacity(0.2) : Color.primary.opacity(0.06)))
-                            }
-                            .buttonStyle(.plainHit)
-                            .accessibilityAddTraits(difficulty == choice ? .isSelected : [])
-                        }
-                    }
-                    Menu {
-                        ForEach(ProblemDomain.swe.categories, id: \.self) { category in
-                            Button {
-                                if categories.contains(category) { categories.remove(category) } else { categories.insert(category) }
-                            } label: {
-                                if categories.contains(category) { Label(category, systemImage: "checkmark") } else { Text(category) }
-                            }
-                        }
-                    } label: { Text(categories.isEmpty ? "Choose a pattern" : categories.sorted().joined(separator: ", ")).lineLimit(1) }
-                    if let url = URL(string: problem.url) { Link("Open problem page", destination: url) }
-
-                    if allowUnsolved {
-                        Picker("Outcome", selection: $outcome) {
-                            Text("Choose outcome").tag("")
-                            Text("Solved").tag("Solved")
-                            Text("Not solved yet").tag("Not solved yet")
-                        }
-                    }
-                    Text("How did it go?").font(.system(size: 13, weight: .semibold))
-                    HStack(spacing: 8) {
-                        ForEach(Confidence.allCases, id: \.self) { choice in
-                            Button { confidence = choice } label: {
-                                Text(choice.rawValue).font(.system(size: 12, weight: .medium))
-                                    .frame(maxWidth: .infinity, minHeight: 36)
-                                    .background(Capsule().fill(confidence == choice ? categoryColor(FocusCategories.leetCode).opacity(0.2) : Color.primary.opacity(0.06)))
-                            }
-                            .buttonStyle(.plainHit)
-                            .accessibilityAddTraits(confidence == choice ? .isSelected : [])
-                        }
-                    }
-                    Toggle("Record work time", isOn: $timed)
-                    if timed {
-                        Stepper("\(minutes) minutes", value: $minutes, in: 1...1440)
-                        Text(wasTimed ? "From tracked work; pauses and app downtime are excluded. You can correct it." : "Enter only the time you know you spent.")
-                            .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
-                    }
-                    Toggle("Used hints, AI or the solution", isOn: $usedHelp)
-                    Text("Key insight or what blocked you").font(.system(size: 13, weight: .semibold))
-                    TextField("The pattern, mistake or next step", text: $notes, axis: .vertical)
-                        .lineLimit(2...4).textFieldStyle(.roundedBorder)
-                    Text(outcome == "Not solved yet" ? "Saved as practice. It will not count toward your solve goal." : "Confidence and help used set the existing review schedule.")
-                        .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title.isEmpty ? "Log this problem" : title)
+                    .font(.system(size: 20, weight: .semibold)).lineLimit(2)
+                HStack(spacing: 6) {
+                    Text([difficulty?.rawValue, categories.sorted().first].compactMap { $0 }.joined(separator: " · "))
+                        .foregroundStyle(Color.secondaryText)
+                    Button(editing ? "Done" : "Edit") { editing.toggle() }
+                        .buttonStyle(.link)
                 }
-                .font(.system(size: 13))
+                .font(.system(size: 12))
             }
-            .scrollIndicators(.visible)
-            if !canSave { Text(missingFields).font(.system(size: 12)).foregroundStyle(Color.secondaryText) }
+            if editing { detailsEditor }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("How did it go?").font(.system(size: 13, weight: .semibold))
+                HStack(spacing: 8) {
+                    ForEach(Array(Self.ratings.enumerated()), id: \.offset) { i, r in
+                        Button { rating = r.0 } label: {
+                            VStack(spacing: 3) {
+                                Text(r.1).font(.system(size: 14, weight: .semibold))
+                                Text(r.2).font(.system(size: 10)).foregroundStyle(Color.secondaryText)
+                                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.horizontal, 6)
+                            .frame(maxWidth: .infinity, minHeight: 64)
+                            .background(RoundedRectangle(cornerRadius: 10)
+                                .fill(rating == r.0 ? r.0.color.opacity(0.22) : Color.primary.opacity(0.05)))
+                            .overlay(RoundedRectangle(cornerRadius: 10)
+                                .stroke(rating == r.0 ? r.0.color : .clear, lineWidth: 1.5))
+                        }
+                        .buttonStyle(.plainHit)
+                        .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
+                        .accessibilityAddTraits(rating == r.0 ? .isSelected : [])
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                Text("Time").font(.system(size: 13, weight: .semibold)).frame(width: 44, alignment: .leading)
+                if timed {
+                    Stepper("\(minutes) min", value: $minutes, in: 1...600).fixedSize()
+                    if let stopwatch, minutes == max(1, Int((stopwatch / 60).rounded())) {
+                        Text("stopwatch \(LeetCodeAttempts.clock(stopwatch))")
+                            .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
+                    }
+                    Spacer()
+                    Button("No time") { timed = false }.buttonStyle(.link).font(.system(size: 11))
+                } else {
+                    Button("Add time") { timed = true }
+                    Spacer()
+                }
+            }
+            Toggle("Used hints, AI or the solution", isOn: $usedHelp)
+            TextField("Note: the trick, or what tripped you up (optional)", text: $notes, axis: .vertical)
+                .lineLimit(1...3).textFieldStyle(.roundedBorder)
+
             if let error { Text(error).font(.system(size: 12)).foregroundStyle(.orange) }
             HStack {
-                Button(allowUnsolved ? "Finish later" : "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(allowUnsolved ? "Later" : "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
-                Button(outcome == "Not solved yet" ? "Save practice" : "Log solve") {
-                    guard let confidence, let difficulty else { return }
-                    let details = LeetCodeLogDetails(title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                        difficulty: difficulty, categories: categories.sorted(), solved: outcome == "Solved",
-                        confidence: confidence, minutes: timed ? minutes : nil, usedHelp: usedHelp,
-                        notes: notes.trimmingCharacters(in: .whitespacesAndNewlines))
-                    if onSave(details) { dismiss() } else { error = "Couldn’t save. Your practice draft is safe; try again." }
+                if !ready {
+                    Text(rating == nil ? "Pick how it went" : "Add difficulty and pattern")
+                        .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
                 }
-                .disabled(!canSave).keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
+                Button("Log it") { save() }
+                    .disabled(!ready).keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent).tint(accent)
             }
             .controlSize(.large)
         }
-        .padding(20).frame(width: 460, height: 620)
+        .font(.system(size: 13))
+        .padding(22).frame(width: 470)
         .onDisappear {
-            onDefer?(.init(title: title, difficulty: difficulty, categories: categories.sorted(),
-                           solved: outcome.isEmpty ? nil : outcome == "Solved", confidence: confidence,
-                           minutes: timed ? minutes : nil, usedHelp: usedHelp, notes: notes))
+            onDefer?(.init(title: title, difficulty: difficulty, categories: categories.sorted(), solved: nil,
+                           confidence: rating, minutes: timed ? minutes : nil, usedHelp: usedHelp, notes: notes))
         }
+    }
+
+    private var detailsEditor: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("Problem title", text: $title).textFieldStyle(.roundedBorder)
+            Picker("Difficulty", selection: $difficulty) {
+                Text("Choose").tag(ProblemDifficulty?.none)
+                ForEach(ProblemDifficulty.allCases, id: \.self) { Text($0.rawValue).tag(ProblemDifficulty?.some($0)) }
+            }
+            .pickerStyle(.segmented)
+            Menu {
+                ForEach(ProblemDomain.swe.categories, id: \.self) { category in
+                    Button {
+                        if categories.contains(category) { categories.remove(category) } else { categories.insert(category) }
+                    } label: {
+                        if categories.contains(category) { Label(category, systemImage: "checkmark") } else { Text(category) }
+                    }
+                }
+            } label: { Text(categories.isEmpty ? "Choose a pattern" : categories.sorted().joined(separator: ", ")).lineLimit(1) }
+            .fixedSize()
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04)))
+    }
+
+    private func save() {
+        guard let rating, let difficulty else { return }
+        let details = LeetCodeLogDetails(title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            difficulty: difficulty, categories: categories.sorted(), solved: true, confidence: rating,
+            minutes: timed ? minutes : nil, usedHelp: usedHelp, notes: notes.trimmingCharacters(in: .whitespacesAndNewlines))
+        if onSave(details) { dismiss() } else { error = "Couldn’t save. Your answers are kept; try again." }
     }
 }

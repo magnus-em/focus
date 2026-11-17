@@ -280,6 +280,10 @@ struct FocusApp: App {
                                   initialLayout: base == "dashboard-calendar" ? "calendar" : base == "dashboard-classic" ? "classic" : nil,
                                   initialScroll: galleryScroll),
                     name: name, dark: dark, size: NSSize(width: 1100, height: 900))
+            case "leetcode-stats", "leetcode-grind":
+                DesignGallery.show(LeetCodeView(store: leetCode, catalog: leetCode.catalog, settings: appSettings,
+                                                initialTab: base == "leetcode-stats" ? .stats : .grind),
+                    name: name, dark: dark, size: NSSize(width: 1100, height: 1400))
             case "leetcode-working":
                 DesignGallery.show(
                     LeetCodeDailyGoalRow(count: 1, newCount: 1, redoCount: 0, minutes: 35, problemGoal: 4,

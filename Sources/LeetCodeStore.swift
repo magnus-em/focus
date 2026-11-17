@@ -665,6 +665,23 @@ final class LeetCodeStore: ObservableObject {
         return median(times.suffix(n)) - median(times.dropLast(n).suffix(n))
     }
 
+    // MARK: - Progress
+
+    /// Every logged rep, oldest first. Time comes from the stopwatch when one
+    /// ended near the log (to the second), else the logged minutes.
+    var reps: [LeetCodeProgress.Rep] {
+        let watch = Dictionary(grouping: LeetCodeAttemptStore.shared.state.done.filter { $0.slug != nil }, by: { $0.slug! })
+        return attempts.map { a in
+            let timed = watch[a.problem.slug]?.last { abs($0.end.timeIntervalSince(a.date)) < 15 * 60 }
+            return LeetCodeProgress.Rep(id: a.entry.id, slug: a.problem.slug, title: a.problem.title,
+                difficulty: a.entry.difficulty, pattern: a.problem.category, date: a.date, rating: a.entry.confidence,
+                seconds: timed?.seconds ?? a.entry.solveMinutes.map { Double($0 * 60) },
+                usedHelp: a.entry.needsReview, notes: a.entry.notes)
+        }
+    }
+
+    func deleteRep(id: UUID) { problemStore.delete(id: id) }
+
     // MARK: - Patterns
 
     var patternStats: [LCPatternStat] {
