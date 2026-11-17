@@ -91,6 +91,8 @@ final class LeetCodeStore: ObservableObject {
     var onStartPractice: (() -> Void)?
     @Published private(set) var practice = LeetCodePracticeState()
     @Published var finishingPractice: LeetCodePracticeState.Session?
+    /// A stopped attempt with no problem yet; the LeetCode window asks which one.
+    @Published var unassignedAttempt: LeetCodeAttempt?
     private weak var focusTimer: TimerManager?
     private var practiceTick: Timer?
     private var screenSlug: String?
@@ -268,7 +270,15 @@ final class LeetCodeStore: ObservableObject {
     /// stopwatch's time instead of the screen-filled work clock (user, 11/17:
     /// Merge Intervals in 9:30 didn't count as done).
     func logAttempt(_ a: LeetCodeAttempt) {
-        guard finishingPractice == nil, let slug = a.slug else { return }
+        guard finishingPractice == nil else { return }
+        var a = a
+        if a.slug == nil, let p = problemNow() {
+            a.slug = p.slug; a.title = p.title; a.difficulty = p.difficulty.rawValue
+            LeetCodeAttemptStore.shared.replace(a)
+        }
+        // Started before Focus knew the page (11/17, a 12-min attempt): ask which problem.
+        guard let slug = a.slug else { unassignedAttempt = a; return }
+        unassignedAttempt = nil
         refreshPractice()
         if practice.active?.slug != slug {
             practice.select(slug: slug, title: a.title ?? slug, at: a.start)
@@ -279,9 +289,24 @@ final class LeetCodeStore: ObservableObject {
         refreshPractice(forceSave: true)
     }
 
+    /// The problem you're on: the practice draft, else the LeetCode page read in the last 10 min.
+    func problemNow() -> LCProblem? {
+        if let s = practice.active { return problem(for: s) }
+        if let slug = screenSlug, let at = screenAt, Date().timeIntervalSince(at) < 600 { return catalog.problem(slug: slug) }
+        return nil
+    }
+
+    func assignAttempt(to p: LCProblem) {
+        guard var a = unassignedAttempt else { return }
+        a.slug = p.slug; a.title = p.title; a.difficulty = p.difficulty.rawValue
+        LeetCodeAttemptStore.shared.replace(a)
+        unassignedAttempt = nil
+        logAttempt(a)
+    }
+
     /// Logged as a solve, or answered "not solved yet", after this attempt started.
     func isLogged(_ a: LeetCodeAttempt) -> Bool {
-        guard let slug = a.slug else { return true }
+        guard let slug = a.slug else { return false }
         let from = a.start.addingTimeInterval(-60)
         return attempts.contains { $0.problem.slug == slug && $0.date >= from }
             || practice.sessions.contains { $0.slug == slug && $0.outcome != .draft && ($0.finishedAt ?? .distantPast) >= from }

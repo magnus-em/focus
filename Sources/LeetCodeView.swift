@@ -107,6 +107,7 @@ struct LeetCodeView: View {
                 .frame(width: 440)
             Divider()
             VStack(spacing: 0) {
+                if let a = store.unassignedAttempt { assignBanner(a) }
                 Picker("", selection: $tab) {
                     ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -379,6 +380,26 @@ struct LeetCodeView: View {
         }
         .padding(16)
         .background(RoundedRectangle(cornerRadius: 18).fill(Color.primary.opacity(0.05)))
+    }
+
+    /// A stopped attempt Focus couldn't put a problem on: pick it on the left.
+    private func assignBanner(_ a: LeetCodeAttempt) -> some View {
+        let target = selectedProblem ?? store.activeProblem
+        return HStack(spacing: 10) {
+            Image(systemName: "stopwatch").foregroundStyle(lcOrange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Which problem was your \(LeetCodeAttempts.clock(a.seconds)) attempt?").font(.system(size: 13, weight: .semibold))
+                Text(target.map { "Selected: \($0.title)" } ?? "Pick it in the list on the left.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Not logging it") { store.unassignedAttempt = nil }
+            Button(target.map { "Log as \($0.title)" } ?? "Log") { if let target { store.assignAttempt(to: target) } }
+                .buttonStyle(.borderedProminent).tint(lcOrange)
+                .disabled(target == nil)
+        }
+        .padding(12)
+        .background(lcOrange.opacity(0.12))
     }
 
     private func problemCard(_ p: LCProblem) -> some View {

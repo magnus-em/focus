@@ -69,6 +69,11 @@ public struct LeetCodeAttempts: Codable, Equatable, Sendable {
 
     public mutating func remove(_ id: UUID) { done.removeAll { $0.id == id } }
 
+    /// Saves a problem picked after the fact onto a finished attempt.
+    public mutating func replace(_ a: LeetCodeAttempt) {
+        if let i = done.firstIndex(where: { $0.id == a.id }) { done[i] = a }
+    }
+
     public func elapsed(at now: Date) -> Double { running.map { max(0, now.timeIntervalSince($0.start)) } ?? 0 }
 
     public struct Summary: Equatable, Sendable {

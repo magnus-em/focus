@@ -142,12 +142,12 @@ struct FocusApp: App {
         leetCode.connectPractice(timer: timer)
         LeetCodeAttemptStore.shared.timer = timer
         LeetCodeAttemptStore.shared.currentProblem = { [weak leetCode] in
-            guard let leetCode, let s = leetCode.activePractice else { return nil }
-            return (s.title, s.slug, leetCode.problem(for: s).difficulty.rawValue)
+            guard let p = leetCode?.problemNow() else { return nil }
+            return (p.title, p.slug, p.difficulty.rawValue)
         }
         let leetCodeCtrl = LeetCodeWindowController()
         LeetCodeAttemptStore.shared.onStopped = { [weak leetCode, weak leetCodeCtrl] a in
-            guard let leetCode, let leetCodeCtrl, a.slug != nil else { return }
+            guard let leetCode, let leetCodeCtrl else { return }
             leetCode.logAttempt(a)
             leetCodeCtrl.open(store: leetCode, settings: appSettings)
         }

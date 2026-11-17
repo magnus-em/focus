@@ -68,6 +68,8 @@ final class LeetCodeAttemptStore: ObservableObject {
 
     func remove(_ id: UUID) { state.remove(id); save() }
 
+    func replace(_ a: LeetCodeAttempt) { state.replace(a); save() }
+
     private func save() {
         updateTicker()
         if let data = try? JSONEncoder().encode(state) { UserDefaults.standard.set(data, forKey: Self.key) }
