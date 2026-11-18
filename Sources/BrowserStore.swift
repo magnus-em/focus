@@ -37,16 +37,20 @@ class BrowserStore: ObservableObject {
     }
 
     func refresh() {
+        refreshBlocks()
+        var s = FetchDescriptor<StoredBrowsingSpan>(sortBy: [SortDescriptor(\.start)])
+        s.includePendingChanges = true
+        spans = ((try? context.fetch(s)) ?? []).map {
+            BrowsingSpan(id: $0.id, start: $0.start, end: $0.end, domain: $0.domain)
+        }
+    }
+
+    private func refreshBlocks() {
         var b = FetchDescriptor<StoredBlockEvent>(sortBy: [SortDescriptor(\.date, order: .reverse)])
         b.includePendingChanges = true
         blocks = ((try? context.fetch(b)) ?? []).map {
             BlockEvent(id: $0.id, date: $0.date, domain: $0.domain, label: $0.label,
                        wasFocus: $0.wasFocus, reason: $0.reason, bypassed: $0.bypassed)
-        }
-        var s = FetchDescriptor<StoredBrowsingSpan>(sortBy: [SortDescriptor(\.start)])
-        s.includePendingChanges = true
-        spans = ((try? context.fetch(s)) ?? []).map {
-            BrowsingSpan(id: $0.id, start: $0.start, end: $0.end, domain: $0.domain)
         }
     }
 
@@ -80,7 +84,25 @@ class BrowserStore: ObservableObject {
             // Spans merge against earlier rows, so each insert must be visible to the next fetch.
             try? context.save()
         }
-        refresh()
+        // The extension posts every few seconds: re-read only what these events
+        // could have touched, not 120 days of rows (11/17 profile).
+        var touchedBlocks = false
+        var cutoff: Date?
+        for e in events {
+            if case let .span(start, _, _) = e {
+                let lower = start.addingTimeInterval(-Self.mergeGap)
+                cutoff = min(cutoff ?? lower, lower)
+            } else {
+                touchedBlocks = true
+            }
+        }
+        if touchedBlocks { refreshBlocks() }
+        if let cutoff {
+            var s = FetchDescriptor<StoredBrowsingSpan>(predicate: #Predicate { $0.end >= cutoff }, sortBy: [SortDescriptor(\.start)])
+            s.includePendingChanges = true
+            let fresh = ((try? context.fetch(s)) ?? []).map { BrowsingSpan(id: $0.id, start: $0.start, end: $0.end, domain: $0.domain) }
+            spans = (spans.filter { $0.end < cutoff } + fresh).sorted { $0.start < $1.start }
+        }
     }
 
     private func storedBlock(_ id: UUID) -> StoredBlockEvent? {

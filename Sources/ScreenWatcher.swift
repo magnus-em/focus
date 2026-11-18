@@ -155,6 +155,7 @@ final class ScreenWatcher: ObservableObject {
         var uncertain: Bool
     }
     private var cache: [String: CachedLabel] = [:]
+    private var recentWindowLabel: [String: (label: CachedLabel, at: Date)] = [:]
     /// The small model flips between neighbors (Math/Reading) on the same
     /// window; a window's label only changes after 3 disagreements in a row.
     private var windowLabel: [String: (category: String, against: Int)] = [:]
@@ -795,7 +796,8 @@ final class ScreenWatcher: ObservableObject {
     }
 
     /// One model call per sample at most: first a just-finished block gets its
-    /// last pages folded in, then the live block every 90s as new pages appear.
+    /// last pages folded in, then the live block every 5 min as new pages appear
+    /// (was 90s; with the 15s labels it kept Apple's model busy all day).
     private func updateNotes() async {
         guard !noting, #available(macOS 26.0, *), Self.modelAvailable else { return }
         let now = Date()
@@ -807,7 +809,7 @@ final class ScreenWatcher: ObservableObject {
         }
         let live = blocks.last.flatMap { now.timeIntervalSince($0.end) < 60 ? $0 : nil }
         let liveDue = live.flatMap { b in
-            !fresh(b).isEmpty && now.timeIntervalSince(notes(for: b)?.updatedAt ?? .distantPast) >= 90 ? b : nil
+            !fresh(b).isEmpty && now.timeIntervalSince(notes(for: b)?.updatedAt ?? .distantPast) >= 300 ? b : nil
         }
         // Live block first, then the newest finished block with unread pages.
         let target = liveDue ?? blocks.reversed().first { $0.id != live?.id && !fresh($0).isEmpty }
@@ -1388,6 +1390,17 @@ final class ScreenWatcher: ObservableObject {
             }
         }
         let key = cacheKey(bundle, title, text)
+        // Same window, text changing (maps, feeds, typing): ask the model at most
+        // once a minute. A new title or tab still asks at once.
+        let windowKey = "\(runningCategory() ?? "")|\(bundle)|\(title)"
+        if !generic, let recent = recentWindowLabel[windowKey], Date().timeIntervalSince(recent.at) < 60 {
+            let decision = ScreenClassificationPolicy.evaluate(category: recent.label.category, app: app, title: title, text: text)
+            if !decision.uncertain, decision.category == recent.label.category {
+                labelSource = "model (same window, under a minute ago)"
+                labelReason = recent.label.reason
+                return (recent.label.category, recent.label.summary)
+            }
+        }
         if let hit = cache[key], !hit.uncertain {
             let decision = ScreenClassificationPolicy.evaluate(category: hit.category, app: app, title: title, text: text)
             if !decision.uncertain, decision.category == hit.category {
@@ -1455,6 +1468,10 @@ final class ScreenWatcher: ObservableObject {
         if cache.count > 400 { cache.removeAll() }
         if !labelUncertain {
             cache[key] = CachedLabel(category: result.0, summary: result.1, reason: labelReason, uncertain: false)
+            if !generic {
+                if recentWindowLabel.count > 200 { recentWindowLabel.removeAll() }
+                recentWindowLabel[windowKey] = (CachedLabel(category: result.0, summary: result.1, reason: labelReason, uncertain: false), Date())
+            }
         }
         return result
     }

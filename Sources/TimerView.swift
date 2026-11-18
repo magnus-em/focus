@@ -84,13 +84,16 @@ struct TimerView: View {
         leetCode.workingOnProblem || (timer.isActive && !timer.isOnBreak && timer.currentLabel == FocusCategories.leetCode)
     }
 
+    /// The stopwatch card already shows the problem, so Details skips the daily LeetCode card then.
+    private var showsAttemptCard: Bool { PrepSprint.current() != nil || showsLeetCodeContext || attempts.isRunning }
+
     var body: some View {
         VStack(spacing: 14) {
             hero
             if !timer.isActive {
                 if !FocusCategories.isLife(timer.currentLabel) { presets }
             }
-            if PrepSprint.current() != nil || showsLeetCodeContext || attempts.isRunning {
+            if showsAttemptCard {
                 LeetCodeAttemptCard(store: attempts, problem: leetCode.workingOnProblem ? leetCode.activePractice.map {
                     ($0.title, leetCode.problem(for: $0).difficulty.rawValue)
                 } : nil, history: attemptHistory,
@@ -111,14 +114,14 @@ struct TimerView: View {
             detailsButton
             if detent == .large {
                 focusTotals
-                LeetCodeDailyGoalRow(count: leetCode.todayCount, newCount: leetCode.todayNew, redoCount: leetCode.todayRedo,
+                if !showsAttemptCard { LeetCodeDailyGoalRow(count: leetCode.todayCount, newCount: leetCode.todayNew, redoCount: leetCode.todayRedo,
                                     minutes: todayCategoryTotals[FocusCategories.leetCode] ?? 0,
                                     problemGoal: settings.leetCodeDailyGoal, minutesGoal: settings.leetCodeMinutesGoal,
                                     tracking: timer.isRunning && !timer.isOnBreak && timer.currentLabel == FocusCategories.leetCode,
                                     start: { timer.switchTo(FocusCategories.leetCode) }, open: onOpenLeetCode,
                                     activeTitle: leetCode.workingOnProblem ? leetCode.activePractice?.title : nil,
                                     activeSeconds: leetCode.activeSeconds,
-                                    done: { leetCode.finishPractice(); onOpenLeetCode() })
+                                    done: { leetCode.finishPractice(); onOpenLeetCode() }) }
                 wellbeingTotals
                 if let whereWasI { WhereWasIRow(line: whereWasI, color: categoryColor(timer.currentLabel)) }
                 dayStrip
