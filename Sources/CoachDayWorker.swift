@@ -205,6 +205,7 @@ final class CoachDayWorker: ObservableObject {
         /// "bundle|title" seen in a private or unconfirmed one.
         var unverified: Set<String> = []
         var eligibleImages: Set<UUID> = []
+        var withheldImages: Set<UUID> = []
     }
 
     private func buildPack(_ day: Date, includeImages: Bool = true) async -> (CoachDay.Pack, [Data])? {
@@ -260,6 +261,7 @@ final class CoachDayWorker: ObservableObject {
         let candidates = (includeImages ? await ScreenEvidenceStore.shared.entries(from: start, to: end) : [])
             .sorted { $0.at < $1.at }.filter { e in
             guard let t = tracked(e.at, e.at.addingTimeInterval(15)), focus.contains(t),
+                  !facts.withheldImages.contains(e.id),
                   !Self.browsers.contains(e.bundle) || facts.eligibleImages.contains(e.id) else { return false }
             return seen.insert(String(e.title.prefix(30))).inserted
         }
@@ -313,7 +315,7 @@ final class CoachDayWorker: ObservableObject {
             .filter { $0.source.privacy == .notBrowser || $0.source.privacy == .regular }
     }
 
-    /// Privacy facts from the day's journal (metadata only; text isn't read).
+    /// Privacy facts from the day's journal (text is only checked for card numbers and secrets).
     nonisolated private static func journalFacts(for day: Date) -> JournalFacts {
         var facts = JournalFacts()
         let key = CoachDay.dayKey(day)
@@ -324,6 +326,11 @@ final class CoachDayWorker: ObservableObject {
             guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
             for line in text.split(separator: "\n") {
                 guard let row = try? decoder.decode(ScreenJournal.Row.self, from: Data(line.utf8)) else { continue }
+                if let id = row.evidenceImageID,
+                   CoachEpisode.containsSecret((row.text ?? "") + "\n" + (row.delta?.lines.joined(separator: "\n") ?? "")) {
+                    facts.withheldImages.insert(id)
+                    continue
+                }
                 if row.privacy == .notBrowser {
                     if let id = row.evidenceImageID { facts.eligibleImages.insert(id) }
                     continue

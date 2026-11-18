@@ -1375,7 +1375,8 @@ final class ScreenWatcher: ObservableObject {
             return ("Journaling", fallbackSummary)
         }
         if candidates.contains("AI"), !ScreenClassificationPolicy.isSocialFeed(title: title),
-           ScreenClassificationPolicy.supportsMLStudy(title: title, text: text) {
+           ScreenClassificationPolicy.supportsMLStudy(title: title,
+               text: ScreenClassificationPolicy.isGenericAssistantWindow(app: app, title: title) ? "" : text) {
             labelSource = "visible ML study rule"
             labelReason = "Visible ML/deep-learning study or research material"
             return ("AI", fallbackSummary)
@@ -2309,7 +2310,10 @@ enum PromptLog {
                 Snapshot(at: $0.date, app: $0.app, title: $0.title, summary: $0.summary, category: $0.category,
                          active: $0.active, reason: $0.reason, uncertain: $0.uncertain)
             },
-            pages: pages.suffix(12).map { Page(at: $0.date, window: $0.window, text: String($0.text.prefix(1500))) },
+            pages: pages.suffix(12).map {
+                Page(at: $0.date, window: $0.window,
+                     text: CoachEpisode.containsSecret($0.text) ? "[withheld: a card number or secret was on screen]" : String($0.text.prefix(1500)))
+            },
             testMode: UserDefaults.standard.bool(forKey: "screenEverySwitch")
         ))
         return id

@@ -623,4 +623,22 @@ final class SocialFeedPolicyTests: XCTestCase {
         XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "LeetCode", app: "ChatGPT", title: "Choosing Difference Or Spread",
             text: "the best sell offers down here on our two min heaps").category, "LeetCode")
     }
+
+    func testAssistantSidebarAndBorrowedCourseAreNotStudy() {
+        let billing = ScreenClassificationPolicy.evaluate(category: "Admin", app: "Google Chrome", title: "New session - Claude",
+            text: "Settings\nBilling\nPay invoice\nPinned\nMetalearning\nRecents\nResearch gaps in memory layers\nCS 7770 final project ideas\nResearch proposal")
+        XCTAssertNotEqual(billing.category, "AI")
+        XCTAssertTrue(ScreenClassificationPolicy.isGenericAssistantWindow(app: "Google Chrome", title: "New session - Claude"))
+        XCTAssertFalse(ScreenClassificationPolicy.isGenericAssistantWindow(app: "Google Chrome", title: "Metalearning review - Claude"))
+        let training = ScreenClassificationPolicy.evaluate(category: "Math", app: "Google Chrome",
+            title: "yale-titleIX-2026-student-012826-storyline101",
+            text: "POLICIES AND DEFINITIONS\nGETTING HELP\nREPORTING MISCONDUCT\nPreventing Discrimination, Harassment, and Sexual Misconduct at Yale\nNEXT >")
+        XCTAssertNil(training.category)
+        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Math", app: "Google Chrome", title: "Quizzes - Take",
+            text: "Question 3: Prove by induction that 2^n > n for every n ≥ 1").category, "Math")
+        var context = LocalTaskContext()
+        context.record(app: "Google Chrome", title: "Search Yale Courses", category: nil,
+                       summary: "CPSC 6810 Deep Learning course page", text: "prerequisites, credits, add to worksheet")
+        XCTAssertEqual(context.promptContext(), "[]")
+    }
 }

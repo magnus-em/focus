@@ -178,7 +178,27 @@ public enum CoachEpisode {
     }
     public static func containsSecret(_ text: String) -> Bool {
         text.range(of: #"(?i)\b(xai-|sk-ant-|sk-)[a-z0-9_-]{12,}|\bAKIA[A-Z0-9]{16}\b|\b(password|api[_ -]?key|access[_ -]?token)\s*[:=]\s*[\"']?[a-z0-9_/-]{12,}"#,
-                   options: .regularExpression) != nil
+                   options: .regularExpression) != nil || showsPaymentCard(text)
+    }
+
+    /// 11/17: claude.ai's Add payment method form (card number, expiry, security code) went to Grok
+    /// in a screenshot and came back quoted in the episode summary.
+    public static func showsPaymentCard(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        let marks = ["card number", "security code", "cvc", "cvv", "expiration date", "expiry date", "mm / yy", "mm/yy",
+                     "name on card", "cardholder"]
+        if marks.filter(lower.contains).count >= 2 { return true }
+        guard let regex = try? NSRegularExpression(pattern: #"(?<![\d])(?:\d[ -]?){12,18}\d(?![\d])"#) else { return false }
+        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).contains { match in
+            guard let range = Range(match.range, in: text) else { return false }
+            let digits = text[range].compactMap(\.wholeNumberValue)
+            guard (13...19).contains(digits.count), Set(digits).count > 1 else { return false }
+            let sum = digits.reversed().enumerated().reduce(0) { total, item in
+                let doubled = item.offset % 2 == 1 ? item.element * 2 : item.element
+                return total + (doubled > 9 ? doubled - 9 : doubled)
+            }
+            return sum % 10 == 0
+        }
     }
     public static func sourceAllowed(row: ScreenJournal.Row, text: String) -> Bool {
         guard row.cloudEligible, row.evidenceImageID != nil, ScreenJournal.hash(text) == row.textHash,

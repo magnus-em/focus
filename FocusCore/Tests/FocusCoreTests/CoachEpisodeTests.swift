@@ -155,4 +155,12 @@ final class CoachEpisodeTests: XCTestCase {
         XCTAssertEqual(admin.askedByUser, ["Which direction?"])
         XCTAssertEqual(admin.onScreenPrompts, ["p"])
     }
+
+    func testPaymentCardsAreSecrets() {
+        XCTAssertTrue(CoachEpisode.containsSecret("Card number\n4242 4242 4242 4242\nMM / YY"))
+        XCTAssertTrue(CoachEpisode.containsSecret("Add payment method\nCard number\nExpiration date\nSecurity code\nCVC"))
+        XCTAssertTrue(CoachEpisode.showsPaymentCard("pay with 4111-1111-1111-1111 today"))
+        XCTAssertFalse(CoachEpisode.containsSecret("Visa ending 2287, expires 07/2027"))
+        XCTAssertFalse(CoachEpisode.containsSecret("order 1234 5678 9012 3456 shipped"))
+    }
 }

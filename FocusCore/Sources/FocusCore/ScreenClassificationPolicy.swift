@@ -42,7 +42,10 @@ public enum ScreenClassificationPolicy {
         // Deep Learning Chapter 6" video Leisure, even with the attention equation visible.
         // 11/3: the X home feed was AI in four snapshots because posts in it named ML terms.
         // 11/6: a Tesla FSD video was AI because the recommendations beside it listed "building makemore".
-        if !isSocialFeed(title: title), supportsMLStudy(title: title, text: isVideo(title: title) ? "" : text) {
+        // 11/17: claude.ai's billing settings in a tab still titled "New session - Claude" were AI for 2 min
+        // from the sidebar ("Metalearning" project, "CS 7770 final project ideas"); auto-switched Admin → AI, undone.
+        if !isSocialFeed(title: title),
+           supportsMLStudy(title: title, text: isVideo(title: title) || isGenericAssistantWindow(app: app, title: title) ? "" : text) {
             return Decision(category: "AI", reason: "Visible ML/deep-learning study or research material", uncertain: false)
         }
         if category == "Reading", isVideo(title: title) {
@@ -124,6 +127,12 @@ public enum ScreenClassificationPolicy {
             // ("Discrete Math Midterm for CPSC 3231.") was a Calendar glance's summary from the recent-task context.
             if category == "Math", isAssistantApp(app), !showsMathSubject(title: title, text: text) {
                 return Decision(category: nil, reason: "A chat with no math in it is not math", uncertain: true)
+            }
+            // 11/17: Yale's Title IX training (Workday, a Storyline player) was Math for 3 min, its summary
+            // borrowed from a course-search page seen just before; auto-switched Leisure → Math, undone.
+            if category == "Math", browsers.contains(normalized(app)), !normalized(title).contains(".pdf"),
+               !showsMathSubject(title: title, text: text) {
+                return Decision(category: nil, reason: "A web page with no math on it is not math", uncertain: true)
             }
             // 10/30: a Quanta biology article ("See Inside Cells Like Never Before") was Math from the
             // site's Mathematics nav link; popular-science magazines are reading, never coursework.
@@ -337,6 +346,17 @@ public enum ScreenClassificationPolicy {
         ["calendar", "finder", "reminders", "screen sharing", "activity monitor", "system settings",
          "system preferences", "find my"].contains(normalized(app))
             || isVideoCall(app: app) || isPlaceholderPage(app: app, title: title)
+    }
+
+    /// An assistant window that names no conversation: its text is the sidebar, home or settings.
+    public static func isGenericAssistantWindow(app: String, title: String) -> Bool {
+        let app = normalized(app), title = normalized(title).trimmingCharacters(in: .whitespaces)
+        if isAssistantApp(app) {
+            return ["", app, "chatgpt", "claude", "codex", "new chat", "new conversation", "untitled"].contains(title)
+        }
+        guard browsers.contains(app) else { return false }
+        return title.range(of: #"^(?:(?:new (?:chat|session|conversation)|settings|untitled)\s*[-|–—]\s*)?(?:claude|chatgpt|gemini|google gemini|perplexity)$"#,
+                           options: .regularExpression) != nil
     }
 
     public static func isAssistantApp(_ app: String) -> Bool {
@@ -632,7 +652,9 @@ public struct LocalTaskContext: Sendable {
 
     public mutating func record(app: String, title: String, category: String?, summary: String, text: String,
                                 confirmed: Bool = false, uncertain: Bool = false, at: Date = Date()) {
-        guard !ScreenClassificationPolicy.showsNoTask(app: app, title: title) else { return }
+        // 11/17: a Yale Course Search page's CPSC 6810 listing became the model's summary of the next window.
+        guard !ScreenClassificationPolicy.showsNoTask(app: app, title: title),
+              !ScreenClassificationPolicy.showsCoursePlanning(title: title, text: text) else { return }
         observations.removeAll { at.timeIntervalSince($0.at) > maximumAge || $0.at > at }
         let observation = Observation(at: at, app: String(app.prefix(80)), title: String(title.prefix(160)),
                                       category: category.map { String($0.prefix(40)) }, summary: String(summary.prefix(160)),
