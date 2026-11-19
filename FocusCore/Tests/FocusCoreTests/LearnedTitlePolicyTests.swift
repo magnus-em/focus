@@ -22,4 +22,11 @@ final class LearnedTitlePolicyTests: XCTestCase {
             XCTAssertNil(LearnedTitlePolicy.reason(title), title)
         }
     }
+
+    func testSharesWordIgnoresFileExtensionsAndNumbers() {
+        XCTAssertFalse(LearnedTitlePolicy.sharesWord("mock2.py", "p0_tour.pk"))
+        XCTAssertFalse(LearnedTitlePolicy.sharesWord("hw2.ipynb", "language.ipynb"))
+        XCTAssertTrue(LearnedTitlePolicy.sharesWord("anduril swe interview prep v ¿", "anduril swe interview prep v 2"))
+        XCTAssertTrue(LearnedTitlePolicy.sharesWord("plan math 244 midterm prep", "math 244 problem set 6"))
+    }
 }

@@ -30,6 +30,19 @@ public enum LearnedTitlePolicy {
             .trimmingCharacters(in: .whitespaces)
     }
 
+    /// Whether two title subjects share a real word. A sentence embedding knows nothing about file names:
+    /// 11/18 "mock2.py — Desktop" (a mock interview) scored 0.8+ against "p0_tour.pk — hw2" and took its HW
+    /// label without the model, auto-switching Leisure → HW; the user switched to LeetCode 90 s later.
+    public static func sharesWord(_ a: String, _ b: String) -> Bool {
+        let extensions: Set<String> = ["py", "ipynb", "pdf", "md", "txt", "tex", "swift", "cpp", "java", "js", "ts",
+                                       "html", "pk", "pkl", "csv", "json", "png", "jpg", "docx", "c", "h", "rs", "go"]
+        func words(_ s: String) -> Set<String> {
+            Set(s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { $0.count >= 3 && !extensions.contains($0) && !$0.allSatisfy(\.isNumber) })
+        }
+        return !words(a).isDisjoint(with: words(b))
+    }
+
     public static func reason(_ title: String) -> String? {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return "Has no window title" }

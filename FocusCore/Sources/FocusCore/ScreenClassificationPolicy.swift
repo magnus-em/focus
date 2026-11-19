@@ -215,16 +215,19 @@ public enum ScreenClassificationPolicy {
 
     private static let assistantBrands = ["chatgpt", "openai", "claude", "anthropic", "codex"]
 
+    /// HackerRank and CodeSignal are where interviews and their practice happen: 11/17 the user renamed an SWE
+    /// block holding "2d array - ds | hackerrank" to LeetCode, and 11/18 a HackerRank mock interview pad
+    /// ("Interview | Backend") auto-switched LeetCode → SWE twice during the interview prep sprint.
     public static func isLeetCodePractice(title: String, url: String? = nil) -> Bool {
         if let host = url.flatMap({ URL(string: $0)?.host?.lowercased() }),
-           ["leetcode.com", "neetcode.io"].contains(where: { host == $0 || host.hasSuffix("." + $0) }) { return true }
+           ["leetcode.com", "neetcode.io", "hackerrank.com", "codesignal.com"].contains(where: { host == $0 || host.hasSuffix("." + $0) }) { return true }
         let title = normalized(String(title.prefix(240)))
-        return ["leetcode", "neetcode"].contains { title == $0 || title.hasSuffix("- " + $0) || title.hasSuffix("| " + $0) }
+        return ["leetcode", "neetcode", "hackerrank", "codesignal"].contains { title == $0 || title.hasSuffix("- " + $0) || title.hasSuffix("| " + $0) }
     }
 
     public static func isCodingPractice(title: String, url: String? = nil) -> Bool {
         let title = normalized(String(title.prefix(240)))
-        let sites = ["leetcode", "neetcode", "hackerrank", "codeforces", "codesignal", "atcoder"]
+        let sites = ["leetcode", "neetcode", "codeforces", "atcoder"]
         if sites.contains(where: { title.hasSuffix("- \($0)") || title.hasSuffix("| \($0)") || title == $0 }) { return true }
         guard let host = url.flatMap({ URL(string: $0)?.host?.lowercased() }) else { return false }
         return sites.contains { host == "\($0).com" || host == "\($0).io" || host.hasSuffix(".\($0).com") || host == "\($0).jp" }

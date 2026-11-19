@@ -1084,7 +1084,8 @@ final class ScreenWatcher: ObservableObject {
             let ts = LearnedTitlePolicy.subject(t)
             guard ts.count >= 4, let v = titleVectors[ts] ?? emb.vector(for: ts) else { continue }
             titleVectors[ts] = v
-            scored.append((Self.cosine(q, v), t, label))
+            let sim = Self.cosine(q, v)
+            scored.append((LearnedTitlePolicy.sharesWord(subject, ts) ? sim : min(sim, 0.79), t, label))
         }
         let top = scored.filter { $0.sim >= 0.55 }.sorted { $0.sim > $1.sim }.prefix(4)
         if let best = top.first, best.sim >= 0.8, top.dropFirst().allSatisfy({ $0.sim < 0.8 || $0.category == best.category }) {

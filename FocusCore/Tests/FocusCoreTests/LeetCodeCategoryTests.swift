@@ -44,7 +44,9 @@ final class LeetCodeCategoryTests: XCTestCase {
     func testLeetCodePracticeHasItsOwnScreenLabel() {
         XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Math", app: "Chrome", title: "Two Sum - LeetCode", text: "").category, "LeetCode")
         XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "SWE", app: "Chrome", title: "Practice | NeetCode", text: "").category, "LeetCode")
-        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Math", app: "Chrome", title: "Practice - HackerRank", text: "").category, "SWE")
+        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Math", app: "Chrome", title: "Practice - HackerRank", text: "").category, "LeetCode")
+        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Math", app: "Chrome", title: "Problemset - Codeforces", text: "").category, "SWE")
+        XCTAssertTrue(ScreenClassificationPolicy.isLeetCodePractice(title: "Interview | Backend", url: "https://www.hackerrank.com/interview/abc"))
         XCTAssertTrue(ScreenClassificationPolicy.isLeetCodePractice(title: "Two Sum", url: "https://leetcode.com/problems/two-sum/"))
         XCTAssertFalse(ScreenClassificationPolicy.isLeetCodePractice(title: "Article", url: "https://leetcode.com.evil.example/"))
         XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "LeetCode", app: "Codex", title: "Focus project settings", text: "Implement the LeetCode daily goal in the Focus tracker project").category, "Admin")
