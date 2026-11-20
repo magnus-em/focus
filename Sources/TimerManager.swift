@@ -164,9 +164,6 @@ class TimerManager: ObservableObject {
         let focus = Set(tags.filter { !FocusCategories.isLife($0) })
         if let seen = MainActor.assumeIsolated({ ScreenWatcher.shared.recentFocusLabel(in: focus) }) { return seen }
         let last = sessionStore?.sessions.last(where: { $0.isFocus && focus.contains($0.label ?? "") })?.label
-        if let sprint = PrepSprint.current() {
-            return sprint.counts(last) ? last! : (sprint.categories.first { focus.contains($0) } ?? last ?? "HW")
-        }
         if let last { return last }
         let quick = settings?.quickStartTag ?? ""
         return focus.contains(quick) ? quick : (tags.first { focus.contains($0) } ?? "HW")

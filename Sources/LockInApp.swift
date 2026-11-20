@@ -74,8 +74,8 @@ struct FocusApp: App {
     @StateObject private var practiceController: PracticeWindowController
     @StateObject private var zetamacStore: ZetamacStore
     @StateObject private var zetamacController: ZetamacWindowController
-    @StateObject private var leetCodeStore: LeetCodeStore
-    @StateObject private var leetCodeController: LeetCodeWindowController
+    @StateObject private var prepStore: PrepStore
+    @StateObject private var prepController: PrepWindowController
     @StateObject private var recallStore: RecallStore
     @StateObject private var recallController: RecallWindowController
 
@@ -137,22 +137,17 @@ struct FocusApp: App {
         _zetamacController   = StateObject(wrappedValue: zetamacCtrl)
         let onboarding = OnboardingWindowController()
         _onboardingController = StateObject(wrappedValue: onboarding)
-        let leetCode = LeetCodeStore(catalog: .shared, problemStore: problems, settings: appSettings)
-        leetCode.onStartPractice = { [weak timer] in timer?.switchTo(FocusCategories.leetCode) }
-        leetCode.connectPractice(timer: timer)
-        LeetCodeAttemptStore.shared.timer = timer
-        LeetCodeAttemptStore.shared.currentProblem = { [weak leetCode] in
-            guard let p = leetCode?.problemNow() else { return nil }
-            return (p.title, p.slug, p.difficulty.rawValue)
+        let prep = PrepStore(lcCatalog: .shared, problemStore: problems, sessionStore: store, settings: appSettings)
+        prep.timer = timer
+        let prepCtrl = PrepWindowController()
+        prep.openPrepHub = { [weak prep, weak prepCtrl, weak zetamacCtrl, weak zetamac] in
+            guard let prep, let prepCtrl else { return }
+            prepCtrl.open(store: prep, settings: appSettings) {
+                if let zetamacCtrl, let zetamac { zetamacCtrl.open(store: zetamac) }
+            }
         }
-        let leetCodeCtrl = LeetCodeWindowController()
-        LeetCodeAttemptStore.shared.onStopped = { [weak leetCode, weak leetCodeCtrl] a in
-            guard let leetCode, let leetCodeCtrl else { return }
-            leetCode.logAttempt(a)
-            leetCodeCtrl.open(store: leetCode, settings: appSettings)
-        }
-        _leetCodeStore       = StateObject(wrappedValue: leetCode)
-        _leetCodeController  = StateObject(wrappedValue: leetCodeCtrl)
+        _prepStore           = StateObject(wrappedValue: prep)
+        _prepController      = StateObject(wrappedValue: prepCtrl)
         let recall = RecallStore(container: focusContainer)
         let recallCtrl = RecallWindowController()
         _recallStore         = StateObject(wrappedValue: recall)
@@ -182,7 +177,7 @@ struct FocusApp: App {
                 todayBlocked: browser.blockCount(since: Calendar.current.startOfDay(for: Date())),
                 darkPages: .init(mode: appSettings.darkPagesMode, from: appSettings.darkPagesFrom, to: appSettings.darkPagesTo,
                                  brightness: appSettings.darkPagesBrightness, contrast: appSettings.darkPagesContrast),
-                leetCodeAsk: leetCode.historyAsk
+                leetCodeAsk: prep.historyAsk
             )
         }
         BrowserBridge.shared.onEvents = { browser.ingest($0) }
@@ -196,7 +191,7 @@ struct FocusApp: App {
         BrowserBridge.shared.onReaderSave = { page in
             await ReaderStore.shared.save(page, label: timer.isOnBreak ? "Break" : timer.currentLabel, wasFocus: timer.isFocusRunning)
         }
-        BrowserBridge.shared.onLeetCodeHistory = { leetCode.importHistory($0) }
+        BrowserBridge.shared.onLeetCodeHistory = { prep.importHistory($0) }
         BrowserBridge.shared.observeDarkPages(appSettings)
         BrowserBridge.shared.start()
 
@@ -214,7 +209,9 @@ struct FocusApp: App {
             if let day = AdderallCheckInStore.day(fromReminder: id) {
                 AdderallCheckInWindowController.shared.open(day: day)
             }
-            if id == LeetCodeStore.nudgeID { leetCodeCtrl.open(store: leetCode, settings: appSettings) }
+            if id == PrepStore.nudgeID || id == "leetcode-nudge" {
+                prep.openPrepHub?()
+            }
         }
 
         NotificationCenter.default.addObserver(
@@ -280,34 +277,21 @@ struct FocusApp: App {
                                   initialLayout: base == "dashboard-calendar" ? "calendar" : base == "dashboard-classic" ? "classic" : nil,
                                   initialScroll: galleryScroll),
                     name: name, dark: dark, size: NSSize(width: 1100, height: 900))
-            case "leetcode-stats", "leetcode-grind":
-                DesignGallery.show(LeetCodeView(store: leetCode, catalog: leetCode.catalog, settings: appSettings,
-                                                initialTab: base == "leetcode-stats" ? .stats : .grind),
-                    name: name, dark: dark, size: NSSize(width: 1100, height: 1400))
-            case "leetcode-working":
-                DesignGallery.show(
-                    LeetCodeDailyGoalRow(count: 1, newCount: 1, redoCount: 0, minutes: 35, problemGoal: 4,
-                        minutesGoal: 120, tracking: true, start: {}, open: {},
-                        activeTitle: "Longest Substring Without Repeating Characters", activeSeconds: 1053, done: {}).padding(16),
-                    name: name, dark: dark, size: NSSize(width: 360, height: 310))
-            case "leetcode-finish", "leetcode-finish-ready", "leetcode-finish-unknown":
-                let unknown = name == "leetcode-finish-unknown"
-                let problem = LCProblem(number: unknown ? 0 : 3,
-                    title: unknown ? "New Practice Problem" : "Longest Substring Without Repeating Characters",
-                    slug: unknown ? "new-practice-problem" : "longest-substring-without-repeating-characters",
-                    difficulty: .medium, acceptance: 0, paidOnly: false, tags: [],
-                    category: unknown ? "" : "Sliding Window", listMask: 0)
-                DesignGallery.show(LCLogSheet(problem: problem, suggestedMinutes: unknown ? nil : 18,
-                    allowUnsolved: true, workedAt: Date().addingTimeInterval(-1080),
-                    previewReady: name == "leetcode-finish-ready", onSave: { _ in true }),
-                    name: name, dark: dark, size: NSSize(width: 500, height: 660))
-            case "leetcode-goal", "leetcode-goal-done":
-                DesignGallery.show(
-                    LeetCodeDailyGoalRow(count: name == "leetcode-goal-done" ? 4 : 1,
-                        newCount: name == "leetcode-goal-done" ? 3 : 1, redoCount: name == "leetcode-goal-done" ? 1 : 0,
-                        minutes: name == "leetcode-goal-done" ? 125 : 35, problemGoal: 4, minutesGoal: 120,
-                        tracking: false, start: {}, open: {}).padding(16),
-                    name: name, dark: dark, size: NSSize(width: 360, height: 260))
+            case "prep-today", "prep-bank", "prep-readiness", "leetcode-stats", "leetcode-grind":
+                let prepTab: PrepHubView.Tab = (base == "prep-readiness" || base == "leetcode-stats") ? .readiness
+                    : base == "prep-bank" ? .bank : .today
+                DesignGallery.show(PrepHubView(store: prep, settings: appSettings, initialTab: prepTab),
+                    name: name, dark: dark, size: NSSize(width: 1140, height: 960))
+            case "prep-debrief":
+                let sample = prep.catalog.first { $0.track == .ml } ?? prep.catalog.first
+                let sw = CompletedStopwatch(
+                    itemID: sample?.id, title: sample?.title ?? "Causal Multi-Head Attention",
+                    track: sample?.track ?? .ml, difficulty: sample?.difficulty ?? .medium,
+                    targetMinutes: sample?.targetMinutes ?? 25,
+                    startedAt: Date().addingTimeInterval(-1240), endedAt: Date()
+                )
+                DesignGallery.show(PrepDebriefSheet(store: prep, item: sample, stopwatch: sw, previewRating: .solid),
+                    name: name, dark: dark, size: NSSize(width: 510, height: 590))
             case "card":
                 let m = AwayPromptModel(icon: "eye", title: "Looks like Math", subtitle: "since 8:41 PM · 1m on screen",
                                         question: "Reviewing posets and chains for the MATH 244 midterm.",
@@ -327,12 +311,6 @@ struct FocusApp: App {
                     coursePrefixes: ClassCalendar.shared.coursePrefixes, onFillGaps: {}, onDone: {},
                     previewRecord: .galleryPreview, previewRevealed: name == "yesterday-recall-reveal"),
                     name: name, dark: dark, size: NSSize(width: 360, height: 760))
-            case "leetcode-draft", "leetcode-draft-ready":
-                DesignGallery.show(LeetCodeSolveDraftCard(title: "Longest Substring Without Repeating Characters",
-                    minutes: name == "leetcode-draft-ready" ? 18 : nil,
-                    previewConfidence: name == "leetcode-draft-ready" ? .solid : nil,
-                    confirm: { _, _ in }, dismiss: {}).padding(20),
-                    name: name, dark: dark, size: NSSize(width: 380, height: 470))
             case "adderall-checkin":
                 DesignGallery.show(ScrollView {
                     AdderallCheckInForm(day: .constant(Calendar.current.startOfDay(for: Date())),
@@ -375,8 +353,8 @@ struct FocusApp: App {
                         timerManager: timer, sessionStore: store, settings: appSettings, problemStore: problems,
                         homeworkStore: homework, scratchStore: scratch, healthStore: health, dayStore: days,
                         practiceStore: practice, homeworkStoreForPractice: homework, zetamacStore: zetamac,
-                        leetCodeStore: leetCode, recallStore: recall,
-                        openDashboard: {}, openOnboarding: {}, openPractice: {}, openZetamac: {}, openLeetCode: {},
+                        prepStore: prep, recallStore: recall,
+                        openDashboard: {}, openOnboarding: {}, openPractice: {}, openZetamac: {}, openPrep: {},
                         openRecall: {}, initialTab: tab, initialDetent: detent
                     ).modelContainer(focusContainer),
                     name: name, dark: dark, size: NSSize(width: 360, height: tab == 0 ? (detent == .large ? 740 : 460) : 680))
@@ -387,6 +365,9 @@ struct FocusApp: App {
         }
         QuickSwitch.shared?.openRecall = {
             recallCtrl.open(store: recall, settings: appSettings, sessionStore: store)
+        }
+        QuickSwitch.shared?.openPrep = {
+            prep.openPrepHub?()
         }
 
         NotificationCenter.default.addObserver(
@@ -414,7 +395,7 @@ struct FocusApp: App {
                 practiceStore: practiceStore,
                 homeworkStoreForPractice: homeworkStore,
                 zetamacStore: zetamacStore,
-                leetCodeStore: leetCodeStore,
+                prepStore: prepStore,
                 recallStore: recallStore,
                 openDashboard: { [self] in
                     dashboardController.open(
@@ -439,8 +420,10 @@ struct FocusApp: App {
                 openZetamac: { [self] in
                     zetamacController.open(store: zetamacStore)
                 },
-                openLeetCode: { [self] in
-                    leetCodeController.open(store: leetCodeStore, settings: settings)
+                openPrep: { [self] in
+                    prepController.open(store: prepStore, settings: settings) { [self] in
+                        zetamacController.open(store: zetamacStore)
+                    }
                 },
                 openRecall: { [self] in
                     recallController.open(store: recallStore, settings: settings, sessionStore: sessionStore)
@@ -448,9 +431,9 @@ struct FocusApp: App {
             )
             .modelContainer(focusContainer)
         } label: {
-            if timerManager.isActive {
+            if timerManager.isActive || prepStore.isRunning {
                 TimerTicking(clock: timerManager.clock) {
-                    MenuBarTitle(timer: timerManager, settings: settings)
+                    MenuBarTitle(timer: timerManager, settings: settings, prep: prepStore)
                 }
             } else {
                 Image(nsImage: MenuBarRing.mark)
@@ -465,13 +448,13 @@ struct FocusApp: App {
 struct MenuBarTitle: View {
     @ObservedObject var timer: TimerManager
     @ObservedObject var settings: AppSettings
+    @ObservedObject var prep: PrepStore
     @ObservedObject private var streak = FocusStreakStore.shared
-    @ObservedObject private var attempts = LeetCodeAttemptStore.shared
 
     var body: some View {
-        if let r = attempts.state.running {
-            let t = "LC  \(LeetCodeAttempts.clock(attempts.now.timeIntervalSince(r.start))) / \(r.targetMinutes):00"
-            Text(t).accessibilityLabel("LeetCode attempt \(t)")
+        if let r = prep.state.running {
+            let t = "\(r.track.rawValue)  \(PrepClock.format(r.elapsed(at: prep.now))) / \(r.targetMinutes):00"
+            Text(t).accessibilityLabel("Interview prep attempt \(t)")
         } else {
             main
         }
@@ -568,13 +551,13 @@ struct PopoverContent: View {
     @ObservedObject var practiceStore: PracticeStore
     @ObservedObject var homeworkStoreForPractice: HomeworkStore
     @ObservedObject var zetamacStore: ZetamacStore
-    @ObservedObject var leetCodeStore: LeetCodeStore
+    @ObservedObject var prepStore: PrepStore
     @ObservedObject var recallStore: RecallStore
     let openDashboard: () -> Void
     let openOnboarding: () -> Void
     let openPractice: () -> Void
     let openZetamac: () -> Void
-    let openLeetCode: () -> Void
+    let openPrep: () -> Void
     let openRecall: () -> Void
     /// Gallery screenshots open a given page and sheet size.
     var initialTab: Int? = nil
@@ -677,11 +660,12 @@ struct PopoverContent: View {
     }
 
     private var moreItems: [TimerView.MoreItem] {
-        let lc = leetCodeStore
-        let lcBadge = lc.activeProblem.map { "#\($0.number)" } ?? "\(lc.todayCount)/\(lc.dailyGoal)"
+        let prepBadge = prepStore.isRunning
+            ? PrepClock.format(prepStore.state.running?.elapsed(at: prepStore.now) ?? 0)
+            : PrepClock.minutesLabel(prepStore.todayPrepMinutes)
         return [
             .init(title: "Settings", icon: "gearshape") { selectedTab = 4 },
-            .init(title: "LeetCode", icon: "chevron.left.forwardslash.chevron.right", badge: lcBadge, divider: true, action: openLeetCode),
+            .init(title: "Interview Prep", icon: "chevron.left.forwardslash.chevron.right", badge: prepBadge, divider: true, action: openPrep),
             .init(title: "Practice", icon: "scope",
                   badge: practiceStore.isActive ? practiceElapsedShort : (dueReviewBadge > 0 ? "\(dueReviewBadge) due" : nil),
                   action: openPractice),
@@ -837,7 +821,7 @@ struct PopoverContent: View {
     private var pageTitle: String {
         switch selectedTab {
         case 1: "Stats"
-        case 2: "Problems"
+        case 2: "Interview Prep"
         case 3: "Notes"
         case 5: "Health"
         default: "Settings"
@@ -865,7 +849,7 @@ struct PopoverContent: View {
             if selectedTab == 0 {
                 TimerView(
                     timer: timerManager, store: sessionStore, settings: settings, dayStore: dayStore,
-                    health: healthStore, leetCode: leetCodeStore, onOpenLeetCode: openLeetCode, showDayReview: $showDayReview,
+                    health: healthStore, prep: prepStore, onOpenPrep: openPrep, showDayReview: $showDayReview,
                     detent: Binding(get: { detentOverride ?? (expandedStored ? .large : .small) },
                                     set: { if detentOverride != nil { detentOverride = $0 } else { expandedStored = $0 == .large } }),
                     onOpenDose: { UserDefaults.standard.set(HealthTracker.adderall.rawValue, forKey: "healthTracker"); selectedTab = 5 }
@@ -875,10 +859,10 @@ struct PopoverContent: View {
                 Group {
                     switch selectedTab {
                     case 1: StatsView(store: sessionStore, settings: settings)
-                    case 2: ProblemsView(store: problemStore, homeworkStore: homeworkStore, settings: settings)
+                    case 2: PrepPopoverTab(store: prepStore, openPrepHub: openPrep, openZetamac: openZetamac)
                     case 3: ScratchpadView(store: scratchStore)
                     case 5: HealthView(store: healthStore, sessionStore: sessionStore)
-                    default: SettingsView(settings: settings, timer: timerManager, store: sessionStore, leetCode: leetCodeStore, openOnboarding: openOnboarding)
+                    default: SettingsView(settings: settings, timer: timerManager, store: sessionStore, prep: prepStore, openOnboarding: openOnboarding)
                     }
                 }
                 .frame(height: 540)
@@ -897,7 +881,7 @@ struct PageBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let pages: [(tag: Int, title: String, icon: String)] = [
-        (0, "Now", "timer"), (1, "Stats", "chart.bar"), (2, "Problems", "list.bullet.rectangle"),
+        (0, "Now", "timer"), (1, "Stats", "chart.bar"), (2, "Prep", "list.bullet.rectangle"),
         (3, "Notes", "square.and.pencil"), (5, "Health", "heart"),
     ]
 

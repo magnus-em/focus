@@ -1,0 +1,809 @@
+import Foundation
+import Combine
+import AppKit
+import UserNotifications
+import FocusCore
+
+@MainActor
+final class PrepStore: ObservableObject {
+    static weak var shared: PrepStore?
+    static let nudgeID = "prep-daily-nudge"
+
+    let lcCatalog: LeetCodeCatalog
+    private let problemStore: ProblemStore
+    private let sessionStore: SessionStore
+    private let settings: AppSettings
+    weak var timer: TimerManager?
+    var openPrepHub: (() -> Void)?
+
+    @Published private(set) var catalog: [PrepItem] = []
+    @Published private(set) var reps: [PrepRep] = []
+    @Published private(set) var state = PrepPersistedState()
+    @Published private(set) var reviewStates: [String: PrepScheduler.ReviewState] = [:]
+    @Published private(set) var dueQueue: [PrepScheduler.ReviewState] = []
+    @Published private(set) var dailyPlan: PrepPlanner.Plan = PrepPlanner.Plan(budgetMinutes: 90, slots: [], summary: "", trackOrder: ProblemDomain.allCases)
+    /// Ticks once a second ONLY while a stopwatch is running.
+    @Published private(set) var now = Date()
+    @Published var pendingDebrief: CompletedStopwatch?
+    @Published var selectedBudget: Int = 90 {
+        didSet {
+            if selectedBudget != oldValue {
+                rebuildPlan()
+            }
+        }
+    }
+    @Published private(set) var syncStatus: SyncStatus?
+    @Published private(set) var historyStatus: HistoryStatus?
+    @Published private(set) var syncing = false
+
+    struct SyncStatus {
+        let at: Date
+        let profile: LeetCodeSync.Profile?
+        let queued: Int
+        let error: String?
+    }
+
+    struct HistoryStatus {
+        let at: Date
+        let history: LeetCodeSync.History?
+        let queued: Int
+        let importedUnrated: Int
+        let error: String?
+    }
+
+    private(set) var byID: [String: PrepItem] = [:]
+    private(set) var bySlug: [String: PrepItem] = [:]
+    private var byNormalizedTitle: [String: PrepItem] = [:]
+    private(set) var solvedItemIDs: Set<String> = []
+    private(set) var historyAsk: Double = 0
+
+    private var swapOffsets: [String: Int] = [:]
+    private var skippedToday: Set<String> = []
+    private var skippedDay: Date = Calendar.current.startOfDay(for: Date())
+    private var screenSlug: String?
+    private var screenAt: Date?
+    private var ticker: Timer?
+    private var syncTimer: Timer?
+    private var cancellables = Set<AnyCancellable>()
+
+    private static let stateURL: URL = FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Focus/prep/state.json")
+
+    init(lcCatalog: LeetCodeCatalog, problemStore: ProblemStore, sessionStore: SessionStore, settings: AppSettings) {
+        self.lcCatalog = lcCatalog
+        self.problemStore = problemStore
+        self.sessionStore = sessionStore
+        self.settings = settings
+
+        loadState()
+        selectedBudget = state.config.dailyTargetMinutes
+        rebuildCatalog()
+        migrateLegacyAttemptsIfNeeded()
+        recomputeReps(from: problemStore.problems)
+        updateTicker()
+
+        problemStore.$problems
+            .sink { [weak self] in self?.recomputeReps(from: $0) }
+            .store(in: &cancellables)
+        sessionStore.$sessions
+            .dropFirst()
+            .debounce(for: .milliseconds(400), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.rebuildPlan()
+                self?.scheduleNudge()
+            }
+            .store(in: &cancellables)
+        lcCatalog.$problems
+            .dropFirst()
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.rebuildCatalog()
+                self.recomputeReps(from: self.problemStore.problems)
+            }
+            .store(in: &cancellables)
+        ScreenWatcher.shared.practiceObservations
+            .sink { [weak self] obs in
+                guard let self, abs(Date().timeIntervalSince(obs.at)) < 45 else { return }
+                self.screenSlug = obs.slug
+                self.screenAt = obs.at
+            }
+            .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.resetDailySkipsIfNeeded()
+                self.recomputeReps(from: self.problemStore.problems)
+            }
+            .store(in: &cancellables)
+        settings.objectWillChange
+            .debounce(for: .milliseconds(300), scheduler: DispatchQueue.main)
+            .sink { [weak self] in self?.scheduleNudge() }
+            .store(in: &cancellables)
+
+        scheduleSync()
+        Self.shared = self
+    }
+
+    // MARK: - Persistence
+
+    private func loadState() {
+        guard let data = try? Data(contentsOf: Self.stateURL),
+              let decoded = try? JSONDecoder().decode(PrepPersistedState.self, from: data) else { return }
+        state = decoded
+    }
+
+    private func saveState() {
+        let dir = Self.stateURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(state) {
+            try? data.write(to: Self.stateURL, options: .atomic)
+        }
+    }
+
+    /// One-time migration of exact stopwatch seconds from the retired `leetCode.attempts.v1` UserDefaults blob.
+    private func migrateLegacyAttemptsIfNeeded() {
+        guard !state.migratedLegacyAttempts else { return }
+        state.migratedLegacyAttempts = true
+        struct LegacyAttempt: Decodable {
+            let start: Date
+            let end: Date
+            let title: String?
+            let slug: String?
+            let difficulty: String?
+            var seconds: Double { max(0, end.timeIntervalSince(start)) }
+        }
+        struct LegacyState: Decodable {
+            let done: [LegacyAttempt]
+        }
+        if let data = UserDefaults.standard.data(forKey: "leetCode.attempts.v1"),
+           let legacy = try? JSONDecoder().decode(LegacyState.self, from: data) {
+            let bySlug = Dictionary(grouping: legacy.done.filter { $0.slug != nil }, by: { $0.slug! })
+            for entry in problemStore.problems where entry.domain == .swe {
+                let key = entry.id.uuidString
+                guard state.metaByID[key] == nil,
+                      let slug = lcCatalog.problem(matching: entry)?.slug ?? PrepURL.slug(fromURL: entry.url),
+                      let timed = bySlug[slug]?.last(where: { abs($0.end.timeIntervalSince(entry.date)) < 15 * 60 }) else { continue }
+                state.metaByID[key] = PrepRepMeta(itemID: "lc:\(slug)", seconds: timed.seconds, targetMinutes: nil, failureMode: nil, unrated: false)
+            }
+        }
+        // Mark old auto-synced LeetCode entries as unrated so they don't skew clean-solve stats.
+        for entry in problemStore.problems where entry.domain == .swe
+            && entry.notes.contains("Logged from LeetCode (accepted submission)") {
+            let key = entry.id.uuidString
+            if state.metaByID[key] == nil {
+                let slug = lcCatalog.problem(matching: entry)?.slug ?? PrepURL.slug(fromURL: entry.url)
+                let itemID = slug.map { "lc:\($0)" } ?? syntheticID(for: entry)
+                state.metaByID[key] = PrepRepMeta(itemID: itemID, seconds: entry.solveMinutes.map { Double($0 * 60) },
+                                                  targetMinutes: nil, failureMode: nil, unrated: true)
+            }
+        }
+        saveState()
+    }
+
+    // MARK: - Catalog & Reps
+
+    private func rebuildCatalog() {
+        let lcItems = lcCatalog.problems.map { p -> PrepItem in
+            let freq: Int = (p.isIn(.blind75) || p.isIn(.neetcode150)) ? 5
+                : (p.isIn(.grind169) || p.isIn(.neetcode250)) ? 4 : 2
+            let lists = LCList.allCases.filter { p.isIn($0) }.map(\.title)
+            let source = lists.isEmpty ? "LeetCode #\(p.number)" : "LeetCode #\(p.number) · \(lists.prefix(2).joined(separator: ", "))"
+            return PrepItem(
+                id: "lc:\(p.slug)",
+                track: .swe,
+                format: .algorithm,
+                title: p.title,
+                topic: p.category,
+                difficulty: p.difficulty,
+                frequency: freq,
+                url: p.url,
+                sourceLabel: source,
+                lcNumber: p.number,
+                lcSlug: p.slug,
+                lcAcceptance: p.acceptance,
+                lcPaidOnly: p.paidOnly,
+                lcListMask: p.listMask,
+                lcTags: p.tags
+            )
+        }
+
+        var merged: [PrepItem] = []
+        var seen = Set<String>()
+        for item in PrepCatalog.builtInNonLC + state.customItems + lcItems {
+            if seen.insert(item.id).inserted { merged.append(item) }
+        }
+        catalog = merged
+        byID = Dictionary(merged.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        bySlug = Dictionary(merged.compactMap { item in item.lcSlug.map { ($0, item) } }, uniquingKeysWith: { a, _ in a })
+        byNormalizedTitle = Dictionary(merged.map { ("\( $0.track.rawValue )|\(Self.norm($0.title))", $0) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    private func recomputeReps(from entries: [ProblemEntry]) {
+        let sorted = entries.sorted { $0.date < $1.date }
+        var built: [PrepRep] = []
+        var solved = Set<String>()
+
+        for e in sorted {
+            let meta = state.metaByID[e.id.uuidString]
+            let matchedItem = resolveItem(for: e, meta: meta)
+            let itemID = meta?.itemID ?? matchedItem?.id ?? syntheticID(for: e)
+            let topic = e.categories.first ?? matchedItem?.topic ?? e.domain.categories.first ?? ""
+            let target = meta?.targetMinutes ?? matchedItem?.targetMinutes ?? PrepTargets.minutes(track: e.domain, format: defaultFormat(for: e.domain), difficulty: e.difficulty)
+            let secs = meta?.seconds ?? e.solveMinutes.map { Double($0 * 60) }
+            let unrated = meta?.unrated ?? e.notes.contains("Logged from LeetCode (accepted submission)")
+
+            built.append(PrepRep(
+                id: e.id,
+                itemID: itemID,
+                title: matchedItem?.title ?? e.title,
+                track: e.domain,
+                topic: topic,
+                difficulty: e.difficulty,
+                date: e.date,
+                rating: e.confidence,
+                seconds: secs,
+                targetMinutes: target,
+                usedHelp: e.needsReview,
+                failureMode: meta?.failureMode,
+                notes: e.notes,
+                unrated: unrated
+            ))
+            solved.insert(itemID)
+        }
+
+        reps = built
+        solvedItemIDs = solved
+        reviewStates = PrepScheduler.allStates(built)
+        dueQueue = PrepScheduler.dueQueue(reps: built, catalogByID: byID, now: Date())
+        rebuildPlan()
+        scheduleNudge()
+    }
+
+    private func resolveItem(for entry: ProblemEntry, meta: PrepRepMeta?) -> PrepItem? {
+        if let id = meta?.itemID, let item = byID[id] { return item }
+        if entry.domain == .swe {
+            if let slug = PrepURL.slug(fromURL: entry.url), let item = bySlug[slug] { return item }
+            if let lc = lcCatalog.problem(matching: entry), let item = bySlug[lc.slug] { return item }
+        }
+        return byNormalizedTitle["\(entry.domain.rawValue)|\(Self.norm(entry.title))"]
+    }
+
+    private func syntheticID(for entry: ProblemEntry) -> String {
+        if entry.domain == .swe, let slug = PrepURL.slug(fromURL: entry.url) { return "lc:\(slug)" }
+        let slug = Self.norm(entry.title).replacingOccurrences(of: " ", with: "-")
+        return "custom:\(entry.domain.rawValue.lowercased()):\(slug.isEmpty ? entry.id.uuidString : slug)"
+    }
+
+    private func defaultFormat(for track: ProblemDomain) -> PrepFormat {
+        switch track {
+        case .swe:   return .algorithm
+        case .quant: return .probability
+        case .ml:    return .mlCoding
+        }
+    }
+
+    private static func norm(_ s: String) -> String {
+        s.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    }
+
+    func item(for id: String) -> PrepItem? { byID[id] }
+
+    func history(of itemID: String) -> [PrepRep] {
+        reps.filter { $0.itemID == itemID }.reversed()
+    }
+
+    func screenProblemNow() -> PrepItem? {
+        guard let slug = screenSlug, let at = screenAt, Date().timeIntervalSince(at) < 600 else { return nil }
+        return bySlug[slug]
+    }
+
+    // MARK: - Single Unified Stopwatch
+
+    var isRunning: Bool { state.running != nil }
+
+    var runningItem: PrepItem? {
+        state.running?.itemID.flatMap { byID[$0] }
+    }
+
+    func start(item: PrepItem) {
+        state.running = RunningPrepAttempt(
+            itemID: item.id,
+            title: item.title,
+            track: item.track,
+            difficulty: item.difficulty,
+            targetMinutes: item.targetMinutes,
+            startedAt: Date()
+        )
+        switchFocusTimerIfNeeded(to: item.track.timerCategory)
+        SyncLog.event("prepStart", ["item": item.id, "track": item.track.rawValue])
+        updateTicker()
+        saveState()
+    }
+
+    func startFromScreenOrPlan() {
+        if let onScreen = screenProblemNow() {
+            start(item: onScreen)
+            return
+        }
+        if let first = dailyPlan.slots.first?.item {
+            start(item: first)
+            return
+        }
+        state.running = RunningPrepAttempt(
+            itemID: nil,
+            title: "Timed interview rep",
+            track: .swe,
+            difficulty: .medium,
+            targetMinutes: 25,
+            startedAt: Date()
+        )
+        switchFocusTimerIfNeeded(to: FocusCategories.leetCode)
+        updateTicker()
+        saveState()
+    }
+
+    func markRunningPeekedHelp(for itemID: String) {
+        guard state.running?.itemID == itemID else { return }
+        if state.running?.peekedHelp == false {
+            state.running?.peekedHelp = true
+            saveState()
+        }
+    }
+
+    @discardableResult
+    func stopStopwatch(openDebrief: Bool = true) -> CompletedStopwatch? {
+        guard let r = state.running else { return nil }
+        let end = Date()
+        state.running = nil
+        updateTicker()
+        guard end.timeIntervalSince(r.startedAt) >= 10 else {
+            saveState()
+            return nil
+        }
+        var itemID = r.itemID
+        var title = r.title
+        var track = r.track
+        var diff = r.difficulty
+        var target = r.targetMinutes
+        if itemID == nil, let onScreen = screenProblemNow() {
+            itemID = onScreen.id
+            title = onScreen.title
+            track = onScreen.track
+            diff = onScreen.difficulty
+            target = onScreen.targetMinutes
+        }
+        let done = CompletedStopwatch(
+            id: r.id,
+            itemID: itemID,
+            title: title,
+            track: track,
+            difficulty: diff,
+            targetMinutes: target,
+            startedAt: r.startedAt,
+            endedAt: end,
+            peekedHelp: r.peekedHelp
+        )
+        state.unloggedStopwatches.append(done)
+        if state.unloggedStopwatches.count > 20 {
+            state.unloggedStopwatches.removeFirst(state.unloggedStopwatches.count - 20)
+        }
+        pendingDebrief = done
+        SyncLog.event("prepStop", ["item": itemID ?? "", "seconds": Int(done.seconds)])
+        saveState()
+        if openDebrief { openPrepHub?() }
+        return done
+    }
+
+    @discardableResult
+    func toggleStopwatch(openDebrief: Bool = true) -> CompletedStopwatch? {
+        if isRunning { return stopStopwatch(openDebrief: openDebrief) }
+        startFromScreenOrPlan()
+        return nil
+    }
+
+    func discardStopwatch() {
+        state.running = nil
+        updateTicker()
+        saveState()
+    }
+
+    func dismissUnlogged(_ id: UUID) {
+        state.unloggedStopwatches.removeAll { $0.id == id }
+        if pendingDebrief?.id == id { pendingDebrief = nil }
+        saveState()
+    }
+
+    private func switchFocusTimerIfNeeded(to category: String) {
+        guard let timer else { return }
+        if !(timer.isActive && !timer.isOnBreak && timer.currentLabel == category) {
+            timer.switchTo(category)
+        }
+    }
+
+    private func updateTicker() {
+        now = Date()
+        if state.running == nil {
+            ticker?.invalidate()
+            ticker = nil
+            return
+        }
+        guard ticker == nil else { return }
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.now = Date() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        ticker = t
+    }
+
+    // MARK: - Logging & Custom Items
+
+    @discardableResult
+    func logRep(item: PrepItem, rating: Confidence, seconds: Double?, usedHelp: Bool,
+                failureMode: PrepFailureMode?, notes: String, at date: Date = Date(),
+                stopwatchID: UUID? = nil) -> Bool {
+        let entryID = UUID()
+        let minutes = seconds.map { max(1, Int(($0 / 60).rounded())) }
+        let source = item.lcSlug != nil ? "LeetCode" : (item.sourceLabel.isEmpty ? item.track.rawValue : item.sourceLabel)
+        let entry = ProblemEntry(
+            id: entryID,
+            date: date,
+            title: item.title,
+            domain: item.track,
+            categories: item.topic.isEmpty ? [] : [item.topic],
+            difficulty: item.difficulty,
+            source: source,
+            needsReview: usedHelp,
+            confidence: rating,
+            notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
+            url: item.url,
+            solveMinutes: minutes
+        )
+        guard problemStore.add(entry) else { return false }
+
+        state.metaByID[entryID.uuidString] = PrepRepMeta(
+            itemID: item.id,
+            seconds: seconds,
+            targetMinutes: item.targetMinutes,
+            failureMode: failureMode,
+            unrated: false
+        )
+        if let stopwatchID {
+            state.unloggedStopwatches.removeAll { $0.id == stopwatchID }
+            if pendingDebrief?.id == stopwatchID { pendingDebrief = nil }
+        }
+        if let slug = item.lcSlug {
+            state.pendingSync.removeAll { $0.slug == slug && Calendar.current.isDate($0.acceptedAt, inSameDayAs: date) }
+        }
+        saveState()
+        recomputeReps(from: problemStore.problems)
+        return true
+    }
+
+    func deleteRep(id: UUID) {
+        problemStore.delete(id: id)
+        state.metaByID.removeValue(forKey: id.uuidString)
+        saveState()
+    }
+
+    @discardableResult
+    func addCustomItem(title: String, track: ProblemDomain, format: PrepFormat, topic: String,
+                       difficulty: ProblemDifficulty, targetMinutes: Int, url: String, prompt: String) -> PrepItem {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let slug = Self.norm(cleanTitle).replacingOccurrences(of: " ", with: "-")
+        let unique = "custom:\(track.rawValue.lowercased()):\(slug.isEmpty ? UUID().uuidString.prefix(8).lowercased() : slug)"
+        let finalID = byID[unique] == nil ? unique : "\(unique)-\(Int(Date().timeIntervalSince1970) % 10000)"
+        let item = PrepItem(
+            id: finalID,
+            track: track,
+            format: format,
+            title: cleanTitle,
+            topic: topic,
+            difficulty: difficulty,
+            targetMinutes: targetMinutes,
+            frequency: 4,
+            prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
+            url: url.trimmingCharacters(in: .whitespacesAndNewlines),
+            sourceLabel: "Custom · \(track.rawValue)",
+            isCustom: true
+        )
+        state.customItems.insert(item, at: 0)
+        saveState()
+        rebuildCatalog()
+        rebuildPlan()
+        return item
+    }
+
+    func deleteCustomItem(id: String) {
+        state.customItems.removeAll { $0.id == id }
+        saveState()
+        rebuildCatalog()
+        rebuildPlan()
+    }
+
+    // MARK: - Config & Daily Planner
+
+    func updateConfig(_ mutate: (inout PrepConfig) -> Void) {
+        mutate(&state.config)
+        selectedBudget = state.config.dailyTargetMinutes
+        saveState()
+        rebuildPlan()
+        scheduleNudge()
+    }
+
+    func swapSlot(_ slotID: String) {
+        swapOffsets[slotID, default: 0] += 1
+        rebuildPlan()
+    }
+
+    func skipToday(_ itemID: String) {
+        resetDailySkipsIfNeeded()
+        skippedToday.insert(itemID)
+        rebuildPlan()
+    }
+
+    private func resetDailySkipsIfNeeded() {
+        let today = Calendar.current.startOfDay(for: Date())
+        if today != skippedDay {
+            skippedDay = today
+            skippedToday.removeAll()
+            swapOffsets.removeAll()
+        }
+    }
+
+    func rebuildPlan() {
+        resetDailySkipsIfNeeded()
+        let now = Date()
+        let todayDone = Set(reps.filter { !$0.unrated && Calendar.current.isDate($0.date, inSameDayAs: now) }.map(\.itemID))
+        dailyPlan = PrepPlanner.plan(
+            budgetMinutes: selectedBudget,
+            config: state.config,
+            catalog: catalog,
+            reps: reps,
+            weeklyTrackMinutes: weeklyTrackMinutes(now: now),
+            todayDoneIDs: todayDone,
+            skippedIDs: skippedToday,
+            swapOffsets: swapOffsets,
+            now: now
+        )
+    }
+
+    // MARK: - Honest Prep Time Accounting (keeps coursework separate from interview prep)
+
+    func todayTrackMinutes(now: Date = Date()) -> [ProblemDomain: Double] {
+        let saved = FocusStats.focusCategoryMinutes(
+            sessionStore.sessions,
+            live: timer?.currentInProgressSession,
+            on: now,
+            through: now,
+            lifeTags: []
+        )
+        let todayReps = reps.filter { !$0.unrated && Calendar.current.isDate($0.date, inSameDayAs: now) }
+        return combineTrackMinutes(categoryMinutes: saved, reps: todayReps, includeLiveRunning: true, now: now)
+    }
+
+    var todayPrepMinutes: Double {
+        todayTrackMinutes().values.reduce(0, +)
+    }
+
+    var todayRatedCount: Int {
+        reps.filter { !$0.unrated && Calendar.current.isDateInToday($0.date) }.count
+    }
+
+    func weeklyTrackMinutes(now: Date = Date()) -> [ProblemDomain: Double] {
+        let cal = Calendar.current
+        let todayStart = cal.startOfDay(for: now)
+        let start = cal.date(byAdding: .day, value: -6, to: todayStart) ?? todayStart
+
+        var catTotals: [String: Double] = [:]
+        for offset in 0..<7 {
+            guard let day = cal.date(byAdding: .day, value: -offset, to: todayStart) else { continue }
+            let live = offset == 0 ? timer?.currentInProgressSession : nil
+            let through = offset == 0 ? now : cal.date(byAdding: .day, value: 1, to: day)!
+            let m = FocusStats.focusCategoryMinutes(sessionStore.sessions, live: live, on: day, through: through, lifeTags: [])
+            for (k, v) in m { catTotals[k, default: 0] += v }
+        }
+        let weekReps = reps.filter { !$0.unrated && $0.date >= start }
+        return combineTrackMinutes(categoryMinutes: catTotals, reps: weekReps, includeLiveRunning: true, now: now)
+    }
+
+    func priorWeekPrepMinutes(now: Date = Date()) -> Double {
+        let cal = Calendar.current
+        let todayStart = cal.startOfDay(for: now)
+        let weekStart = cal.date(byAdding: .day, value: -6, to: todayStart) ?? todayStart
+        let priorStart = cal.date(byAdding: .day, value: -7, to: weekStart) ?? weekStart
+
+        var catTotals: [String: Double] = [:]
+        for offset in 7..<14 {
+            guard let day = cal.date(byAdding: .day, value: -offset, to: todayStart),
+                  let next = cal.date(byAdding: .day, value: 1, to: day) else { continue }
+            let m = FocusStats.focusCategoryMinutes(sessionStore.sessions, live: nil, on: day, through: next, lifeTags: [])
+            for (k, v) in m { catTotals[k, default: 0] += v }
+        }
+        let priorReps = reps.filter { !$0.unrated && $0.date >= priorStart && $0.date < weekStart }
+        return combineTrackMinutes(categoryMinutes: catTotals, reps: priorReps, includeLiveRunning: false, now: now).values.reduce(0, +)
+    }
+
+    private func combineTrackMinutes(categoryMinutes: [String: Double], reps: [PrepRep],
+                                     includeLiveRunning: Bool, now: Date) -> [ProblemDomain: Double] {
+        func repMinutes(_ track: ProblemDomain) -> Double {
+            reps.filter { $0.track == track }.reduce(0.0) { acc, r in
+                acc + (r.seconds.map { $0 / 60 } ?? Double(r.targetMinutes) * 0.75)
+            }
+        }
+        let liveExtra: (ProblemDomain) -> Double = { track in
+            guard includeLiveRunning, let r = self.state.running, r.track == track else { return 0 }
+            return r.elapsed(at: now) / 60
+        }
+        // SWE uses LeetCode timer minutes; Quant uses Quant timer minutes;
+        // ML uses logged ML prep reps (not generic AI coursework like CPSC 7770).
+        let swe = max(categoryMinutes[FocusCategories.leetCode] ?? 0, repMinutes(.swe) + liveExtra(.swe))
+        let quant = max(categoryMinutes["Quant"] ?? 0, repMinutes(.quant) + liveExtra(.quant))
+        let ml = repMinutes(.ml) + liveExtra(.ml)
+        return [.swe: swe, .quant: quant, .ml: ml]
+    }
+
+    // MARK: - LeetCode Sync (Unrated Inbox — never fabricates clean solves)
+
+    private func scheduleSync() {
+        syncTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.syncFromLeetCode() }
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            await self?.syncFromLeetCode()
+        }
+    }
+
+    func syncNow() async {
+        historyAsk = Date().timeIntervalSince1970 * 1000
+        await syncFromLeetCode()
+    }
+
+    func syncFromLeetCode() async {
+        let username = settings.leetCodeUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !username.isEmpty, !syncing else { return }
+        syncing = true
+        defer { syncing = false }
+        do {
+            let (data, response) = try await URLSession.shared.data(for: LeetCodeSync.request(username: username))
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw LeetCodeSync.SyncError.unreadable }
+            let profile = try LeetCodeSync.decode(data)
+            let (queued, _) = applySync(LeetCodeSync.plan(accepted: profile.accepted, logged: loggedForSync(), now: Date()))
+            syncStatus = SyncStatus(at: Date(), profile: profile, queued: queued, error: nil)
+            SyncLog.event("leetCodeSync", ["solved": "\(profile.solved)", "queued": "\(queued)"])
+        } catch {
+            let message = (error as? LeetCodeSync.SyncError) == .noSuchUser ? "No LeetCode user named \(username)"
+                : "Couldn't reach LeetCode"
+            syncStatus = SyncStatus(at: Date(), profile: syncStatus?.profile, queued: 0, error: message)
+        }
+    }
+
+    func importHistory(_ data: Data) {
+        guard let history = try? LeetCodeSync.decodeHistory(data) else {
+            historyStatus = HistoryStatus(at: Date(), history: nil, queued: 0, importedUnrated: 0, error: "Couldn't read what Chrome sent")
+            return
+        }
+        guard history.signedIn else {
+            historyStatus = HistoryStatus(at: Date(), history: history, queued: 0, importedUnrated: 0, error: "Chrome isn't signed in to LeetCode")
+            return
+        }
+        if settings.leetCodeUsername.isEmpty, !history.username.isEmpty { settings.leetCodeUsername = history.username }
+        let (queued, unrated) = applySync(LeetCodeSync.plan(accepted: history.accepted, logged: loggedForSync(), now: Date()))
+        historyStatus = HistoryStatus(at: Date(), history: history, queued: queued, importedUnrated: unrated, error: history.error)
+        SyncLog.event("leetCodeHistory", ["solved": history.solved.count, "queued": queued, "unrated": unrated])
+    }
+
+    private func applySync(_ actions: [LeetCodeSync.Action]) -> (queued: Int, importedUnrated: Int) {
+        let cutoff = Calendar.current.date(byAdding: .day, value: -14, to: Date()) ?? .distantPast
+        var queued = 0
+        var importedUnrated = 0
+        var stateChanged = false
+
+        for action in actions {
+            switch action {
+            case .repair(let id, let a):
+                guard let old = problemStore.problems.first(where: { $0.id == id }) else { continue }
+                let p = lcCatalog.problem(slug: a.slug)
+                problemStore.update(ProblemEntry(
+                    id: old.id, date: old.date, title: p?.title ?? a.title, domain: old.domain,
+                    categories: old.categories.isEmpty ? (p?.categories ?? []) : old.categories,
+                    difficulty: p?.difficulty ?? old.difficulty, source: old.source,
+                    needsReview: old.needsReview, confidence: old.confidence, notes: old.notes,
+                    url: "https://leetcode.com/problems/\(a.slug)/", solveMinutes: old.solveMinutes
+                ))
+            case .add(let a):
+                let pending = PendingSyncRep(slug: a.slug, title: bySlug[a.slug]?.title ?? a.title, acceptedAt: a.date)
+                guard !state.dismissedSyncIDs.contains(pending.id),
+                      !state.pendingSync.contains(where: { $0.id == pending.id }) else { continue }
+                if a.date >= cutoff {
+                    state.pendingSync.insert(pending, at: 0)
+                    stateChanged = true
+                    queued += 1
+                } else {
+                    // Older historical solves enter as unrated coverage so they don't skew interview-ready metrics.
+                    let item = bySlug[a.slug]
+                    let entryID = UUID()
+                    let entry = ProblemEntry(
+                        id: entryID, date: a.date, title: item?.title ?? a.title, domain: .swe,
+                        categories: item.map { [$0.topic] } ?? [], difficulty: item?.difficulty ?? .medium,
+                        source: "LeetCode", needsReview: false, confidence: .solid,
+                        notes: "Imported from LeetCode history (unrated)",
+                        url: "https://leetcode.com/problems/\(a.slug)/", solveMinutes: nil
+                    )
+                    if problemStore.add(entry) {
+                        state.metaByID[entryID.uuidString] = PrepRepMeta(itemID: "lc:\(a.slug)", seconds: nil,
+                                                                          targetMinutes: item?.targetMinutes, failureMode: nil, unrated: true)
+                        stateChanged = true
+                        importedUnrated += 1
+                    }
+                }
+            }
+        }
+        if stateChanged {
+            state.pendingSync.sort { $0.acceptedAt > $1.acceptedAt }
+            saveState()
+            recomputeReps(from: problemStore.problems)
+        }
+        return (queued, importedUnrated)
+    }
+
+    func ratePendingSync(_ pending: PendingSyncRep, rating: Confidence, usedHelp: Bool) {
+        let item = bySlug[pending.slug] ?? PrepItem(
+            id: "lc:\(pending.slug)", track: .swe, format: .algorithm, title: pending.title,
+            topic: "Arrays & Hashing", difficulty: .medium,
+            url: "https://leetcode.com/problems/\(pending.slug)/", sourceLabel: "LeetCode", lcSlug: pending.slug
+        )
+        let saved = logRep(item: item, rating: rating, seconds: nil, usedHelp: usedHelp,
+                           failureMode: nil, notes: "", at: pending.acceptedAt)
+        if saved {
+            state.pendingSync.removeAll { $0.id == pending.id }
+            saveState()
+        }
+    }
+
+    func dismissPendingSync(_ pending: PendingSyncRep) {
+        state.pendingSync.removeAll { $0.id == pending.id }
+        state.dismissedSyncIDs.insert(pending.id)
+        saveState()
+    }
+
+    private func loggedForSync() -> [LeetCodeSync.Logged] {
+        problemStore.problems.filter { $0.domain == .swe }.map {
+            LeetCodeSync.Logged(
+                id: $0.id,
+                slug: lcCatalog.problem(matching: $0)?.slug ?? PrepURL.slug(fromURL: $0.url),
+                date: $0.date,
+                fromLeetCode: $0.source.localizedCaseInsensitiveContains("leetcode")
+            )
+        }
+    }
+
+    // MARK: - Evening Nudge
+
+    private func scheduleNudge() {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [Self.nudgeID, "leetcode-nudge"])
+        let minGoal = Double(state.config.dailyMinMinutes)
+        guard settings.leetCodeNudge, todayPrepMinutes < minGoal else { return }
+
+        let cal = Calendar.current
+        guard let fire = cal.date(bySettingHour: settings.leetCodeNudgeMinutes / 60,
+                                  minute: settings.leetCodeNudgeMinutes % 60, second: 0, of: Date()),
+              fire > Date() else { return }
+
+        let remaining = Int((minGoal - todayPrepMinutes).rounded())
+        let content = UNMutableNotificationContent()
+        content.title = "\(remaining) min left to hit today's interview prep floor"
+        if let first = dailyPlan.slots.first {
+            content.body = "Next up: \(first.item.title) (\(first.item.track.rawValue), \(first.estimatedMinutes)m)."
+        } else {
+            content.body = "Open Interview Prep for your SWE, Quant, and ML plan."
+        }
+        content.sound = .default
+        let comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
+        center.add(UNNotificationRequest(identifier: Self.nudgeID, content: content,
+                                         trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
+    }
+}

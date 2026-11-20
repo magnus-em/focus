@@ -1,0 +1,955 @@
+import Foundation
+
+public enum PrepURL {
+    public static func leetCodeSlug(url value: String?, privacy: ScreenJournal.Privacy, active: Bool) -> String? {
+        guard active, privacy == .regular, let value, let url = URL(string: value),
+              url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
+              ["leetcode.com", "www.leetcode.com"].contains(url.host?.lowercased() ?? "") else { return nil }
+        let parts = url.path.split(separator: "/").map(String.init)
+        guard parts.count >= 2, parts[0] == "problems", parts[1].count <= 160,
+              parts[1].range(of: #"^[a-z0-9]+(?:-[a-z0-9]+)*$"#, options: .regularExpression) != nil else { return nil }
+        return parts[1]
+    }
+
+    public static func slug(fromURL urlString: String) -> String? {
+        guard let url = URL(string: urlString),
+              let host = url.host?.lowercased(),
+              host == "leetcode.com" || host.hasSuffix(".leetcode.com") else { return nil }
+        let parts = url.pathComponents
+        guard let i = parts.firstIndex(of: "problems"), parts.indices.contains(i + 1) else { return nil }
+        let slug = parts[i + 1].lowercased()
+        return slug.isEmpty ? nil : slug
+    }
+}
+
+public enum PrepFormat: String, Codable, CaseIterable, Identifiable, Sendable {
+    case algorithm   = "Algorithm"
+    case practical   = "Practical & Systems"
+    case probability = "Quant Problem"
+    case mlCoding    = "ML Coding"
+    case mlTheory    = "ML Theory & Systems"
+
+    public var id: String { rawValue }
+
+    public var shortLabel: String {
+        switch self {
+        case .algorithm:   return "Algorithm"
+        case .practical:   return "Systems"
+        case .probability: return "Quant"
+        case .mlCoding:    return "ML Code"
+        case .mlTheory:    return "ML Theory"
+        }
+    }
+
+    public var defaultTrack: ProblemDomain {
+        switch self {
+        case .algorithm, .practical: return .swe
+        case .probability:           return .quant
+        case .mlCoding, .mlTheory:   return .ml
+        }
+    }
+}
+
+public enum PrepFailureMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case pattern        = "Spotting approach"
+    case implementation = "Bugs / edge cases"
+    case speed          = "Too slow"
+    case math           = "Math / derivation"
+    case concept        = "Concept gap"
+
+    public var id: String { rawValue }
+}
+
+public enum PrepTargets {
+    public static func minutes(track: ProblemDomain, format: PrepFormat, difficulty: ProblemDifficulty) -> Int {
+        switch format {
+        case .algorithm:
+            switch difficulty {
+            case .easy:   return 15
+            case .medium: return 25
+            case .hard:   return 40
+            }
+        case .practical:
+            switch difficulty {
+            case .easy:   return 20
+            case .medium: return 30
+            case .hard:   return 45
+            }
+        case .probability:
+            switch difficulty {
+            case .easy:   return 12
+            case .medium: return 20
+            case .hard:   return 30
+            }
+        case .mlCoding:
+            switch difficulty {
+            case .easy:   return 20
+            case .medium: return 25
+            case .hard:   return 35
+            }
+        case .mlTheory:
+            switch difficulty {
+            case .easy:   return 10
+            case .medium: return 15
+            case .hard:   return 20
+            }
+        }
+    }
+}
+
+public enum PrepClock {
+    public static func format(_ seconds: Double) -> String {
+        let s = max(0, Int(seconds.rounded()))
+        if s >= 3600 {
+            return String(format: "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
+        }
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+
+    public static func minutesLabel(_ minutes: Double) -> String {
+        let m = max(0, Int(minutes.rounded()))
+        if m >= 60 {
+            let h = m / 60
+            let rem = m % 60
+            return rem == 0 ? "\(h)h" : "\(h)h \(rem)m"
+        }
+        return "\(m)m"
+    }
+}
+
+public struct PrepItem: Identifiable, Codable, Hashable, Sendable {
+    public var id: String
+    public var track: ProblemDomain
+    public var format: PrepFormat
+    public var title: String
+    public var topic: String
+    public var difficulty: ProblemDifficulty
+    public var targetMinutes: Int
+    /// 1–5 interview yield (5 = canonical must-know).
+    public var frequency: Int
+    public var prompt: String
+    public var hints: [String]
+    public var answer: String
+    public var url: String
+    public var sourceLabel: String
+    public var lcNumber: Int?
+    public var lcSlug: String?
+    public var lcAcceptance: Double?
+    public var lcPaidOnly: Bool
+    /// Bitmask matching LCList (1=Blind75, 2=NC150, 4=NC250, 8=Grind75, 16=Grind169).
+    public var lcListMask: Int
+    public var lcTags: [String]
+    public var isCustom: Bool
+
+    public init(id: String, track: ProblemDomain, format: PrepFormat, title: String, topic: String,
+                difficulty: ProblemDifficulty, targetMinutes: Int? = nil, frequency: Int = 3,
+                prompt: String = "", hints: [String] = [], answer: String = "", url: String = "",
+                sourceLabel: String = "", lcNumber: Int? = nil, lcSlug: String? = nil,
+                lcAcceptance: Double? = nil, lcPaidOnly: Bool = false, lcListMask: Int = 0,
+                lcTags: [String] = [], isCustom: Bool = false) {
+        self.id = id
+        self.track = track
+        self.format = format
+        self.title = title
+        self.topic = topic
+        self.difficulty = difficulty
+        self.targetMinutes = targetMinutes ?? PrepTargets.minutes(track: track, format: format, difficulty: difficulty)
+        self.frequency = max(1, min(5, frequency))
+        self.prompt = prompt
+        self.hints = hints
+        self.answer = answer
+        self.url = url
+        self.sourceLabel = sourceLabel
+        self.lcNumber = lcNumber
+        self.lcSlug = lcSlug
+        self.lcAcceptance = lcAcceptance
+        self.lcPaidOnly = lcPaidOnly
+        self.lcListMask = lcListMask
+        self.lcTags = lcTags
+        self.isCustom = isCustom
+    }
+
+    public var isCuratedLC: Bool { lcListMask != 0 }
+    public var hasInlinePrompt: Bool { !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    public var displayTitle: String { lcNumber.map { "\($0). \(title)" } ?? title }
+}
+
+public struct PrepRep: Identifiable, Equatable, Sendable {
+    public var id: UUID
+    public var itemID: String
+    public var title: String
+    public var track: ProblemDomain
+    public var topic: String
+    public var difficulty: ProblemDifficulty
+    public var date: Date
+    public var rating: Confidence
+    public var seconds: Double?
+    public var targetMinutes: Int
+    public var usedHelp: Bool
+    public var failureMode: PrepFailureMode?
+    public var notes: String
+    /// Historical bulk-imported accepts that were never self-rated; kept for coverage, excluded from clean-rate stats.
+    public var unrated: Bool
+
+    public init(id: UUID = UUID(), itemID: String, title: String, track: ProblemDomain, topic: String,
+                difficulty: ProblemDifficulty, date: Date, rating: Confidence, seconds: Double?,
+                targetMinutes: Int, usedHelp: Bool, failureMode: PrepFailureMode? = nil,
+                notes: String = "", unrated: Bool = false) {
+        self.id = id
+        self.itemID = itemID
+        self.title = title
+        self.track = track
+        self.topic = topic
+        self.difficulty = difficulty
+        self.date = date
+        self.rating = rating
+        self.seconds = seconds
+        self.targetMinutes = max(1, targetMinutes)
+        self.usedHelp = usedHelp
+        self.failureMode = failureMode
+        self.notes = notes
+        self.unrated = unrated
+    }
+
+    public var targetSeconds: Double { Double(targetMinutes * 60) }
+    public var isClean: Bool { !unrated && rating == .solid && !usedHelp }
+    public var onPace: Bool? { seconds.map { $0 <= targetSeconds } }
+    public var isInterviewReady: Bool { isClean && (onPace ?? true) }
+    var score: Int { rating == .solid ? 2 : rating == .shaky ? 1 : 0 }
+}
+
+public struct PrepRepMeta: Codable, Equatable, Sendable {
+    public var itemID: String
+    public var seconds: Double?
+    public var targetMinutes: Int?
+    public var failureMode: PrepFailureMode?
+    public var unrated: Bool
+
+    public init(itemID: String, seconds: Double? = nil, targetMinutes: Int? = nil,
+                failureMode: PrepFailureMode? = nil, unrated: Bool = false) {
+        self.itemID = itemID
+        self.seconds = seconds
+        self.targetMinutes = targetMinutes
+        self.failureMode = failureMode
+        self.unrated = unrated
+    }
+}
+
+public struct PendingSyncRep: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var slug: String
+    public var title: String
+    public var acceptedAt: Date
+
+    public init(slug: String, title: String, acceptedAt: Date, calendar: Calendar = .current) {
+        let day = Int(calendar.startOfDay(for: acceptedAt).timeIntervalSince1970)
+        self.id = "\(slug)|\(day)"
+        self.slug = slug
+        self.title = title
+        self.acceptedAt = acceptedAt
+    }
+}
+
+public struct RunningPrepAttempt: Codable, Equatable, Sendable {
+    public var id: UUID
+    public var itemID: String?
+    public var title: String?
+    public var track: ProblemDomain
+    public var difficulty: ProblemDifficulty
+    public var targetMinutes: Int
+    public var startedAt: Date
+    public var peekedHelp: Bool
+
+    public init(id: UUID = UUID(), itemID: String?, title: String?, track: ProblemDomain,
+                difficulty: ProblemDifficulty, targetMinutes: Int, startedAt: Date, peekedHelp: Bool = false) {
+        self.id = id
+        self.itemID = itemID
+        self.title = title
+        self.track = track
+        self.difficulty = difficulty
+        self.targetMinutes = max(1, targetMinutes)
+        self.startedAt = startedAt
+        self.peekedHelp = peekedHelp
+    }
+
+    public func elapsed(at now: Date) -> Double { max(0, now.timeIntervalSince(startedAt)) }
+}
+
+public struct CompletedStopwatch: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var itemID: String?
+    public var title: String?
+    public var track: ProblemDomain
+    public var difficulty: ProblemDifficulty
+    public var targetMinutes: Int
+    public var startedAt: Date
+    public var endedAt: Date
+    public var peekedHelp: Bool
+
+    public init(id: UUID = UUID(), itemID: String?, title: String?, track: ProblemDomain,
+                difficulty: ProblemDifficulty, targetMinutes: Int, startedAt: Date, endedAt: Date,
+                peekedHelp: Bool = false) {
+        self.id = id
+        self.itemID = itemID
+        self.title = title
+        self.track = track
+        self.difficulty = difficulty
+        self.targetMinutes = max(1, targetMinutes)
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.peekedHelp = peekedHelp
+    }
+
+    public var seconds: Double { max(0, endedAt.timeIntervalSince(startedAt)) }
+    public var withinTarget: Bool { seconds <= Double(targetMinutes * 60) }
+}
+
+public struct UpcomingInterview: Codable, Equatable, Sendable {
+    public var title: String
+    public var date: Date
+    /// nil tilts all prep tracks equally without favoring one over another.
+    public var track: ProblemDomain?
+
+    public init(title: String, date: Date, track: ProblemDomain? = nil) {
+        self.title = title
+        self.date = date
+        self.track = track
+    }
+
+    public func daysLeft(from now: Date, calendar: Calendar = .current) -> Int? {
+        let start = calendar.startOfDay(for: now)
+        let target = calendar.startOfDay(for: date)
+        guard target >= start else { return nil }
+        return calendar.dateComponents([.day], from: start, to: target).day ?? 0
+    }
+}
+
+public struct PrepConfig: Codable, Equatable, Sendable {
+    public var dailyMinMinutes: Int
+    public var dailyTargetMinutes: Int
+    public var sweWeight: Int
+    public var quantWeight: Int
+    public var mlWeight: Int
+    public var upcomingInterview: UpcomingInterview?
+    public var hidePremium: Bool
+
+    public init(dailyMinMinutes: Int = 60, dailyTargetMinutes: Int = 90,
+                sweWeight: Int = 45, quantWeight: Int = 30, mlWeight: Int = 25,
+                upcomingInterview: UpcomingInterview? = nil, hidePremium: Bool = true) {
+        self.dailyMinMinutes = max(30, min(180, dailyMinMinutes))
+        self.dailyTargetMinutes = max(self.dailyMinMinutes, min(240, dailyTargetMinutes))
+        self.sweWeight = max(0, sweWeight)
+        self.quantWeight = max(0, quantWeight)
+        self.mlWeight = max(0, mlWeight)
+        self.upcomingInterview = upcomingInterview
+        self.hidePremium = hidePremium
+    }
+
+    public func normalizedWeights(now: Date = Date()) -> [ProblemDomain: Double] {
+        var raw: [ProblemDomain: Double] = [
+            .swe: Double(max(0, sweWeight)),
+            .quant: Double(max(0, quantWeight)),
+            .ml: Double(max(0, mlWeight)),
+        ]
+        let sum = raw.values.reduce(0, +)
+        if sum <= 0 {
+            raw = [.swe: 0.45, .quant: 0.30, .ml: 0.25]
+        } else {
+            for k in ProblemDomain.allCases { raw[k] = (raw[k] ?? 0) / sum }
+        }
+        if let interview = upcomingInterview, let focusTrack = interview.track,
+           let days = interview.daysLeft(from: now), days <= 14 {
+            let boost = days <= 5 ? 0.30 : 0.20
+            let current = raw[focusTrack] ?? 0
+            let next = min(0.85, current + boost)
+            let delta = next - current
+            let others = ProblemDomain.allCases.filter { $0 != focusTrack }
+            let otherSum = others.reduce(0.0) { $0 + (raw[$1] ?? 0) }
+            raw[focusTrack] = next
+            if otherSum > 0 {
+                for o in others { raw[o] = max(0.05, (raw[o] ?? 0) - delta * ((raw[o] ?? 0) / otherSum)) }
+            }
+            let norm = raw.values.reduce(0, +)
+            if norm > 0 {
+                for k in ProblemDomain.allCases { raw[k] = (raw[k] ?? 0) / norm }
+            }
+        }
+        return raw
+    }
+}
+
+public struct PrepPersistedState: Codable, Equatable, Sendable {
+    public var metaByID: [String: PrepRepMeta] = [:]
+    public var pendingSync: [PendingSyncRep] = []
+    public var dismissedSyncIDs: Set<String> = []
+    public var running: RunningPrepAttempt? = nil
+    public var unloggedStopwatches: [CompletedStopwatch] = []
+    public var customItems: [PrepItem] = []
+    public var config: PrepConfig = PrepConfig()
+    public var migratedLegacyAttempts: Bool = false
+
+    public init() {}
+}
+
+// MARK: - Spaced Repetition Scheduler
+
+public enum PrepMastery: String, Equatable, Sendable {
+    case untouched = "New"
+    case shaky     = "Shaky"
+    case learning  = "Learning"
+    case solid     = "Solid"
+    case mastered  = "Mastered"
+}
+
+public enum PrepScheduler {
+    public static let ladder: [Double] = [1, 3, 7, 14, 30, 60]
+
+    public struct ReviewState: Equatable, Sendable {
+        public let itemID: String
+        public let ratedReps: Int
+        public let intervalDays: Double
+        public let lastDate: Date
+        public let nextDue: Date
+        public let lastRating: Confidence
+        public let lastUsedHelp: Bool
+        public let lastOnPace: Bool?
+        public let lastFailureMode: PrepFailureMode?
+        public let mastery: PrepMastery
+
+        public func isDue(at now: Date, calendar: Calendar = .current) -> Bool {
+            calendar.startOfDay(for: now) >= calendar.startOfDay(for: nextDue)
+        }
+
+        public func overdueRatio(at now: Date) -> Double {
+            now.timeIntervalSince(nextDue) / (max(1, intervalDays) * 86400)
+        }
+    }
+
+    public static func reviewState(for reps: [PrepRep], calendar: Calendar = .current) -> ReviewState? {
+        let rated = reps.filter { !$0.unrated }.sorted { $0.date < $1.date }
+        guard let latest = rated.last else { return nil }
+
+        var interval: Double = 0
+        for rep in rated {
+            interval = nextInterval(current: interval, rating: rep.rating, usedHelp: rep.usedHelp,
+                                    seconds: rep.seconds, targetSeconds: rep.targetSeconds)
+        }
+        let due = calendar.date(byAdding: .day, value: max(1, Int(interval.rounded())),
+                                to: calendar.startOfDay(for: latest.date)) ?? latest.date
+        let mastery: PrepMastery
+        if latest.rating == .struggled || (latest.rating == .shaky && latest.usedHelp) {
+            mastery = .shaky
+        } else if interval >= 30 && latest.isInterviewReady {
+            mastery = .mastered
+        } else if interval >= 7 && latest.isClean {
+            mastery = .solid
+        } else {
+            mastery = .learning
+        }
+
+        return ReviewState(itemID: latest.itemID, ratedReps: rated.count, intervalDays: interval,
+                           lastDate: latest.date, nextDue: due, lastRating: latest.rating,
+                           lastUsedHelp: latest.usedHelp, lastOnPace: latest.onPace,
+                           lastFailureMode: latest.failureMode, mastery: mastery)
+    }
+
+    public static func nextInterval(current: Double, rating: Confidence, usedHelp: Bool,
+                                    seconds: Double?, targetSeconds: Double) -> Double {
+        if rating == .struggled { return 1 }
+        if usedHelp {
+            return current <= 3 ? 1 : previousRung(below: current)
+        }
+        if rating == .shaky {
+            return current <= 1 ? 2 : min(3, previousRung(below: current))
+        }
+        if let seconds, seconds > targetSeconds {
+            return min(3, max(2, current))
+        }
+        let fast = seconds.map { $0 <= targetSeconds * 0.70 } ?? false
+        if current <= 0 {
+            return fast ? 7 : 3
+        }
+        return rung(above: current, steps: fast ? 2 : 1)
+    }
+
+    public static func previewNextDays(existingReps: [PrepRep], rating: Confidence, usedHelp: Bool,
+                                       seconds: Double?, targetMinutes: Int) -> Int {
+        let rated = existingReps.filter { !$0.unrated }.sorted { $0.date < $1.date }
+        var interval: Double = 0
+        for rep in rated {
+            interval = nextInterval(current: interval, rating: rep.rating, usedHelp: rep.usedHelp,
+                                    seconds: rep.seconds, targetSeconds: rep.targetSeconds)
+        }
+        let next = nextInterval(current: interval, rating: rating, usedHelp: usedHelp,
+                                seconds: seconds, targetSeconds: Double(max(1, targetMinutes) * 60))
+        return max(1, Int(next.rounded()))
+    }
+
+    public static func allStates(_ reps: [PrepRep], calendar: Calendar = .current) -> [String: ReviewState] {
+        var result: [String: ReviewState] = [:]
+        for (itemID, list) in Dictionary(grouping: reps, by: \.itemID) {
+            if let state = reviewState(for: list, calendar: calendar) {
+                result[itemID] = state
+            }
+        }
+        return result
+    }
+
+    public static func dueQueue(reps: [PrepRep], catalogByID: [String: PrepItem], now: Date,
+                                calendar: Calendar = .current) -> [ReviewState] {
+        allStates(reps, calendar: calendar).values
+            .filter { $0.isDue(at: now, calendar: calendar) }
+            .sorted { a, b in
+                let aUrgency = a.overdueRatio(at: now) + (a.lastRating == .struggled ? 1.0 : 0) + Double(catalogByID[a.itemID]?.frequency ?? 3) * 0.15
+                let bUrgency = b.overdueRatio(at: now) + (b.lastRating == .struggled ? 1.0 : 0) + Double(catalogByID[b.itemID]?.frequency ?? 3) * 0.15
+                if abs(aUrgency - bUrgency) > 0.001 { return aUrgency > bUrgency }
+                return a.itemID < b.itemID
+            }
+    }
+
+    private static func rung(above current: Double, steps: Int) -> Double {
+        guard let i = ladder.firstIndex(where: { $0 > current + 0.01 }) else {
+            return ladder.last ?? 60
+        }
+        return ladder[min(ladder.count - 1, i + steps - 1)]
+    }
+
+    private static func previousRung(below current: Double) -> Double {
+        ladder.last(where: { $0 < current - 0.01 }) ?? 1
+    }
+}
+
+// MARK: - Optimal Daily Session Planner
+
+public enum PrepPlanner {
+    public enum SlotKind: String, Equatable, Sendable {
+        case coldRedo   = "Cold redo"
+        case primary    = "Core timed"
+        case secondary  = "Interleaved"
+        case quickDrill = "Recall / drill"
+    }
+
+    public struct Slot: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let kind: SlotKind
+        public let item: PrepItem
+        public let estimatedMinutes: Int
+        public let reason: String
+        public let candidateCount: Int
+
+        public init(id: String, kind: SlotKind, item: PrepItem, estimatedMinutes: Int, reason: String, candidateCount: Int) {
+            self.id = id; self.kind = kind; self.item = item
+            self.estimatedMinutes = estimatedMinutes; self.reason = reason; self.candidateCount = candidateCount
+        }
+    }
+
+    public struct Plan: Equatable, Sendable {
+        public let budgetMinutes: Int
+        public let slots: [Slot]
+        public let summary: String
+        public let trackOrder: [ProblemDomain]
+        public var totalEstimatedMinutes: Int { slots.reduce(0) { $0 + $1.estimatedMinutes } }
+
+        public init(budgetMinutes: Int, slots: [Slot], summary: String, trackOrder: [ProblemDomain]) {
+            self.budgetMinutes = budgetMinutes; self.slots = slots; self.summary = summary; self.trackOrder = trackOrder
+        }
+    }
+
+    /// Realistic SWE interview pattern weights so high-frequency patterns beat niche tags.
+    public static let swePatternYield: [String: Double] = [
+        "Arrays & Hashing": 1.25,
+        "Two Pointers": 1.15,
+        "Sliding Window": 1.20,
+        "Trees": 1.25,
+        "Graphs": 1.30,
+        "Dynamic Programming": 1.25,
+        "Binary Search": 1.15,
+        "Stack": 1.05,
+        "Heap": 1.10,
+        "Intervals": 1.05,
+        "Linked List": 0.90,
+        "Backtracking": 0.90,
+        "Greedy": 0.90,
+        "Practical & Systems": 1.15,
+        "Tries": 0.65,
+        "Bit Manipulation": 0.50,
+        "Math & Geometry": 0.55,
+    ]
+
+    public static func plan(budgetMinutes: Int, config: PrepConfig, catalog: [PrepItem], reps: [PrepRep],
+                            weeklyTrackMinutes: [ProblemDomain: Double], todayDoneIDs: Set<String>,
+                            skippedIDs: Set<String> = [], swapOffsets: [String: Int] = [:],
+                            now: Date = Date(), calendar: Calendar = .current) -> Plan {
+        let catalogByID = Dictionary(catalog.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let weights = config.normalizedWeights(now: now)
+        let totalWeek = max(1.0, weeklyTrackMinutes.values.reduce(0, +))
+        let hasWeekData = weeklyTrackMinutes.values.reduce(0, +) >= 15
+
+        // Order tracks by largest deficit vs target split (most neglected first).
+        let dayIndex = calendar.ordinality(of: .day, in: .year, for: now) ?? 1
+        let trackOrder = ProblemDomain.allCases.sorted { a, b in
+            let wA = weights[a] ?? 0
+            let wB = weights[b] ?? 0
+            if hasWeekData {
+                let defA = wA - (weeklyTrackMinutes[a] ?? 0) / totalWeek
+                let defB = wB - (weeklyTrackMinutes[b] ?? 0) / totalWeek
+                if abs(defA - defB) > 0.03 { return defA > defB }
+            }
+            if abs(wA - wB) > 0.01 { return wA > wB }
+            // Deterministic daily rotation when tied.
+            let rotA = (ProblemDomain.allCases.firstIndex(of: a)! + dayIndex) % 3
+            let rotB = (ProblemDomain.allCases.firstIndex(of: b)! + dayIndex) % 3
+            return rotA < rotB
+        }
+
+        let due = PrepScheduler.dueQueue(reps: reps, catalogByID: catalogByID, now: now, calendar: calendar)
+            .filter { !todayDoneIDs.contains($0.itemID) && !skippedIDs.contains($0.itemID) }
+
+        let touchedIDs = Set(reps.map(\.itemID))
+        let eligibleCatalog = catalog.filter {
+            (!config.hidePremium || !$0.lcPaidOnly)
+                && !todayDoneIDs.contains($0.id)
+                && !skippedIDs.contains($0.id)
+        }
+
+        var slots: [Slot] = []
+        var usedIDs = Set<String>()
+        var remaining = max(30, budgetMinutes)
+
+        // 1. Cold redos first (highest ROI/min, capped at ~35% of budget, up to 2 items).
+        let maxRedos = budgetMinutes >= 90 ? 2 : 1
+        let redoBudget = Int(Double(budgetMinutes) * 0.40)
+        var redoMinutes = 0
+        for idx in 0..<maxRedos {
+            let slotID = "redo-\(idx)"
+            let redoCandidates = due.compactMap { state -> (PrepItem, String)? in
+                guard !usedIDs.contains(state.itemID), let item = catalogByID[state.itemID] else { return nil }
+                return (item, redoReason(state, now: now, calendar: calendar))
+            }
+            guard !redoCandidates.isEmpty else { break }
+            let offset = (swapOffsets[slotID] ?? 0) % redoCandidates.count
+            let (item, reason) = redoCandidates[offset]
+            let est = min(item.targetMinutes, max(12, item.targetMinutes))
+            if idx > 0 && redoMinutes + est > redoBudget { break }
+            slots.append(Slot(id: slotID, kind: .coldRedo, item: item, estimatedMinutes: est,
+                              reason: reason, candidateCount: redoCandidates.count))
+            usedIDs.insert(item.id)
+            redoMinutes += est
+            remaining -= est
+        }
+
+        // 2. Primary, Secondary, and (for 90–120m) Third track timed reps.
+        let activeTracks = trackOrder.filter { (weights[$0] ?? 0) > 0.01 }
+        let orderedTracks = activeTracks.isEmpty ? ProblemDomain.allCases : activeTracks
+
+        for (i, track) in orderedTracks.enumerated() {
+            if remaining < 12 && !slots.isEmpty { break }
+            let isQuickSlot = (i == 2 && remaining <= 20) || (budgetMinutes <= 60 && i >= 2)
+            if budgetMinutes <= 60 && slots.count >= 3 { break }
+
+            let slotID = "track-\(track.rawValue.lowercased())-\(i)"
+            let candidates = rankedNewCandidates(
+                for: track, quickOnly: isQuickSlot, catalog: eligibleCatalog,
+                reps: reps, touchedIDs: touchedIDs, usedIDs: usedIDs, now: now
+            )
+            guard !candidates.isEmpty else { continue }
+            let offset = (swapOffsets[slotID] ?? 0) % candidates.count
+            let pick = candidates[offset]
+            let kind: SlotKind = i == 0 ? .primary : (isQuickSlot ? .quickDrill : .secondary)
+            let trackNote = trackDeficitNote(track: track, weights: weights, weekly: weeklyTrackMinutes,
+                                             hasWeekData: hasWeekData, interview: config.upcomingInterview, now: now)
+            let reason = [trackNote, pick.reason].compactMap { $0 }.joined(separator: " · ")
+            slots.append(Slot(id: slotID, kind: kind, item: pick.item, estimatedMinutes: pick.item.targetMinutes,
+                              reason: reason, candidateCount: candidates.count))
+            usedIDs.insert(pick.item.id)
+            remaining -= pick.item.targetMinutes
+        }
+
+        // 3. If budget is 120m and we still have >= 20m room, add a second core rep on the top-deficit track.
+        if remaining >= 20, let topTrack = orderedTracks.first {
+            let slotID = "extra-\(topTrack.rawValue.lowercased())"
+            let candidates = rankedNewCandidates(
+                for: topTrack, quickOnly: remaining <= 20, catalog: eligibleCatalog,
+                reps: reps, touchedIDs: touchedIDs, usedIDs: usedIDs, now: now
+            )
+            if !candidates.isEmpty {
+                let offset = (swapOffsets[slotID] ?? 0) % candidates.count
+                let pick = candidates[offset]
+                slots.append(Slot(id: slotID, kind: .primary, item: pick.item,
+                                  estimatedMinutes: pick.item.targetMinutes,
+                                  reason: "Extra depth on \(topTrack.rawValue) · \(pick.reason)",
+                                  candidateCount: candidates.count))
+                usedIDs.insert(pick.item.id)
+            }
+        }
+
+        let summary = buildSummary(config: config, orderedTracks: orderedTracks, dueCount: due.count, now: now)
+        return Plan(budgetMinutes: budgetMinutes, slots: slots, summary: summary, trackOrder: orderedTracks)
+    }
+
+    private static func redoReason(_ state: PrepScheduler.ReviewState, now: Date, calendar: Calendar) -> String {
+        let daysAgo = max(0, calendar.dateComponents([.day], from: calendar.startOfDay(for: state.lastDate),
+                                                     to: calendar.startOfDay(for: now)).day ?? 0)
+        let ago = daysAgo == 0 ? "today" : daysAgo == 1 ? "yesterday" : "\(daysAgo)d ago"
+        var parts = ["Due cold redo", "\(state.lastRating.rawValue.lowercased()) \(ago)"]
+        if let fm = state.lastFailureMode { parts.append(fm.rawValue) }
+        else if state.lastUsedHelp { parts.append("used help") }
+        else if state.lastOnPace == false { parts.append("over target time") }
+        return parts.joined(separator: " · ")
+    }
+
+    private static func trackDeficitNote(track: ProblemDomain, weights: [ProblemDomain: Double],
+                                         weekly: [ProblemDomain: Double], hasWeekData: Bool,
+                                         interview: UpcomingInterview?, now: Date) -> String? {
+        if let interview, interview.track == track, let d = interview.daysLeft(from: now), d <= 14 {
+            return "\(interview.title) in \(d)d"
+        }
+        let targetPct = Int(((weights[track] ?? 0) * 100).rounded())
+        guard hasWeekData else { return "\(track.rawValue) (\(targetPct)% target)" }
+        let total = max(1, weekly.values.reduce(0, +))
+        let actualPct = Int((((weekly[track] ?? 0) / total) * 100).rounded())
+        if actualPct + 5 < targetPct {
+            return "\(track.rawValue) is at \(actualPct)% vs \(targetPct)% target"
+        }
+        return nil
+    }
+
+    private static func buildSummary(config: PrepConfig, orderedTracks: [ProblemDomain],
+                                     dueCount: Int, now: Date) -> String {
+        var parts: [String] = []
+        if let interview = config.upcomingInterview, let days = interview.daysLeft(from: now), days <= 21 {
+            let focus = interview.track.map { " (\($0.rawValue) tilted)" } ?? ""
+            parts.append("\(interview.title) in \(days)d\(focus)")
+        }
+        if dueCount > 0 { parts.append("\(dueCount) cold redo\(dueCount == 1 ? "" : "s") due") }
+        if let lead = orderedTracks.first { parts.append("\(lead.rawValue) leads today") }
+        return parts.joined(separator: " · ")
+    }
+
+    private static func rankedNewCandidates(for track: ProblemDomain, quickOnly: Bool,
+                                            catalog: [PrepItem], reps: [PrepRep],
+                                            touchedIDs: Set<String>, usedIDs: Set<String>,
+                                            now: Date) -> [(item: PrepItem, reason: String)] {
+        let trackReps = reps.filter { $0.track == track && !$0.unrated }
+        let byTopic = Dictionary(grouping: trackReps, by: \.topic)
+        let recentDiffs = trackReps.suffix(20)
+        let mediumShare = recentDiffs.isEmpty ? 0.0 : Double(recentDiffs.filter { $0.difficulty == .medium }.count) / Double(recentDiffs.count)
+        let hardShare = recentDiffs.isEmpty ? 0.0 : Double(recentDiffs.filter { $0.difficulty == .hard }.count) / Double(recentDiffs.count)
+        let preferredDiff: ProblemDifficulty = trackReps.count < 3 ? .medium
+            : (mediumShare < 0.55 ? .medium : (hardShare < 0.20 ? .hard : .medium))
+
+        // For ML, alternate between ML Coding and ML Theory so both stay sharp.
+        let lastMLFormat: PrepFormat? = track == .ml ? trackReps.last.flatMap { rep in
+            catalog.first(where: { $0.id == rep.itemID })?.format
+        } : nil
+
+        var pool = catalog.filter { $0.track == track && !touchedIDs.contains($0.id) && !usedIDs.contains($0.id) }
+        if quickOnly {
+            let quick = pool.filter { $0.targetMinutes <= 18 }
+            if !quick.isEmpty { pool = quick }
+        }
+        // Prefer curated/high-yield items first before dipping into the long tail of 3,600 LC problems.
+        if track == .swe {
+            let curated = pool.filter { $0.isCuratedLC || $0.format == .practical || $0.isCustom }
+            if curated.count >= 5 { pool = curated }
+        }
+
+        let scored: [(item: PrepItem, score: Double, reason: String)] = pool.map { item in
+            let topicReps = byTopic[item.topic] ?? []
+            let cleanRate = topicReps.isEmpty ? 0.0 : Double(topicReps.filter(\.isInterviewReady).count) / Double(topicReps.count)
+            let daysSince: Double = topicReps.map(\.date).max().map { min(21, now.timeIntervalSince($0) / 86400) } ?? 18
+            let yieldWeight = track == .swe ? (swePatternYield[item.topic] ?? 0.85) : 1.0
+
+            var s = Double(item.frequency) * 2.2 * yieldWeight
+            // Boost untouched or weak topics.
+            s += (topicReps.isEmpty ? 3.0 : (1.0 - cleanRate) * 3.5) * yieldWeight
+            s += (daysSince / 21.0) * 1.4
+            if item.difficulty == preferredDiff { s += 1.6 }
+            else if item.difficulty == .medium { s += 0.8 }
+            if track == .swe {
+                if (item.lcListMask & 1) != 0 || (item.lcListMask & 2) != 0 { s += 2.4 } // Blind 75 / NC 150
+                else if (item.lcListMask & 16) != 0 { s += 1.6 } // Grind 169
+                if let ac = item.lcAcceptance, (35...70).contains(ac) { s += 0.6 }
+            }
+            if track == .ml {
+                if quickOnly && item.format == .mlTheory { s += 2.5 }
+                else if !quickOnly && lastMLFormat == .mlCoding && item.format == .mlTheory { s += 1.5 }
+                else if !quickOnly && lastMLFormat == .mlTheory && item.format == .mlCoding { s += 1.8 }
+                else if !quickOnly && lastMLFormat == nil && item.format == .mlCoding { s += 1.4 }
+            }
+
+            let reason: String
+            if topicReps.isEmpty {
+                reason = "\(item.topic) untouched"
+            } else if cleanRate < 0.65 {
+                let clean = topicReps.filter(\.isInterviewReady).count
+                reason = "\(item.topic) needs reps (\(clean)/\(topicReps.count) interview-ready)"
+            } else {
+                reason = "\(item.topic) · \(item.format.shortLabel)"
+            }
+            return (item, s, reason)
+        }
+
+        return scored
+            .sorted { a, b in
+                if abs(a.score - b.score) > 0.001 { return a.score > b.score }
+                return a.item.id < b.item.id
+            }
+            .prefix(24)
+            .map { ($0.item, $0.reason) }
+    }
+}
+
+// MARK: - Honest Readiness Analytics
+
+public enum PrepAnalytics {
+    public struct Window: Equatable, Sendable {
+        public let reps: Int
+        public let ratedReps: Int
+        public let interviewReady: Int
+        public let clean: Int
+        public let timed: Int
+        public let onPace: Int
+        public let medianSWEMediumSeconds: Double?
+
+        public var readyShare: Double? { ratedReps == 0 ? nil : Double(interviewReady) / Double(ratedReps) }
+        public var cleanShare: Double? { ratedReps == 0 ? nil : Double(clean) / Double(ratedReps) }
+        public var onPaceShare: Double? { timed == 0 ? nil : Double(onPace) / Double(timed) }
+    }
+
+    public struct TrackShare: Identifiable, Equatable, Sendable {
+        public let track: ProblemDomain
+        public let minutes: Double
+        public let actualShare: Double
+        public let targetShare: Double
+        public let ratedReps: Int
+        public var id: ProblemDomain { track }
+    }
+
+    public struct FailureCount: Identifiable, Equatable, Sendable {
+        public let mode: PrepFailureMode
+        public let count: Int
+        public var id: PrepFailureMode { mode }
+    }
+
+    public struct RedoRow: Identifiable, Equatable, Sendable {
+        public let itemID: String
+        public let title: String
+        public let track: ProblemDomain
+        public let difficulty: ProblemDifficulty
+        public let reps: [PrepRep]
+        public var id: String { itemID }
+
+        public var improved: Bool {
+            guard let first = reps.first, let last = reps.last, reps.count > 1 else { return false }
+            if last.usedHelp && !first.usedHelp { return false }
+            if last.score != first.score { return last.score > first.score }
+            if !first.usedHelp, last.usedHelp == first.usedHelp, let a = first.seconds, let b = last.seconds {
+                return b <= a * 0.90
+            }
+            return first.usedHelp && !last.usedHelp
+        }
+
+        public var worse: Bool {
+            guard let first = reps.first, let last = reps.last, reps.count > 1 else { return false }
+            return last.score < first.score || (!first.usedHelp && last.usedHelp)
+        }
+    }
+
+    public struct TopicRow: Identifiable, Equatable, Sendable {
+        public let track: ProblemDomain
+        public let topic: String
+        public let uniqueItems: Int
+        public let ratedReps: Int
+        public let readyReps: Int
+        public let medianSeconds: Double?
+        public let lastDate: Date
+        public var id: String { "\(track.rawValue)|\(topic)" }
+        public var readyShare: Double { Double(readyReps) / Double(max(1, ratedReps)) }
+    }
+
+    public static func window(_ reps: [PrepRep]) -> Window {
+        let rated = reps.filter { !$0.unrated }
+        let timed = rated.filter { $0.seconds != nil }
+        let sweMedium = timed.filter { $0.track == .swe && $0.difficulty == .medium }.compactMap(\.seconds)
+        return Window(
+            reps: reps.count,
+            ratedReps: rated.count,
+            interviewReady: rated.filter(\.isInterviewReady).count,
+            clean: rated.filter(\.isClean).count,
+            timed: timed.count,
+            onPace: timed.filter { $0.onPace == true }.count,
+            medianSWEMediumSeconds: median(sweMedium)
+        )
+    }
+
+    public static func lastSevenDays(_ reps: [PrepRep], now: Date, calendar: Calendar = .current) -> (now: Window, before: Window) {
+        let today = calendar.startOfDay(for: now)
+        let start = calendar.date(byAdding: .day, value: -6, to: today)!
+        let prior = calendar.date(byAdding: .day, value: -7, to: start)!
+        return (
+            window(reps.filter { $0.date >= start }),
+            window(reps.filter { $0.date >= prior && $0.date < start })
+        )
+    }
+
+    public static func trackBalance(minutes: [ProblemDomain: Double], repsLast7: [PrepRep],
+                                    config: PrepConfig, now: Date) -> [TrackShare] {
+        let weights = config.normalizedWeights(now: now)
+        let total = minutes.values.reduce(0, +)
+        return ProblemDomain.allCases.map { track in
+            let m = minutes[track] ?? 0
+            let count = repsLast7.filter { $0.track == track && !$0.unrated }.count
+            return TrackShare(track: track, minutes: m,
+                              actualShare: total > 0 ? m / total : 0,
+                              targetShare: weights[track] ?? 0,
+                              ratedReps: count)
+        }
+    }
+
+    public static func failureModes(_ reps: [PrepRep], days: Int = 30, now: Date, calendar: Calendar = .current) -> [FailureCount] {
+        let cutoff = calendar.date(byAdding: .day, value: -days, to: calendar.startOfDay(for: now)) ?? .distantPast
+        let counts = Dictionary(grouping: reps.filter { !$0.unrated && $0.date >= cutoff }.compactMap(\.failureMode), by: { $0 })
+            .mapValues(\.count)
+        return counts.map { FailureCount(mode: $0.key, count: $0.value) }
+            .sorted { ($0.count, $1.mode.rawValue) > ($1.count, $0.mode.rawValue) }
+    }
+
+    public static func redos(_ reps: [PrepRep]) -> [RedoRow] {
+        let rated = reps.filter { !$0.unrated }
+        return Dictionary(grouping: rated, by: \.itemID).values
+            .filter { $0.count > 1 }
+            .map { list in
+                let sorted = list.sorted { $0.date < $1.date }
+                let last = sorted.last!
+                return RedoRow(itemID: last.itemID, title: last.title, track: last.track,
+                               difficulty: last.difficulty, reps: sorted)
+            }
+            .sorted { ($0.reps.last!.date, $1.itemID) > ($1.reps.last!.date, $0.itemID) }
+    }
+
+    public static func topics(_ reps: [PrepRep], track: ProblemDomain) -> [TopicRow] {
+        let rated = reps.filter { $0.track == track && !$0.unrated && !$0.topic.isEmpty }
+        return Dictionary(grouping: rated, by: \.topic).map { topic, list in
+            TopicRow(track: track, topic: topic,
+                     uniqueItems: Set(list.map(\.itemID)).count,
+                     ratedReps: list.count,
+                     readyReps: list.filter(\.isInterviewReady).count,
+                     medianSeconds: median(list.compactMap(\.seconds)),
+                     lastDate: list.map(\.date).max()!)
+        }
+        .sorted { ($0.readyShare, $0.ratedReps, $0.topic) < ($1.readyShare, $1.ratedReps, $1.topic) }
+    }
+
+    public static func byDay(_ reps: [PrepRep], calendar: Calendar = .current) -> [(day: Date, reps: [PrepRep])] {
+        Dictionary(grouping: reps) { calendar.startOfDay(for: $0.date) }
+            .map { ($0.key, $0.value.sorted { $0.date > $1.date }) }
+            .sorted { $0.0 > $1.0 }
+    }
+
+    static func median(_ xs: [Double]) -> Double? {
+        let s = xs.sorted()
+        guard !s.isEmpty else { return nil }
+        return s.count % 2 == 1 ? s[s.count / 2] : (s[s.count / 2 - 1] + s[s.count / 2]) / 2
+    }
+}

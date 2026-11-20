@@ -15,21 +15,45 @@ public enum Confidence: String, Codable, CaseIterable, Sendable {
 }
 
 public enum ProblemDomain: String, Codable, CaseIterable, Sendable {
-    case quant = "Quant"
     case swe   = "SWE"
+    case quant = "Quant"
+    case ml    = "ML"
+
+    public var fullName: String {
+        switch self {
+        case .swe:   return "SWE & Algorithms"
+        case .quant: return "Quant & Probability"
+        case .ml:    return "ML & Deep Learning"
+        }
+    }
+
+    public var timerCategory: String {
+        switch self {
+        case .swe:   return FocusCategories.leetCode
+        case .quant: return "Quant"
+        case .ml:    return "AI"
+        }
+    }
 
     public var categories: [String] {
         switch self {
-        case .quant: return [
-            "Probability", "Combinatorics", "Expected Value", "Distributions",
-            "Random Walks", "Martingales", "Stochastic Calculus", "Game Theory",
-            "Markov Chains", "Linear Algebra", "Statistics", "Options Math", "Brainteasers"
-        ]
         case .swe: return [
             "Arrays & Hashing", "Two Pointers", "Sliding Window", "Stack",
             "Binary Search", "Linked List", "Trees", "Tries", "Heap",
             "Backtracking", "Graphs", "Dynamic Programming", "Greedy",
-            "Intervals", "Bit Manipulation", "Math & Geometry"
+            "Intervals", "Bit Manipulation", "Math & Geometry",
+            "Practical & Systems"
+        ]
+        case .quant: return [
+            "Probability", "Combinatorics", "Expected Value", "Distributions",
+            "Random Walks", "Martingales", "Stochastic Calculus", "Game Theory",
+            "Markov Chains", "Linear Algebra", "Statistics", "Options Math",
+            "Market Making", "Brainteasers"
+        ]
+        case .ml: return [
+            "Transformers & Attention", "ML Coding (PyTorch/NumPy)", "Optimization & Training",
+            "LLM Systems & Inference", "Post-Training & RL", "Deep Learning Mechanics",
+            "Classical ML & Stats", "ML System Design"
         ]
         }
     }

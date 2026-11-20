@@ -300,10 +300,11 @@ struct MathView: NSViewRepresentable {
 struct AutoSizingMathView: View {
     let content: String
     var fontSize: CGFloat = 14
+    @Environment(\.colorScheme) private var colorScheme
     @State private var height: CGFloat = 60
 
     var body: some View {
-        MathView(content: content, fontSize: fontSize) { h in
+        MathView(content: content, fontSize: fontSize, darkMode: colorScheme == .dark) { h in
             // Pad slightly to avoid scroll bars on borderline cases.
             let target = h + 4
             // Deadband — only commit if the new height differs meaningfully.

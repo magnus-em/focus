@@ -13,10 +13,11 @@ final class ReadingPolicyTests: XCTestCase {
     }
 
     func testCodingPracticeSitesUseLeetCodeOrSWE() {
-        for (title, source) in [("Number of Orders in the Backlog - LeetCode", ScreenClassificationPolicy.Source.model),
-                                ("Problems - LeetCode", .learned), ("Two Sum | HackerRank", .held),
-                                ("Problem - 1801A - Codeforces", .model)] {
-            XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Math", app: "Google Chrome", title: title, text: "", source: source).category, title.lowercased().contains("leetcode") ? "LeetCode" : "SWE", title)
+        for (title, source, expected) in [("Number of Orders in the Backlog - LeetCode", ScreenClassificationPolicy.Source.model, "LeetCode"),
+                                          ("Problems - LeetCode", .learned, "LeetCode"),
+                                          ("Two Sum | HackerRank", .held, "LeetCode"),
+                                          ("Problem - 1801A - Codeforces", .model, "SWE")] {
+            XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Math", app: "Google Chrome", title: title, text: "", source: source).category, expected, title)
         }
         XCTAssertTrue(ScreenClassificationPolicy.isCodingPractice(title: "Untitled", url: "https://leetcode.com/problems/two-sum/"))
         XCTAssertFalse(ScreenClassificationPolicy.isCodingPractice(title: "How LeetCode changed hiring - The Atlantic"))

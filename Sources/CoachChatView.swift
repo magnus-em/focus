@@ -135,11 +135,11 @@ struct CoachChatView: View {
             let prompt = CoachChat.prompt(records: worker.recentRecords(days: 7), today: await worker.todayEvidence(),
                                           history: history, question: q)
             let model = XAIClient.Model.strong
-            let estimate = XAIClient.estimateUSD(model: model, text: PrepSprint.system(CoachChat.system) + prompt, images: 0,
+            let estimate = XAIClient.estimateUSD(model: model, text: CoachChat.system + prompt, images: 0,
                                                  maxOutputTokens: 4000, reasoningEffort: "low")
             do {
                 let reply = try await Coach.budget.run(estimateUSD: estimate, model: model, purpose: "chat") {
-                    try await client.complete(model: model, system: PrepSprint.system(CoachChat.system), text: prompt,
+                    try await client.complete(model: model, system: CoachChat.system, text: prompt,
                                               schema: CoachChat.schema, reasoningEffort: "low",
                                               maxOutputTokens: 4000, timeout: 300)
                 }

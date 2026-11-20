@@ -3,14 +3,16 @@ import SwiftUI
 public extension ProblemDomain {
     var color: Color {
         switch self {
-        case .quant: return Color(red: 0.27, green: 0.62, blue: 0.83)
-        case .swe:   return Color(red: 0.25, green: 0.72, blue: 0.53)
+        case .swe:   return CategoryGroup.dynamic(light: (0.85, 0.37, 0.07), dark: (0.98, 0.58, 0.22))
+        case .quant: return CategoryGroup.dynamic(light: (0.10, 0.48, 0.66), dark: (0.34, 0.74, 0.90))
+        case .ml:    return CategoryGroup.dynamic(light: (0.48, 0.30, 0.82), dark: (0.76, 0.58, 0.98))
         }
     }
     var icon: String {
         switch self {
-        case .quant: return "function"
         case .swe:   return "chevron.left.forwardslash.chevron.right"
+        case .quant: return "function"
+        case .ml:    return "cpu"
         }
     }
 }

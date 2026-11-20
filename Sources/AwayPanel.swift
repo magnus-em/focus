@@ -61,7 +61,7 @@ final class AwayCoach {
 
     private func handleReturn(_ span: AwaySpan) {
         if applyOvernightSleep() { return }
-        guard settings.awayPrompts, !panel.isBusy, !(ScreenCoach.shared?.isBusy ?? false), !LeetCodeSolveDraftStore.isShowing else { return }
+        guard settings.awayPrompts, !panel.isBusy, !(ScreenCoach.shared?.isBusy ?? false) else { return }
         let minMinutes = Double(settings.awayPromptMinutes)
         let overnight = span.minutes >= 180 && spansNight(span)
 
@@ -200,7 +200,7 @@ final class AwayCoach {
     }
 
     private func showSlept(_ fixes: [OvernightSleep.Fix], from: Date, to: Date, undos: [SessionStore.ReviewUndo]) {
-        guard !(ScreenCoach.shared?.isBusy ?? false), !LeetCodeSolveDraftStore.isShowing else { return }
+        guard !(ScreenCoach.shared?.isBusy ?? false) else { return }
         var names: [String] = []
         for f in fixes { let n = f.label ?? "Break"; if !names.contains(n) { names.append(n) } }
         let running = fixes.first(where: \.running)
@@ -244,7 +244,7 @@ final class AwayCoach {
     private func checkIdle() {
         let now = Date()
         let cal = Calendar.current
-        guard settings.idleNudge, !settings.screenAutoAll, days.isDayStarted, !timer.isActive, !monitor.isAway, !panel.isBusy, !LeetCodeSolveDraftStore.isShowing,
+        guard settings.idleNudge, !settings.screenAutoAll, days.isDayStarted, !timer.isActive, !monitor.isAway, !panel.isBusy,
               !(ScreenCoach.shared?.isBusy ?? false),
               now.timeIntervalSince(lastNudge) >= 20 * 60,
               nudgesOffDay.map({ !cal.isDateInToday($0) }) ?? true else { return }

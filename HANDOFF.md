@@ -2,7 +2,15 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-11-14 (Claude: Wrong?, course on every reading, reading accuracy; iPad/iPhone on current main).
+Last touched: 2026-11-20 (Interview Prep Hub rework for SWE/Quant/ML; removed expired `PrepSprint.anduril`, duplicate LeetCode trackers, and legacy `ProblemsView`).
+
+## Interview Prep Hub — 11/20
+
+- Reworked LeetCode tracking into a unified **Interview Prep Hub** (`FocusCore/PrepCore.swift`, `FocusCore/PrepCatalog.swift`, `Sources/PrepStore.swift`, `Sources/PrepView.swift`) for 1–2h/day across **SWE, Quant, and ML**.
+- Removed expired hardcoded `PrepSprint.anduril`, passive `LeetCodePracticeState`, duplicate `LeetCodeAttemptStore`, OCR `LeetCodeSolveDraftStore`, and legacy `ProblemsView`/`ProblemDetailView` (net -5,400+ lines of duplicate code).
+- Fixed stale `ReadingPolicyTests` HackerRank assertion (`LeetCode` per 11/19 policy).
+- Verified: 370 FocusCore tests pass, signed Mac deploy via `./deploy.sh`, hidden light/dark gallery screenshots (`prep-today`, `prep-bank`, `prep-readiness`, `prep-debrief`, `popover-2`).
+- Still open: broader cleanup of dead pre-DayStory code in `DashboardView.swift` and declarative refactor of `ScreenClassificationPolicy.swift`.
 
 ## Wrong? and reading accuracy — 11/14 (Claude)
 

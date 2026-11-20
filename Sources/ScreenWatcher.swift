@@ -560,7 +560,7 @@ final class ScreenWatcher: ObservableObject {
             report: focusReportAtCapture, capturedTitle: shot.title, windowChangedAt: windowChangedAtCapture,
             capturedAt: capturedAt, nativeWindowMatches: Self.frontWindowID(pid: app.processIdentifier) == shot.windowID,
             isChrome: bundle == "com.google.Chrome")) : .notBrowser
-        practiceObservations.send(.init(at: now, slug: LeetCodePracticeEvidence.slug(
+        practiceObservations.send(.init(at: now, slug: PrepURL.leetCodeSlug(
             url: url, privacy: privacy, active: idle < 90 && category != "Admin")))
         ScreenJournalStore.shared.record(.init(at: now, end: now.addingTimeInterval(Self.interval),
             app: appName, bundle: bundle, windowID: "\(app.processIdentifier):\(shot.windowID)", title: title,
@@ -1601,7 +1601,7 @@ final class ScreenCoach {
 
     func distractionNudge(name: String, minutes: Double, best: Double, returnTo: NSRunningApplication?) {
         guard settings.distractionNudge, let block = focusBlock, !panel.isBusy, !(AwayCoach.shared?.isBusy ?? false),
-              !LeetCodeSolveDraftStore.isShowing, Date() > distractionQuietUntil,
+              Date() > distractionQuietUntil,
               Date().timeIntervalSince(lastDistractionCard) > 600, ClassCalendar.shared.currentClass() == nil else { return }
         lastDistractionCard = Date()
         let m = Int(minutes.rounded())
@@ -1813,7 +1813,7 @@ final class ScreenCoach {
             SyncLog.event("autoStartDay", ["category": run.category])
         }
         guard days.isDayStarted else { return say("Day not started") }
-        guard !panel.isBusy, !(AwayCoach.shared?.isBusy ?? false), !LeetCodeSolveDraftStore.isShowing else { return say("A card is already showing") }
+        guard !panel.isBusy, !(AwayCoach.shared?.isBusy ?? false) else { return say("A card is already showing") }
         // In class you're in Class, whatever the screen shows, until the
         // calendar class is over (10/14: Class ran 1.5 h past the exam).
         if timer.isActive, !timer.isOnBreak, timer.currentLabel == "Class" {
@@ -2005,23 +2005,10 @@ final class ScreenCoach {
         let hour = Calendar.current.component(.hour, from: now)
         guard hour >= 11, hour < 22, days.isDayStarted, !days.isDayEnded, !PresenceMonitor.shared.isAway,
               PresenceMonitor.idleSeconds < 120, !panel.isBusy, !(AwayCoach.shared?.isBusy ?? false),
-              !LeetCodeSolveDraftStore.isShowing, label != "Class", ClassCalendar.shared.currentClass() == nil,
+              label != "Class", ClassCalendar.shared.currentClass() == nil,
               transition || hour >= 15 else { return }
         var nudged = UserDefaults.standard.dictionary(forKey: Self.nudgedKey) as? [String: String] ?? [:]
         let today = CoachDay.dayKey(now)
-        // Before the interview only prep is asked for; homework nudges wait.
-        if let sprint = PrepSprint.current(now: now) {
-            guard nudged["prep"] != today, !(active && sprint.counts(label)), let first = sprint.categories.first else { return }
-            let prep = Goals.Goal(title: "\(sprint.title) prep", why: "Marathon LeetCode and interview prep until \(sprint.whenText).",
-                                  categories: sprint.categories, dailyMinutes: sprint.dailyMinutes)
-            let done = minutesToday(prep)
-            guard done < sprint.dailyMinutes, transition || done == 0 else { return }
-            nudged["prep"] = today
-            UserDefaults.standard.set(nudged, forKey: Self.nudgedKey)
-            showGoalNudge(prep, first: first, done: done, minimum: sprint.dailyMinutes, running: active ? label : nil,
-                          subtitle: "Interview \(sprint.whenText), \(sprint.timeLeft(now: now)) left. Start prep now?")
-            return
-        }
         for g in GoalsStore.shared.avoided {
             guard let minimum = g.dailyMinutes, minimum > 0, let first = g.categories.first,
                   nudged[g.id.uuidString] != today else { continue }

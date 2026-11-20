@@ -24,6 +24,7 @@ final class QuickSwitch {
     private lazy var switcher = SwitcherPanel(quick: self)
     var openRecall: (() -> Void)?
     var openReview: (() -> Void)?
+    var openPrep: (() -> Void)?
     var openGallery: ((String, Bool) -> Void)?
     private static let testPanel = AwayPanel()
     var openDashboard: (() -> Void)?
@@ -72,15 +73,15 @@ final class QuickSwitch {
         }
     }
 
-    /// ⌃⌥⌘] starts or stops the LeetCode attempt stopwatch.
+    /// ⌃⌥⌘] starts or stops the Interview Prep attempt stopwatch.
     @MainActor
     func toggleAttempt() {
-        let store = LeetCodeAttemptStore.shared
-        if let a = store.toggle() {
-            toast.show(icon: "stopwatch", title: "Attempt: \(LeetCodeAttempts.clock(a.seconds))",
-                       detail: "\(a.title ?? "LeetCode") · target \(a.targetMinutes) min\(a.withinTarget ? ", made it" : "")")
+        guard let store = PrepStore.shared else { return }
+        if let done = store.toggleStopwatch(openDebrief: true) {
+            toast.show(icon: "stopwatch", title: "Rep: \(PrepClock.format(done.seconds))",
+                       detail: "\(done.title ?? done.track.rawValue) · target \(done.targetMinutes) min\(done.withinTarget ? ", on pace" : "")")
         } else if let r = store.state.running {
-            toast.show(icon: "stopwatch", title: "Attempt started", detail: "\(r.title ?? "LeetCode") · target \(r.targetMinutes) min")
+            toast.show(icon: "stopwatch", title: "Rep started", detail: "\(r.title ?? r.track.rawValue) · target \(r.targetMinutes) min")
         } else {
             toast.show(icon: "stopwatch", title: "Attempt dropped", detail: "under 10 seconds")
         }
@@ -167,6 +168,7 @@ final class QuickSwitch {
         case "toggle": toggle()
         case "switcher": showSwitcher()
         case "recall": openRecall?()
+        case "prep", "leetcode": openPrep?()
         case "attempt": MainActor.assumeIsolated { toggleAttempt() }
         case "insights":
             Task { @MainActor in

@@ -1468,9 +1468,9 @@ struct DashboardView: View {
 
             ForEach(ProblemDomain.allCases, id: \.self) { domain in
                 let count = problemStore.count(for: domain)
-                let goal  = domain == .quant ? settings.quantGoal : settings.sweGoal
+                let goal  = domain == .quant ? settings.quantGoal : (domain == .swe ? settings.sweGoal : 0)
                 let pct: Double = goal > 0 ? min(1, Double(count) / Double(goal)) : 0
-                let col: Color  = domain == .quant ? blue : green
+                let col: Color  = domain.color
 
                 HStack(spacing: 8) {
                     Text(domain.rawValue)

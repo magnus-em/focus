@@ -24,15 +24,14 @@ struct TimerView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var dayStore: DayStore
     @ObservedObject var health: HealthStore
-    @ObservedObject var leetCode: LeetCodeStore
-    var onOpenLeetCode: () -> Void
+    @ObservedObject var prep: PrepStore
+    var onOpenPrep: () -> Void
     @Binding var showDayReview: Bool
     @Binding var detent: Detent
     var onOpenDose: () -> Void = {}
     @ObservedObject private var syncMonitor = CloudSyncMonitor.shared
     @ObservedObject private var watcher = ScreenWatcher.shared
     @ObservedObject private var streak = FocusStreakStore.shared
-    @ObservedObject private var attempts = LeetCodeAttemptStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var savedCategoryTotals: [String: Double] = [:]
     @State private var whereWasI: WhereWasI.Line?
@@ -80,12 +79,9 @@ struct TimerView: View {
 
     private var running: String? { timer.isActive ? (onBreak ? "Break" : timer.currentLabel) : nil }
 
-    private var showsLeetCodeContext: Bool {
-        leetCode.workingOnProblem || (timer.isActive && !timer.isOnBreak && timer.currentLabel == FocusCategories.leetCode)
+    private var showsPrepCardMain: Bool {
+        prep.isRunning || (timer.isActive && !timer.isOnBreak && [FocusCategories.leetCode, "Quant"].contains(timer.currentLabel))
     }
-
-    /// The stopwatch card already shows the problem, so Details skips the daily LeetCode card then.
-    private var showsAttemptCard: Bool { PrepSprint.current() != nil || showsLeetCodeContext || attempts.isRunning }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -93,35 +89,17 @@ struct TimerView: View {
             if !timer.isActive {
                 if !FocusCategories.isLife(timer.currentLabel) { presets }
             }
-            if showsAttemptCard {
-                LeetCodeAttemptCard(store: attempts, problem: leetCode.workingOnProblem ? leetCode.activePractice.map {
-                    ($0.title, leetCode.problem(for: $0).difficulty.rawValue)
-                } : nil, history: attemptHistory,
-                    unlogged: attempts.isRunning ? nil : attempts.state.done.last { Calendar.current.isDateInToday($0.start) && !leetCode.isLogged($0) },
-                    log: { a in leetCode.logAttempt(a); onOpenLeetCode() },
-                    logSolve: leetCode.workingOnProblem ? { leetCode.finishPractice(); onOpenLeetCode() } : nil)
-            } else if showsLeetCodeContext && detent == .small {
-                LeetCodeSessionRow(
-                    title: leetCode.workingOnProblem ? leetCode.activePractice?.title : nil,
-                    seconds: leetCode.activeSeconds,
-                    choose: onOpenLeetCode,
-                    done: { leetCode.finishPractice(); onOpenLeetCode() }
-                )
+            if showsPrepCardMain {
+                PrepPopoverCard(store: prep, openPrepHub: onOpenPrep)
             }
-            if let sprint = PrepSprint.current() { prepRow(sprint) }
             attention
             controlBar
             detailsButton
             if detent == .large {
                 focusTotals
-                if !showsAttemptCard { LeetCodeDailyGoalRow(count: leetCode.todayCount, newCount: leetCode.todayNew, redoCount: leetCode.todayRedo,
-                                    minutes: todayCategoryTotals[FocusCategories.leetCode] ?? 0,
-                                    problemGoal: settings.leetCodeDailyGoal, minutesGoal: settings.leetCodeMinutesGoal,
-                                    tracking: timer.isRunning && !timer.isOnBreak && timer.currentLabel == FocusCategories.leetCode,
-                                    start: { timer.switchTo(FocusCategories.leetCode) }, open: onOpenLeetCode,
-                                    activeTitle: leetCode.workingOnProblem ? leetCode.activePractice?.title : nil,
-                                    activeSeconds: leetCode.activeSeconds,
-                                    done: { leetCode.finishPractice(); onOpenLeetCode() }) }
+                if !showsPrepCardMain {
+                    PrepPopoverCard(store: prep, openPrepHub: onOpenPrep)
+                }
                 wellbeingTotals
                 if let whereWasI { WhereWasIRow(line: whereWasI, color: categoryColor(timer.currentLabel)) }
                 dayStrip
@@ -546,33 +524,6 @@ struct TimerView: View {
         case nil:
             EmptyView()
         }
-    }
-
-    private var attemptHistory: String? {
-        let running = attempts.state.running
-        guard let slug = running?.slug ?? (leetCode.workingOnProblem ? leetCode.activePractice?.slug : nil) else { return nil }
-        return leetCode.attemptHistory(slug: slug, times: attempts.state.done, excluding: running?.start)
-    }
-
-    private func prepRow(_ sprint: PrepSprint) -> some View {
-        let now = Date()
-        let today = Calendar.current.startOfDay(for: now)
-        let todayMinutes = sprint.categories.reduce(0.0) { $0 + (todayCategoryTotals[$1] ?? 0) }
-        var total = store.sessions.reduce(0.0) { acc, s in
-            guard s.type == .work, sprint.counts(s.label) else { return acc }
-            let end = s.startTime.addingTimeInterval(s.durationMinutes * 60)
-            return acc + max(0, end.timeIntervalSince(max(s.startTime, sprint.start))) / 60
-        }
-        if let live = timer.currentInProgressSession, live.type == .work, sprint.counts(live.label) {
-            total += live.durationMinutes
-        }
-        let prepping = timer.isActive && !timer.isOnBreak && sprint.counts(timer.currentLabel)
-        let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: sprint.start), to: today).day ?? 0
-        var facts = ["Today \(hm(todayMinutes))", leetCode.todayCount == 1 ? "1 problem" : "\(leetCode.todayCount) problems"]
-        if days > 0 { facts.append("\(hm(total)) since \(sprint.start.formatted(.dateTime.weekday(.abbreviated)))") }
-        return PrepSprintRow(title: "\(sprint.title) · \(sprint.whenText)", left: "\(sprint.timeLeft(now: now)) left",
-                             facts: facts.joined(separator: " · "), prepping: prepping,
-                             start: { timer.switchTo(sprint.categories.first ?? FocusCategories.leetCode) })
     }
 
     private func fixText(_ f: DayStory.Fix) -> String {
@@ -1392,291 +1343,4 @@ struct WhereWasIRow: View {
     }
 }
 
-struct LeetCodeSessionRow: View {
-    let title: String?
-    let seconds: Double
-    let choose: () -> Void
-    let done: () -> Void
 
-    private var color: Color { categoryColor(FocusCategories.leetCode) }
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "curlybraces")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(color)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title ?? "LeetCode")
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                Text(title == nil ? "Choose the problem you're working on" : String(format: "%02d:%02d work time", Int(seconds) / 60, Int(seconds) % 60))
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(Color.secondaryText)
-            }
-            Spacer(minLength: 4)
-            Button(title == nil ? "Choose" : "Done", action: title == nil ? choose : done)
-                .buttonStyle(.plainHit)
-                .font(.system(size: 12, weight: .semibold))
-                .padding(.horizontal, 12)
-                .frame(height: 30)
-                .background(Capsule().fill(color.opacity(0.16)))
-        }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 46)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
-    }
-}
-
-/// Start/stop stopwatch for one LeetCode attempt against the interview pace
-/// for its difficulty (`LeetCodeAttempts`); ⌃⌥⌘] does the same from anywhere.
-struct LeetCodeAttemptCard: View {
-    @ObservedObject var store: LeetCodeAttemptStore
-    /// The problem on screen now (title, difficulty), for an attempt not yet started.
-    let problem: (title: String, difficulty: String)?
-    /// "Solved 2× before · best 9:33" for this problem.
-    var history: String? = nil
-    /// Today's latest attempt that never made it into the solve log.
-    var unlogged: LeetCodeAttempt? = nil
-    var log: (LeetCodeAttempt) -> Void = { _ in }
-    /// Log the problem on screen without timing it (the old Done).
-    var logSolve: (() -> Void)? = nil
-
-    private var color: Color { categoryColor(FocusCategories.leetCode) }
-
-    var body: some View {
-        let running = store.state.running
-        let title = running.map { $0.title ?? "LeetCode attempt" } ?? problem?.title ?? "LeetCode attempt"
-        let difficulty = running?.difficulty ?? problem?.difficulty
-        let target = LeetCodeAttempts.target(difficulty)
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "stopwatch").font(.system(size: 12, weight: .semibold)).foregroundStyle(color)
-                Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                if let difficulty { Text(difficulty).font(.system(size: 11)).foregroundStyle(Color.secondaryText) }
-                Spacer(minLength: 4)
-                Text("target \(target):00").font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.secondaryText)
-            }
-            HStack(alignment: .center, spacing: 12) {
-                clock(running == nil ? 0 : store.state.elapsed(at: store.now), target: target)
-                Spacer(minLength: 4)
-                if running != nil {
-                    Button { store.discard() } label: {
-                        Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Color.secondaryText)
-                            .iconTarget()
-                    }
-                    .buttonStyle(.plainHit)
-                    .help("Drop this attempt")
-                }
-                Button { store.toggle() } label: {
-                    Label(running == nil ? "Start" : "Stop", systemImage: running == nil ? "play.fill" : "stop.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .padding(.horizontal, 16)
-                        .frame(height: 34)
-                        .background(Capsule().fill(running == nil ? color.opacity(0.2) : Color.red.opacity(0.18)))
-                }
-                .buttonStyle(.plainHit)
-            }
-            if history != nil || (logSolve != nil && store.state.running == nil && unlogged == nil) {
-                HStack(spacing: 6) {
-                    Text(history ?? "").font(.system(size: 11, weight: .medium).monospacedDigit()).lineLimit(1)
-                    Spacer(minLength: 4)
-                    if let logSolve, store.state.running == nil, unlogged == nil {
-                        Button("Log solve", action: logSolve)
-                            .buttonStyle(.plainHit)
-                            .font(.system(size: 11, weight: .semibold))
-                            .padding(.horizontal, 10)
-                            .frame(height: 24)
-                            .background(Capsule().fill(color.opacity(0.16)))
-                    }
-                }
-            }
-            if let u = unlogged {
-                HStack(spacing: 6) {
-                    Text("\(u.title ?? "Last attempt") in \(LeetCodeAttempts.clock(u.seconds)) isn't logged")
-                        .font(.system(size: 11)).lineLimit(1)
-                    Spacer(minLength: 4)
-                    Button("Log it") { log(u) }
-                        .buttonStyle(.plainHit)
-                        .font(.system(size: 11, weight: .semibold))
-                        .padding(.horizontal, 10)
-                        .frame(height: 24)
-                        .background(Capsule().fill(color.opacity(0.16)))
-                }
-            }
-            Text(footer).font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.secondaryText).lineLimit(1)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(color.opacity(0.08)))
-    }
-
-    private func clock(_ seconds: Double, target: Int) -> some View {
-        let over = seconds > Double(target * 60)
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(LeetCodeAttempts.clock(seconds))
-                .font(.system(size: 34, weight: .semibold, design: .rounded).monospacedDigit())
-                .foregroundStyle(store.isRunning ? (over ? Color.red : Color.primary) : Color.secondaryText)
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.primary.opacity(0.08))
-                    Capsule().fill(over ? Color.red : color)
-                        .frame(width: g.size.width * min(1, seconds / Double(target * 60)))
-                }
-            }
-            .frame(width: 120, height: 4)
-        }
-    }
-
-    private var footer: String {
-        let s = store.state.summary(on: Date())
-        var parts: [String] = []
-        if s.count == 0 { parts.append("No attempts today") } else {
-            parts.append(s.count == 1 ? "1 attempt today" : "\(s.count) attempts today")
-            parts.append("\(s.withinTarget) in time")
-            if let m = s.medianSeconds { parts.append("median \(LeetCodeAttempts.clock(m))") }
-        }
-        return parts.joined(separator: " · ") + "  ·  ⌃⌥⌘]"
-    }
-}
-
-/// The countdown to the interview the prep sprint is for (`PrepSprint`).
-struct PrepSprintRow: View {
-    let title: String
-    let left: String
-    let facts: String
-    let prepping: Bool
-    let start: () -> Void
-
-    private var color: Color { categoryColor(FocusCategories.leetCode) }
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "flag.checkered")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(color)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(left).font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(color)
-                }
-                Text("Prep: \(facts)")
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(Color.secondaryText)
-                    .lineLimit(1)
-            }
-            if !prepping {
-                Button("Prep", action: start)
-                    .buttonStyle(.plainHit)
-                    .font(.system(size: 12, weight: .semibold))
-                    .padding(.horizontal, 12)
-                    .frame(height: 30)
-                    .background(Capsule().fill(color.opacity(0.16)))
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 46)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(color.opacity(0.08)))
-    }
-}
-
-struct LeetCodeDailyGoalRow: View {
-    let count: Int
-    let newCount: Int
-    let redoCount: Int
-    let minutes: Double
-    let problemGoal: Int
-    let minutesGoal: Int
-    let tracking: Bool
-    let start: () -> Void
-    let open: () -> Void
-    var activeTitle: String? = nil
-    var activeSeconds: Double = 0
-    var done: () -> Void = {}
-
-    private var met: Bool {
-        LeetCodeDailyGoal.isMet(problems: count, minutes: minutes, problemGoal: problemGoal, minutesGoal: minutesGoal)
-    }
-    private var color: Color { categoryColor(FocusCategories.leetCode) }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: met ? "checkmark.circle.fill" : "curlybraces")
-                    .foregroundStyle(met ? Color.good : color)
-                Text(met ? "LeetCode · daily goal met" : "LeetCode today")
-                    .font(.system(size: 13, weight: .semibold))
-                Spacer(minLength: 0)
-            }
-            progress("Problems", value: "\(count) solved · goal \(max(1, problemGoal))", fraction: Double(count) / Double(max(1, problemGoal)))
-            if minutesGoal > 0 {
-                progress("Focused time", value: "\(durationText(minutes: minutes)) / \(durationText(minutes: Double(minutesGoal)))",
-                         fraction: minutes / Double(minutesGoal))
-            }
-            if let activeTitle {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(activeTitle).font(.system(size: 13, weight: .semibold)).lineLimit(2)
-                    Spacer(minLength: 0)
-                    VStack(alignment: .trailing, spacing: 4) {
-                        Text("Work time").font(.system(size: 11)).foregroundStyle(Color.secondaryText)
-                        Text(String(format: "%02d:%02d", Int(activeSeconds) / 60, Int(activeSeconds) % 60))
-                            .font(.system(size: 13)).monospacedDigit()
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            // Minutes count in the Career total above; this card is about problems.
-            Text("\(newCount) new · \(redoCount) redo · from your log")
-                .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
-            HStack(spacing: 12) {
-                if activeTitle != nil {
-                    Button(action: done) {
-                        Text("Done with problem").font(.system(size: 12, weight: .semibold))
-                            .padding(.horizontal, 12).frame(height: 30)
-                            .background(Capsule().fill(color.opacity(0.16)))
-                    }
-                    .buttonStyle(.plainHit).frame(minHeight: 36)
-                } else if tracking {
-                    Label("Tracking LeetCode", systemImage: "timer")
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondaryText)
-                } else {
-                    Button("Start LeetCode", action: start)
-                        .font(.system(size: 12, weight: .semibold))
-                        .buttonStyle(.plainHit).foregroundStyle(.primary)
-                        .frame(minHeight: 36)
-                }
-                Spacer(minLength: 0)
-                Button(action: open) {
-                    Text(tracking && activeTitle == nil ? "Choose problem" : "Choose / log").font(.system(size: 12, weight: .medium))
-                        .padding(.horizontal, 12).frame(height: 30)
-                        .background(Capsule().fill(Color.primary.opacity(0.07)))
-                }
-                .buttonStyle(.plainHit).frame(minHeight: 36)
-                    .help("Choose a problem or log a solve in LeetCode")
-            }
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 18).fill(Color.primary.opacity(0.05)))
-    }
-
-    private func progress(_ title: String, value: String, fraction: Double) -> some View {
-        VStack(spacing: 4) {
-            HStack {
-                Text(title).foregroundStyle(Color.secondaryText)
-                Spacer()
-                Text(value).monospacedDigit()
-            }
-            .font(.system(size: 12))
-            // Drawn by hand: ProgressView's tint is ignored here and a met goal looked empty.
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.primary.opacity(0.08))
-                    Capsule().fill(fraction >= 1 ? Color.good : color)
-                        .frame(width: max(6, geo.size.width * CGFloat(min(1, max(0, fraction)))))
-                }
-            }
-            .frame(height: 6)
-            .accessibilityElement().accessibilityLabel(title + ": " + value)
-        }
-    }
-}

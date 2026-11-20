@@ -7,7 +7,7 @@ struct SettingsView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var timer: TimerManager
     @ObservedObject var store: SessionStore
-    @ObservedObject var leetCode: LeetCodeStore
+    @ObservedObject var prep: PrepStore
     @ObservedObject private var bridge = BrowserBridge.shared
     @ObservedObject private var reader = ReaderStore.shared
     @State private var readerToken = ""
@@ -201,10 +201,15 @@ struct SettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                SettingsCard("LeetCode") {
-                    Stepper("Problems per day: \(settings.leetCodeDailyGoal)", value: $settings.leetCodeDailyGoal, in: 1...30)
-                    Stepper(settings.leetCodeMinutesGoal > 0 ? "Focused minutes per day: \(settings.leetCodeMinutesGoal)" : "Focused time goal: none",
-                            value: $settings.leetCodeMinutesGoal, in: 0...360, step: 15)
+                SettingsCard("Interview prep") {
+                    Stepper("Daily floor: \(prep.state.config.dailyMinMinutes) min", value: Binding(
+                        get: { prep.state.config.dailyMinMinutes },
+                        set: { v in prep.updateConfig { $0.dailyMinMinutes = v; $0.dailyTargetMinutes = max($0.dailyTargetMinutes, v) } }
+                    ), in: 30...150, step: 15)
+                    Stepper("Daily target: \(prep.state.config.dailyTargetMinutes) min", value: Binding(
+                        get: { prep.state.config.dailyTargetMinutes },
+                        set: { v in prep.updateConfig { $0.dailyTargetMinutes = max($0.dailyMinMinutes, v) } }
+                    ), in: 60...180, step: 15)
                     HStack {
                         Text("LeetCode username")
                             .font(.system(size: 12, weight: .medium))
@@ -212,19 +217,16 @@ struct SettingsView: View {
                         TextField("username", text: $settings.leetCodeUsername)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 130)
-                            .onSubmit { Task { await leetCode.syncNow() } }
-                        Button(leetCode.syncing ? "Syncing…" : "Sync now") { Task { await leetCode.syncNow() } }
+                            .onSubmit { Task { await prep.syncNow() } }
+                        Button(prep.syncing ? "Syncing…" : "Sync now") { Task { await prep.syncNow() } }
                             .controlSize(.small)
-                            .disabled(leetCode.syncing || settings.leetCodeUsername.trimmingCharacters(in: .whitespaces).isEmpty)
+                            .disabled(prep.syncing || settings.leetCodeUsername.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                     Text(leetCodeSyncText)
                         .font(.system(size: 11))
                         .foregroundStyle(Color.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("Interview prep starting target: 2 focused hours, 3 new problems and 1 redo from memory. Prioritize Mediums and review mistakes.")
-                        .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                    ToggleRow(label: "Evening nudge if under goal", isOn: $settings.leetCodeNudge)
+                    ToggleRow(label: "Evening nudge if under daily floor", isOn: $settings.leetCodeNudge)
                     if settings.leetCodeNudge {
                         HStack {
                             Text("Nudge at")
@@ -235,7 +237,7 @@ struct SettingsView: View {
                                 .datePickerStyle(.field)
                                 .fixedSize()
                         }
-                        Text("Only fires if you're below today's LeetCode problem goal — and warns when your streak is on the line.")
+                        Text("Only fires if today's SWE, Quant, and ML prep is under your daily floor.")
                             .font(.system(size: 11))
                             .foregroundStyle(Color.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1313,21 +1315,20 @@ private struct FocusModeSettings: View {
 /// One grouped card per topic, title above (DESIGN.md: content cards, sentence case).
 extension SettingsView {
     var leetCodeSyncText: String {
-        let note = "Problems LeetCode accepted that aren't logged here are added, dated when you submitted: every hour from your public profile (last 20 accepts), and daily from the Focus Chrome extension using your LeetCode login (all of them)."
+        let note = "Recent LeetCode accepts arrive in your Interview Prep inbox to rate in one click (never auto-marked Got it). Older solves import as unrated coverage."
         var lines: [String] = []
-        if let status = leetCode.syncStatus {
+        if let status = prep.syncStatus {
             let time = status.at.formatted(date: .omitted, time: .shortened)
             if let error = status.error { lines.append("\(error) (\(time)).") }
             else if let p = status.profile {
-                let logged = status.logged > 0 ? ", logged \(status.logged)" : ""
-                lines.append("LeetCode: \(p.solved) solved (\(p.easy) Easy, \(p.medium) Medium, \(p.hard) Hard). Here: \(leetCode.uniqueSolved). Synced \(time)\(logged).")
+                let queued = status.queued > 0 ? ", \(status.queued) queued to rate" : ""
+                lines.append("LeetCode: \(p.solved) solved (\(p.easy) Easy, \(p.medium) Medium, \(p.hard) Hard). Synced \(time)\(queued).")
             }
         }
-        if let h = leetCode.historyStatus {
+        if let h = prep.historyStatus {
             let time = h.at.formatted(date: .omitted, time: .shortened)
             if let history = h.history, history.signedIn {
-                var line = "Full history via Chrome at \(time): \(history.solved.count) solved, logged \(h.logged)."
-                if !history.undated.isEmpty { line += " \(history.undated.count) solved with no accepted submission to date them." }
+                var line = "Chrome history at \(time): \(history.solved.count) solved, \(h.queued) queued, \(h.importedUnrated) unrated."
                 if let error = h.error { line += " Stopped early: \(error)." }
                 lines.append(line)
             } else if let error = h.error { lines.append("\(error) (\(time)).") }
