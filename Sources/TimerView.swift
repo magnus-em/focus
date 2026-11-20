@@ -23,12 +23,11 @@ struct TimerView: View {
     @ObservedObject var store: SessionStore
     @ObservedObject var settings: AppSettings
     @ObservedObject var dayStore: DayStore
-    @ObservedObject var health: HealthStore
     @ObservedObject var prep: PrepStore
+    var onOpenApp: () -> Void
     var onOpenPrep: () -> Void
     @Binding var showDayReview: Bool
     @Binding var detent: Detent
-    var onOpenDose: () -> Void = {}
     @ObservedObject private var syncMonitor = CloudSyncMonitor.shared
     @ObservedObject private var streak = FocusStreakStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -87,7 +86,9 @@ struct TimerView: View {
 
     var body: some View {
         VStack(spacing: 14) {
+            topHeader
             hero
+            liveReadingBar
             if !timer.isActive {
                 if !FocusCategories.isLife(timer.currentLabel) { presets }
             }
@@ -98,6 +99,7 @@ struct TimerView: View {
             controlBar
             detailsButton
             if detent == .large {
+                Divider().opacity(0.45)
                 focusTotals
                 if !showsPrepCardMain {
                     PrepPopoverCard(store: prep, openPrepHub: onOpenPrep)
@@ -111,7 +113,7 @@ struct TimerView: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 18)
+        .padding(.top, 14)
         .padding(.bottom, 6)
         .onAppear {
             isVisible = true
@@ -255,14 +257,33 @@ struct TimerView: View {
         }
     }
 
-    // MARK: - Hero
+    // MARK: - Header & Hero
+
+    private var topHeader: some View {
+        HStack(alignment: .center, spacing: 8) {
+            categoryMenu
+            Spacer(minLength: 8)
+            Button(action: onOpenApp) {
+                HStack(spacing: 5) {
+                    Image(systemName: "macwindow").font(.system(size: 11, weight: .semibold))
+                    Text("Open").font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .background(Capsule().fill(Color.primary.opacity(0.08)))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plainHit)
+            .help("Open the full Focus app window")
+            .accessibilityLabel("Open Focus")
+        }
+    }
 
     private var hero: some View {
-        HStack(alignment: .center, spacing: 16) {
+        HStack(alignment: .center, spacing: 18) {
             goalRing
-            VStack(alignment: .leading, spacing: 2) {
-                categoryMenu
-                whatLine
+            VStack(alignment: .leading, spacing: 4) {
                 TimerTicking(clock: timer.clock) {
                     Text(timer.timeString)
                         .font(.system(size: 46, weight: .semibold, design: .rounded).monospacedDigit())
@@ -273,11 +294,11 @@ struct TimerView: View {
                         .contentTransition(.numericText())
                     subline
                 }
-                streakLine
-                doseLine
+                streakPill
             }
             Spacer(minLength: 0)
         }
+        .padding(.vertical, 2)
     }
 
     /// The ring measures focus, so it takes the running category's color only
@@ -287,11 +308,10 @@ struct TimerView: View {
         let label = timer.currentLabel
         if timer.isActive, !timer.isOnBreak, !label.isEmpty, !FocusCategories.isLife(label) { return categoryColor(label) }
         if let top = todayFocusByCategory.max(by: { $0.value < $1.value })?.key { return categoryColor(top) }
-        return Color.primary.opacity(0.5)
+        return Color.primary.opacity(0.45)
     }
 
-    /// Secondary to the timer: small, in the category's color, with a
-    /// check once the day's goal is met.
+    /// Secondary to the timer: clean Fitness-style ring, with a green check once met.
     private var goalRing: some View {
         TimelineView(.everyMinute) { _ in
             let goal = Double(max(settings.dailyGoal, 1))
@@ -304,7 +324,6 @@ struct TimerView: View {
                     .stroke(ringColor, style: StrokeStyle(lineWidth: 7, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .animation(reduceMotion ? nil : .smooth(duration: 0.4), value: hours)
-                // Past the goal, a second, lighter lap keeps the ring meaningful.
                 if met {
                     Circle()
                         .trim(from: 0, to: min(1, hours / goal - 1))
@@ -313,16 +332,16 @@ struct TimerView: View {
                 }
                 VStack(spacing: 1) {
                     Text(hm(todayFocusMinutes))
-                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
                         .contentTransition(.numericText())
                     if met {
                         Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(Color.good)
                     } else if settings.dailyGoal > 0 {
-                        Text("of \(settings.dailyGoal)h goal").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text("of \(settings.dailyGoal)h").font(.system(size: 11)).foregroundStyle(Color.secondaryText)
                     }
                 }
             }
-            .frame(width: 72, height: 72)
+            .frame(width: 76, height: 76)
             .help(met ? "Today's \(settings.dailyGoal)h goal is met" : "Focus today toward your \(settings.dailyGoal)h goal")
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(hm(todayFocusMinutes)) focus today\(met ? ", goal met" : ", goal \(settings.dailyGoal) hours")")
@@ -355,31 +374,35 @@ struct TimerView: View {
         return "Ready to focus"
     }
 
-    /// Under the group: the category, and what the screen sees right now
-    /// when that's something else ("Math · on screen: Admin: Focus app…").
+    /// Dedicated quiet well for the running category and what Focus reads on screen,
+    /// separated from the hero clock so long window titles and Wrong? have full width.
     @ViewBuilder
-    private var whatLine: some View {
+    private var liveReadingBar: some View {
         let label = timer.currentLabel
         if timer.isActive, !onBreak, !label.isEmpty {
             let reading = streak.reading.flatMap { $0.category == WindowTimeline.privateCategory || $0.bundle.isEmpty ? nil : $0 }
             let seen = reading.map { r -> String in
                 switch r.state {
-                case .unread: return "on screen: \u{201C}\(r.detail)\u{201D} (not read yet)"
-                case .unsure: return "on screen: \(r.detail) (unsure what it is)"
+                case .unread: return "\u{201C}\(r.detail)\u{201D} (reading…)"
+                case .unsure: return "\(r.detail) (unsure)"
                 case .labeled:
-                    let head = r.course.map { r.category == label ? $0 : "\($0) (\(r.category ?? ""))" }
-                        ?? (r.category == label ? "also\u{00A0}\(label)" : r.category ?? "no label")
-                    return "on screen: \(head), \(r.detail)"
+                    let head = r.course.map { r.category == label ? $0 : "\($0) · \(r.category ?? "")" }
+                        ?? (r.category == label ? nil : r.category)
+                    return [head, r.detail].compactMap { $0 }.joined(separator: " · ")
                 }
             }
-            HStack(alignment: .top, spacing: 8) {
-                Text([label, seen].compactMap { $0 }.joined(separator: " · "))
-                    .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
-                    .lineLimit(2, reservesSpace: true).truncationMode(.tail)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .help("What Focus named this block, and what it reads on your screen now")
+            HStack(alignment: .center, spacing: 8) {
+                Circle().fill(categoryColor(label)).frame(width: 7, height: 7)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(label).font(.system(size: 12, weight: .semibold))
+                    if let seen, !seen.isEmpty {
+                        Text(seen)
+                            .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
+                            .lineLimit(1).truncationMode(.tail)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help("What Focus named this block, and what it reads on your screen now")
                 if let reading, reading.state != .unread {
                     WrongMenu(window: reading.title.isEmpty ? reading.app : reading.title, category: reading.category,
                               course: reading.course,
@@ -390,8 +413,18 @@ struct TimerView: View {
                     .equatable()
                 }
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
         } else if !timer.isActive, timer.labelPickedByHand, !label.isEmpty {
-            Text("\(label), picked by you").font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+            HStack(spacing: 6) {
+                Circle().fill(categoryColor(label)).frame(width: 7, height: 7)
+                Text("\(label) selected").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondaryText)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.04)))
         }
     }
 
@@ -404,7 +437,7 @@ struct TimerView: View {
                     .foregroundStyle(.orange)
                     .help("Resume before this runs out, or the session is saved and ended")
             } else {
-                Text(sublineText).foregroundStyle(.secondary)
+                Text(sublineText).foregroundStyle(Color.secondaryText)
             }
         }
         .font(.system(size: 12))
@@ -412,38 +445,21 @@ struct TimerView: View {
         .minimumScaleFactor(0.85)
     }
 
-    private var doseLine: some View {
-        TimelineView(.everyMinute) { ctx in
-            Button(action: onOpenDose) {
-                let doses = health.doses(on: ctx.date, through: ctx.date)
-                if !doses.isEmpty {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            ForEach(doses, id: \.id) { dose in
-                                Text("Med \(dose.kind.shortName) · \(durationText(minutes: (ctx.date.timeIntervalSince(dose.date) / 60).rounded(.down))) since \(dose.date.formatted(date: .omitted, time: .shortened))")
-                            }
-                        }
-                    } icon: { Image(systemName: "pills") }
-                        .help("Each med dose today and how long since. Click to log or edit a dose.")
-                } else {
-                    Label("Log a dose", systemImage: "pills")
-                }
-            }
-            .buttonStyle(.plainHit)
-            .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
     /// How long you've studied with nothing else in front (`FocusStreakStore`).
     @ViewBuilder
-    private var streakLine: some View {
+    private var streakPill: some View {
         if streak.focusing, streak.minutes >= 1, timer.isActive, !onBreak {
-            let best = streak.bestMinutes > streak.minutes ? " · best today \(streak.bestMinutes)" : ""
-            Label("\(streak.minutes) min without a distraction\(best)", systemImage: "scope")
-                .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
-                .lineLimit(1).minimumScaleFactor(0.85)
-                .help("Study with nothing else in front. AI chats about the work count; Messages, feeds and other apps end it after 5 seconds.")
+            let best = streak.bestMinutes > streak.minutes ? " · best \(streak.bestMinutes)m" : ""
+            HStack(spacing: 4) {
+                Image(systemName: "flame.fill").font(.system(size: 10)).foregroundStyle(.orange)
+                Text("\(streak.minutes)m focused\(best)").font(.system(size: 11, weight: .medium)).monospacedDigit()
+            }
+            .foregroundStyle(.primary.opacity(0.85))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(Color.primary.opacity(0.06)))
+            .padding(.top, 2)
+            .help("Study with nothing else in front. AI chats about the work count; Messages, feeds and other apps end it after 5 seconds.")
         }
     }
 
@@ -814,12 +830,18 @@ struct TimerView: View {
 
     private var detailsButton: some View {
         Button { detent = detent == .small ? .large : .small } label: {
-            Label(detent == .large ? "Hide details" : "Details", systemImage: detent == .large ? "chevron.up" : "chevron.down")
-                .font(.system(size: 12, weight: .medium)).frame(minHeight: 36)
+            HStack(spacing: 6) {
+                Text(detent == .large ? "Hide today's timeline" : "Today's timeline & log")
+                    .font(.system(size: 12, weight: .medium))
+                Image(systemName: detent == .large ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .frame(maxWidth: .infinity, minHeight: 30)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plainHit)
         .foregroundStyle(Color.secondaryText)
-        .help("Show or hide today's timeline and screen activity")
+        .help("Show or hide today's timeline and quick log fix")
     }
 
     private func hm(_ minutes: Double) -> String {
@@ -1304,21 +1326,17 @@ struct WrongMenu: View, Equatable {
             }
         } label: {
             Text(question)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 11, weight: .semibold))
                 .lineLimit(1)
-                .padding(.horizontal, 10)
-                .frame(minHeight: 22)
-                .background(Capsule().fill(Color.primary.opacity(0.1)))
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
-                .frame(minHeight: 36)
-                .contentShape(Rectangle())
+                .padding(.horizontal, 9)
+                .frame(height: 24)
+                .background(Capsule().fill(Color.primary.opacity(0.09)))
+                .contentShape(Capsule())
         }
         .menuStyle(.button)
         .buttonStyle(.plainHit)
         .menuIndicator(.hidden)
         .fixedSize()
-        .padding(.vertical, -7)
-        .padding(.trailing, -16)
         .help("Focus read this window wrong? Tell it the class or category and it learns the window. Or press ⌃⌥⌘ and the ' key from anywhere.")
     }
 

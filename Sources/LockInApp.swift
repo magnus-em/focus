@@ -63,7 +63,6 @@ struct FocusApp: App {
     @StateObject private var problemStore: ProblemStore
     @StateObject private var homeworkStore: HomeworkStore
     @StateObject private var scratchStore: ScratchStore
-    @StateObject private var healthStore: HealthStore
     @StateObject private var browserStore: BrowserStore
     @StateObject private var dayStore: DayStore
     @StateObject private var dashboardController: DashboardWindowController
@@ -75,7 +74,6 @@ struct FocusApp: App {
     @StateObject private var zetamacStore: ZetamacStore
     @StateObject private var zetamacController: ZetamacWindowController
     @StateObject private var prepStore: PrepStore
-    @StateObject private var prepController: PrepWindowController
     @StateObject private var recallStore: RecallStore
     @StateObject private var recallController: RecallWindowController
 
@@ -116,9 +114,7 @@ struct FocusApp: App {
         _problemStore        = StateObject(wrappedValue: problems)
         _homeworkStore       = StateObject(wrappedValue: homework)
         let scratch = ScratchStore(container: focusContainer)
-        let health = HealthStore(container: focusContainer)
         _scratchStore        = StateObject(wrappedValue: scratch)
-        _healthStore         = StateObject(wrappedValue: health)
         let days = DayStore(container: focusContainer)
         let dashboard = DashboardWindowController()
         _dayStore            = StateObject(wrappedValue: days)
@@ -139,15 +135,7 @@ struct FocusApp: App {
         _onboardingController = StateObject(wrappedValue: onboarding)
         let prep = PrepStore(lcCatalog: .shared, problemStore: problems, sessionStore: store, settings: appSettings)
         prep.timer = timer
-        let prepCtrl = PrepWindowController()
-        prep.openPrepHub = { [weak prep, weak prepCtrl, weak zetamacCtrl, weak zetamac] in
-            guard let prep, let prepCtrl else { return }
-            prepCtrl.open(store: prep, settings: appSettings) {
-                if let zetamacCtrl, let zetamac { zetamacCtrl.open(store: zetamac) }
-            }
-        }
         _prepStore           = StateObject(wrappedValue: prep)
-        _prepController      = StateObject(wrappedValue: prepCtrl)
         let recall = RecallStore(container: focusContainer)
         let recallCtrl = RecallWindowController()
         _recallStore         = StateObject(wrappedValue: recall)
@@ -164,6 +152,36 @@ struct FocusApp: App {
 
         let browser = BrowserStore(container: focusContainer)
         _browserStore        = StateObject(wrappedValue: browser)
+
+        let openMain: (DashboardDestination?) -> Void = { section in
+            dashboard.open(
+                container: focusContainer,
+                sessionStore: store,
+                problemStore: problems,
+                homeworkStore: homework,
+                settings: appSettings,
+                dayStore: days,
+                timerManager: timer,
+                browserStore: browser,
+                prepStore: prep,
+                scratchStore: scratch,
+                section: section,
+                openZetamac: { zetamacCtrl.open(store: zetamac) },
+                openPractice: {
+                    practiceCtrl.open(store: practice, homeworkStore: homework,
+                                      masteryStore: mastery, answerOverridesStore: answerOverrides)
+                },
+                openRecall: { recallCtrl.open(store: recall, settings: appSettings, sessionStore: store) },
+                openReview: {
+                    EveningReviewWindowController.shared.open(store: store, days: days, settings: appSettings, timer: timer, recall: recall)
+                },
+                openOnboarding: { onboarding.open(settings: appSettings) }
+            )
+        }
+        prep.openPrepHub = { openMain(.prep) }
+        FocusAppDelegate.onReopen = { openMain(nil) }
+        FocusAppDelegate.onOpenSection = { openMain($0) }
+
         BrowserBridge.shared.stateProvider = {
             BrowserBridge.State(
                 blocking: timer.shouldBlockSites,
@@ -198,17 +216,7 @@ struct FocusApp: App {
         CommitmentReminder.shared.install(dayStore: days, settings: appSettings) {
             EveningReviewWindowController.shared.open(store: store, days: days, settings: appSettings, timer: timer, recall: recall)
         }
-        AdderallCheckInWindowController.shared.health = health
-        AdderallCheckInWindowController.shared.sessions = store
-        AdderallCheckInStore.shared.scheduleReminders()
-        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
-                                               object: nil, queue: .main) { _ in
-            AdderallCheckInStore.shared.scheduleReminders()
-        }
         CommitmentReminder.shared.onOtherTap = { id in
-            if let day = AdderallCheckInStore.day(fromReminder: id) {
-                AdderallCheckInWindowController.shared.open(day: day)
-            }
             if id == PrepStore.nudgeID || id == "leetcode-nudge" {
                 prep.openPrepHub?()
             }
@@ -241,11 +249,8 @@ struct FocusApp: App {
         }
 
         QuickSwitch.shared = QuickSwitch(timer: timer, settings: appSettings, days: days)
-        QuickSwitch.shared?.openDashboard = {
-            dashboard.open(sessionStore: store, problemStore: problems, homeworkStore: homework,
-                           settings: appSettings, dayStore: days, timerManager: timer,
-                           browserStore: browser, prepStore: prep, openPrep: prep.openPrepHub)
-        }
+        QuickSwitch.shared?.openDashboard = { openMain(.day) }
+        QuickSwitch.shared?.openSection = { openMain($0) }
         QuickSwitch.shared?.openZetamac = {
             zetamacCtrl.open(store: zetamac)
         }
@@ -277,17 +282,27 @@ struct FocusApp: App {
             let galleryScroll = scrollParts.count > 1 ? scrollParts[1] : nil
             switch base {
             case "dashboard", "dashboard-review", "dashboard-trends", "dashboard-week", "dashboard-calendar", "dashboard-classic",
-                 "dashboard-insights":
+                 "dashboard-insights", "dashboard-prep", "dashboard-ask", "dashboard-reader", "dashboard-notes", "dashboard-settings":
+                let dest: String = switch base {
+                case "dashboard-trends", "dashboard-week": "Week"
+                case "dashboard-insights": "Insights"
+                case "dashboard-prep": "Interview Prep"
+                case "dashboard-ask": "Ask Focus"
+                case "dashboard-reader": "Reading List"
+                case "dashboard-notes": "Notes"
+                case "dashboard-settings": "Settings"
+                default: "Today"
+                }
                 DesignGallery.show(
                     DashboardView(sessionStore: store, problemStore: problems, homeworkStore: homework, settings: appSettings,
                                   dayStore: days, timerManager: timer, browserStore: browser,
-                                  prepStore: prep, openPrep: prep.openPrepHub,
-                                  initialDestination: ["dashboard-trends", "dashboard-week"].contains(base) ? "Week"
-                                      : base == "dashboard-insights" ? "Insights" : "Day",
+                                  prepStore: prep, scratchStore: scratch,
+                                  initialDestination: dest,
                                   initialDay: galleryDay,
                                   initialLayout: base == "dashboard-calendar" ? "calendar" : base == "dashboard-classic" ? "classic" : nil,
-                                  initialScroll: galleryScroll),
-                    name: name, dark: dark, size: NSSize(width: 1100, height: 900))
+                                  initialScroll: galleryScroll)
+                    .modelContainer(focusContainer),
+                    name: name, dark: dark, size: NSSize(width: 1240, height: 860))
             case "prep-today", "prep-bank", "prep-readiness", "leetcode-stats", "leetcode-grind":
                 let prepTab: PrepHubView.Tab = (base == "prep-readiness" || base == "leetcode-stats") ? .readiness
                     : base == "prep-bank" ? .bank : .today
@@ -322,15 +337,6 @@ struct FocusApp: App {
                     coursePrefixes: ClassCalendar.shared.coursePrefixes, onFillGaps: {}, onDone: {},
                     previewRecord: .galleryPreview, previewRevealed: name == "yesterday-recall-reveal"),
                     name: name, dark: dark, size: NSSize(width: 360, height: 760))
-            case "adderall-checkin":
-                DesignGallery.show(ScrollView {
-                    AdderallCheckInForm(day: .constant(Calendar.current.startOfDay(for: Date())),
-                        existing: AdderallCheckIn(day: AdderallCheckIn.dayKey(Date()), tookDose: true),
-                        doses: [], saveError: nil, onSave: { _ in }).padding(20)
-                }, name: name, dark: dark, size: NSSize(width: 520, height: 1500))
-            case "adderall-day":
-                DesignGallery.show(ScrollView { AdderallDayView(store: health, preview: true).padding(16) },
-                                   name: name, dark: dark, size: NSSize(width: 380, height: 1000))
             case "next-block":
                 DesignGallery.show(ScrollView {
                     NextBlockEditor(action: .constant(""), category: .constant("Math"), target: .constant(""),
@@ -362,13 +368,13 @@ struct FocusApp: App {
                 DesignGallery.show(
                     PopoverContent(
                         timerManager: timer, sessionStore: store, settings: appSettings, problemStore: problems,
-                        homeworkStore: homework, scratchStore: scratch, healthStore: health, dayStore: days,
+                        homeworkStore: homework, scratchStore: scratch, dayStore: days,
                         practiceStore: practice, homeworkStoreForPractice: homework, zetamacStore: zetamac,
                         prepStore: prep, recallStore: recall,
-                        openDashboard: {}, openOnboarding: {}, openPractice: {}, openZetamac: {}, openPrep: {},
+                        openSection: { _ in }, openOnboarding: {}, openPractice: {}, openZetamac: {},
                         openRecall: {}, initialTab: tab, initialDetent: detent
                     ).modelContainer(focusContainer),
-                    name: name, dark: dark, size: NSSize(width: 360, height: tab == 0 ? (detent == .large ? 740 : 460) : 680))
+                    name: name, dark: dark, size: NSSize(width: 360, height: tab == 0 ? (detent == .large ? 740 : 460) : 640))
             }
         }
         QuickSwitch.shared?.openReview = {
@@ -377,9 +383,7 @@ struct FocusApp: App {
         QuickSwitch.shared?.openRecall = {
             recallCtrl.open(store: recall, settings: appSettings, sessionStore: store)
         }
-        QuickSwitch.shared?.openPrep = {
-            prep.openPrepHub?()
-        }
+        QuickSwitch.shared?.openPrep = { openMain(.prep) }
 
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
@@ -392,6 +396,34 @@ struct FocusApp: App {
         }
     }
 
+    private func openMainWindow(section: DashboardDestination? = nil) {
+        dashboardController.open(
+            container: focusContainer,
+            sessionStore: sessionStore,
+            problemStore: problemStore,
+            homeworkStore: homeworkStore,
+            settings: settings,
+            dayStore: dayStore,
+            timerManager: timerManager,
+            browserStore: browserStore,
+            prepStore: prepStore,
+            scratchStore: scratchStore,
+            section: section,
+            openZetamac: { zetamacController.open(store: zetamacStore) },
+            openPractice: {
+                practiceController.open(store: practiceStore,
+                                        homeworkStore: homeworkStore,
+                                        masteryStore: masteryStore,
+                                        answerOverridesStore: answerOverridesStore)
+            },
+            openRecall: { recallController.open(store: recallStore, settings: settings, sessionStore: sessionStore) },
+            openReview: {
+                EveningReviewWindowController.shared.open(store: sessionStore, days: dayStore, settings: settings, timer: timerManager, recall: recallStore)
+            },
+            openOnboarding: { onboardingController.open(settings: settings) }
+        )
+    }
+
     var body: some Scene {
         MenuBarExtra {
             PopoverContent(
@@ -401,46 +433,22 @@ struct FocusApp: App {
                 problemStore: problemStore,
                 homeworkStore: homeworkStore,
                 scratchStore: scratchStore,
-                healthStore: healthStore,
                 dayStore: dayStore,
                 practiceStore: practiceStore,
                 homeworkStoreForPractice: homeworkStore,
                 zetamacStore: zetamacStore,
                 prepStore: prepStore,
                 recallStore: recallStore,
-                openDashboard: { [self] in
-                    dashboardController.open(
-                        sessionStore: sessionStore,
-                        problemStore: problemStore,
-                        homeworkStore: homeworkStore,
-                        settings: settings,
-                        dayStore: dayStore,
-                        timerManager: timerManager,
-                        browserStore: browserStore,
-                        prepStore: prepStore,
-                        openPrep: prepStore.openPrepHub
-                    )
-                },
-                openOnboarding: { [self] in
-                    onboardingController.open(settings: settings)
-                },
-                openPractice: { [self] in
+                openSection: { section in openMainWindow(section: section) },
+                openOnboarding: { onboardingController.open(settings: settings) },
+                openPractice: {
                     practiceController.open(store: practiceStore,
                                             homeworkStore: homeworkStore,
                                             masteryStore: masteryStore,
                                             answerOverridesStore: answerOverridesStore)
                 },
-                openZetamac: { [self] in
-                    zetamacController.open(store: zetamacStore)
-                },
-                openPrep: { [self] in
-                    prepController.open(store: prepStore, settings: settings) { [self] in
-                        zetamacController.open(store: zetamacStore)
-                    }
-                },
-                openRecall: { [self] in
-                    recallController.open(store: recallStore, settings: settings, sessionStore: sessionStore)
-                }
+                openZetamac: { zetamacController.open(store: zetamacStore) },
+                openRecall: { recallController.open(store: recallStore, settings: settings, sessionStore: sessionStore) }
             )
             .modelContainer(focusContainer)
         } label: {
@@ -578,18 +586,16 @@ struct PopoverContent: View {
     @ObservedObject var problemStore: ProblemStore
     @ObservedObject var homeworkStore: HomeworkStore
     @ObservedObject var scratchStore: ScratchStore
-    @ObservedObject var healthStore: HealthStore
     @ObservedObject var dayStore: DayStore
     @ObservedObject var practiceStore: PracticeStore
     @ObservedObject var homeworkStoreForPractice: HomeworkStore
     @ObservedObject var zetamacStore: ZetamacStore
     @ObservedObject var prepStore: PrepStore
     @ObservedObject var recallStore: RecallStore
-    let openDashboard: () -> Void
+    let openSection: (DashboardDestination?) -> Void
     let openOnboarding: () -> Void
     let openPractice: () -> Void
     let openZetamac: () -> Void
-    let openPrep: () -> Void
     let openRecall: () -> Void
     /// Gallery screenshots open a given page and sheet size.
     var initialTab: Int? = nil
@@ -692,31 +698,28 @@ struct PopoverContent: View {
     }
 
     private var moreItems: [TimerView.MoreItem] {
-        let prepBadge = prepStore.isRunning
-            ? PrepClock.format(prepStore.state.running?.elapsed(at: prepStore.now) ?? 0)
-            : PrepClock.minutesLabel(prepStore.todayPrepMinutes)
         return [
-            .init(title: "Dashboard", icon: "rectangle.grid.2x2", action: openDashboard),
-            .init(title: "Interview Prep", icon: "chevron.left.forwardslash.chevron.right", badge: prepBadge, action: openPrep),
-            .init(title: "Insights", icon: "flag") { InsightsWindowController.shared.open() },
-            .init(title: "Ask Focus", icon: "bubble.left.and.text.bubble.right") { CoachChatWindow.shared.open() },
-            .init(title: "Reading list", icon: "book", badge: readerInbox > 0 ? "\(readerInbox)" : nil, divider: true) {
-                ReaderWindowController.shared.open()
+            .init(title: "Open Focus", icon: "macwindow") { openSection(nil) },
+            .init(title: "Insights", icon: "chart.line.uptrend.xyaxis") { openSection(.insights) },
+            .init(title: "Ask Focus", icon: "bubble.left.and.text.bubble.right") { openSection(.ask) },
+            .init(title: "Reading List", icon: "book", badge: readerInbox > 0 ? "\(readerInbox)" : nil) {
+                openSection(.reader)
             },
             .init(title: "Math Sprint", icon: "plus.forwardslash.minus",
                   badge: zetamacStore.isGameActive ? zetamacLiveTimeShort : (zetamacStore.bestScore > 0 ? "best \(zetamacStore.bestScore)" : nil),
+                  divider: true,
                   action: openZetamac),
             .init(title: "Stat 110 Practice", icon: "scope",
                   badge: practiceStore.isActive ? practiceElapsedShort : (dueReviewBadge > 0 ? "\(dueReviewBadge) due" : nil),
                   action: openPractice),
             .init(title: "Recall", icon: "brain.head.profile", badge: recallDue > 0 ? "\(recallDue) due" : nil, action: openRecall),
-            .init(title: "Settings", icon: "gearshape", divider: true) { selectedTab = 4 },
+            .init(title: "Settings…", icon: "gearshape", divider: true) { openSection(.settings) },
             .init(title: "End Day", icon: "moon") {
                 withAnimation(.spring(response: 0.55, dampingFraction: 0.85)) { dayStore.endDay() }
                 if dayStore.todayCommitmentNeedsReview, let r = dayStore.todayRecord {
                     reviewTarget = r
                 }
-                openDashboard()
+                openSection(.day)
             },
             .init(title: "Quit Focus", icon: "power") { NSApplication.shared.terminate(nil) },
         ]
@@ -857,17 +860,33 @@ struct PopoverContent: View {
         case 1: "Stats"
         case 2: "Interview Prep"
         case 3: "Notes"
-        case 5: "Health"
         default: "Settings"
         }
     }
 
-    private var dashboardButton: some View {
-        Button(action: openDashboard) {
-            Image(systemName: "rectangle.grid.2x2").font(.system(size: 13, weight: .medium))
+    private var destinationForSelectedTab: DashboardDestination {
+        switch selectedTab {
+        case 1: .week
+        case 2: .prep
+        case 3: .notes
+        case 4: .settings
+        default: .day
         }
-        .modifier(NativeGlassControl(prominent: false, tint: .accentColor))
-        .help("Dashboard")
+    }
+
+    private var openAppPill: some View {
+        Button { openSection(destinationForSelectedTab) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "macwindow").font(.system(size: 11, weight: .semibold))
+                Text("Open").font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(Color.secondaryText)
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(Capsule().fill(Color.primary.opacity(0.06)))
+        }
+        .buttonStyle(.plainHit)
+        .help("Open \(pageTitle) in Focus")
     }
 
     private var openBookContent: some View {
@@ -876,38 +895,41 @@ struct PopoverContent: View {
                 HStack {
                     Text(pageTitle).font(.system(size: 15, weight: .semibold))
                     Spacer()
-                    dashboardButton
+                    openAppPill
                 }
-                .padding(.horizontal, 16).padding(.top, 12)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+                Divider().opacity(0.45)
             }
             if selectedTab == 0 {
                 TimerView(
                     timer: timerManager, store: sessionStore, settings: settings, dayStore: dayStore,
-                    health: healthStore, prep: prepStore, onOpenPrep: openPrep, showDayReview: $showDayReview,
+                    prep: prepStore,
+                    onOpenApp: { openSection(.day) },
+                    onOpenPrep: { openSection(.prep) },
+                    showDayReview: $showDayReview,
                     detent: Binding(get: { detentOverride ?? (expandedStored ? .large : .small) },
-                                    set: { if detentOverride != nil { detentOverride = $0 } else { expandedStored = $0 == .large } }),
-                    onOpenDose: { UserDefaults.standard.set(HealthTracker.adderall.rawValue, forKey: "healthTracker"); selectedTab = 5 }
+                                    set: { if detentOverride != nil { detentOverride = $0 } else { expandedStored = $0 == .large } })
                 )
-                .overlay(alignment: .topTrailing) { dashboardButton.padding(.trailing, 16).padding(.top, 14) }
             } else {
                 Group {
                     switch selectedTab {
                     case 1: StatsView(store: sessionStore, settings: settings)
-                    case 2: PrepPopoverTab(store: prepStore, openPrepHub: openPrep, openZetamac: openZetamac)
+                    case 2: PrepPopoverTab(store: prepStore, openPrepHub: { openSection(.prep) }, openZetamac: openZetamac)
                     case 3: ScratchpadView(store: scratchStore)
-                    case 5: HealthView(store: healthStore, sessionStore: sessionStore)
                     default: SettingsView(settings: settings, timer: timerManager, store: sessionStore, prep: prepStore, openOnboarding: openOnboarding)
                     }
                 }
-                .frame(height: 540)
+                .frame(height: 520)
             }
             PageBar(selected: $selectedTab, more: moreItems)
         }
     }
 }
 
-/// The popover's tab bar (iOS style: icon over a caption), so every page is
-/// one click away. More holds Settings and the tool windows.
+/// The popover's tab bar (iOS style: icon over a caption), keeping the menu-bar
+/// remote focused on Now, Prep, Stats, Notes, and a compact More menu.
 struct PageBar: View {
     @Binding var selected: Int
     let more: [TimerView.MoreItem]
@@ -915,8 +937,10 @@ struct PageBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let pages: [(tag: Int, title: String, icon: String)] = [
-        (0, "Now", "timer"), (1, "Stats", "chart.bar"), (2, "Prep", "list.bullet.rectangle"),
-        (3, "Notes", "square.and.pencil"), (5, "Health", "heart"),
+        (0, "Now", "timer"),
+        (2, "Prep", "chevron.left.forwardslash.chevron.right"),
+        (1, "Stats", "chart.bar"),
+        (3, "Notes", "square.and.pencil"),
     ]
 
     var body: some View {
@@ -939,7 +963,7 @@ struct PageBar: View {
             .menuStyle(.button)
             .buttonStyle(.plainHit)
             .menuIndicator(.hidden)
-            .help("Dashboard, Interview Prep, Insights, Ask Focus, Reading list, Math Sprint, Settings, End Day")
+            .help("Open Focus, Insights, Ask Focus, Reading List, Settings, End Day")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)

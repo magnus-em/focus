@@ -204,24 +204,14 @@ struct DayCalendarPage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 20) {
+            overviewBand
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 32) {
-                    facts
-                    Spacer(minLength: 0)
-                    dayStrip
+                HStack(alignment: .top, spacing: 24) {
+                    mainColumn.frame(minWidth: 500, maxWidth: .infinity, alignment: .leading)
+                    side.frame(width: 308)
                 }
                 VStack(alignment: .leading, spacing: 20) {
-                    facts
-                    dayStrip
-                }
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 28) {
-                    mainColumn.frame(minWidth: 520, maxWidth: .infinity, alignment: .leading)
-                    side.frame(width: 300)
-                }
-                VStack(alignment: .leading, spacing: 24) {
                     mainColumn
                     side
                 }
@@ -241,28 +231,69 @@ struct DayCalendarPage: View {
         }
     }
 
-    // MARK: Top
+    // MARK: Top overview band
+
+    private var overviewBand: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 24) {
+                facts
+                Spacer(minLength: 8)
+                Divider().frame(height: 62).opacity(0.6)
+                dayStrip
+            }
+            VStack(alignment: .leading, spacing: 16) {
+                facts
+                Divider().opacity(0.5)
+                dayStrip
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
+    }
 
     private var facts: some View {
-        HStack(alignment: .top, spacing: 20) {
-            fact("Focus time", durationText(minutes: focusMinutes), goalLine,
-                 color: focusMinutes >= goalHours * 60 ? .good : .primary)
-            if let c = model.story?.courses.first {
-                fact("Studied", c.code, studiedLine(c), color: .primary)
+        let goal = goalHours * 60
+        let met = goal > 0 && focusMinutes >= goal
+        return HStack(alignment: .top, spacing: 24) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Focus").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondaryText)
+                Text(durationText(minutes: focusMinutes))
+                    .font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .foregroundStyle(met ? Color.good : .primary)
+                if goal > 0 {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.primary.opacity(0.08))
+                            Capsule().fill(met ? Color.good : Color.accentColor)
+                                .frame(width: focusMinutes > 0 ? max(4, geo.size.width * CGFloat(min(1, focusMinutes / goal))) : 0)
+                        }
+                    }
+                    .frame(width: 140, height: 5)
+                }
+                Text(goalLine)
+                    .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(minWidth: 150, maxWidth: 200, alignment: .leading)
+
+            if let c = model.story?.courses.first {
+                fact("Top course", c.code, studiedLine(c), color: .primary)
+            }
+
             if model.story != nil {
                 if fixes.isEmpty {
-                    fact("Log check", "Looks right", "Your log agrees with your calendar and screen", color: .good)
+                    fact("Log check", "Clean", "Matches your calendar and screen", color: .good)
                 } else {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text("Log check").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondaryText)
                         Button(action: startReview) {
                             HStack(spacing: 8) {
                                 Text(fixes.count == 1 ? "1 to check" : "\(fixes.count) to check")
-                                    .font(.system(size: 22, weight: .semibold)).monospacedDigit()
+                                    .font(.system(size: 22, weight: .semibold, design: .rounded)).monospacedDigit()
                                     .foregroundStyle(Color.attention)
                                 Text("Review").font(.system(size: 12, weight: .semibold))
-                                    .padding(.horizontal, 12).frame(height: 28)
+                                    .padding(.horizontal, 10).frame(height: 26)
                                     .foregroundStyle(Color.attention)
                                     .background(Capsule().fill(Color.attention.opacity(0.15)))
                             }
@@ -270,11 +301,11 @@ struct DayCalendarPage: View {
                         }
                         .buttonStyle(.plainHit)
                         .help("Step through them: Return takes the suggestion, Delete keeps your log, → skips")
-                        Text("Where your log and your screen or calendar disagree")
+                        Text("Log differs from calendar or screen")
                             .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .frame(maxWidth: 200, alignment: .leading)
+                    .frame(maxWidth: 210, alignment: .leading)
                 }
             }
         }
@@ -282,24 +313,25 @@ struct DayCalendarPage: View {
 
     private var goalLine: String {
         let goal = goalHours * 60
-        if focusMinutes >= goal { return "On your timer · your \(goalHours.formatted())h goal is met" }
-        return "On your timer · \(durationText(minutes: goal - focusMinutes)) short of your \(goalHours.formatted())h goal"
+        guard goal > 0 else { return "Tracked on your timer" }
+        if focusMinutes >= goal { return "\(goalHours.formatted())h daily goal met" }
+        return "\(durationText(minutes: goal - focusMinutes)) left of \(goalHours.formatted())h goal"
     }
 
     private func studiedLine(_ c: DayStory.Course) -> String {
-        var line = "On your screen" + (c.topics.first.map { ": \($0)" } ?? "")
-        if let p = c.practiceShare, c.observations >= 5 { line += " · \(Int((p * 100).rounded()))% coding or solving" }
+        var line = c.topics.first ?? "Seen on your screen"
+        if let p = c.practiceShare, c.observations >= 5 { line += " · \(Int((p * 100).rounded()))% solving" }
         return line
     }
 
     private func fact(_ label: String, _ value: String, _ caption: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondaryText)
-            Text(value).font(.system(size: 22, weight: .semibold)).monospacedDigit().foregroundStyle(color)
+            Text(value).font(.system(size: 22, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(color)
             Text(caption).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: 190, alignment: .leading)
+        .frame(maxWidth: 185, alignment: .leading)
     }
 
     /// The last two weeks of focus, one bar a day: the way back to "last Wednesday".

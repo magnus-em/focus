@@ -761,7 +761,13 @@ struct YesterdayRecallView: View {
                         .controlSize(.small)
                 }
                 if record != nil {
-                    Button("Talk it through") { CoachChatWindow.shared.open() }
+                    Button("Talk it through") {
+                        if let openSection = QuickSwitch.shared?.openSection {
+                            openSection(.ask)
+                        } else {
+                            CoachChatWindow.shared.open()
+                        }
+                    }
                         .controlSize(.small)
                 }
                 Spacer()

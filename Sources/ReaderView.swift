@@ -13,6 +13,11 @@ final class ReaderWindowController: NSObject, NSWindowDelegate {
 
     func open(select id: UUID? = nil) {
         if let id { ReaderSelection.shared.selected = id }
+        if let openSection = QuickSwitch.shared?.openSection {
+            openSection(.reader)
+            ReaderStore.shared.fetchMissing()
+            return
+        }
         if let w = window {
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -119,6 +124,7 @@ struct ReaderStyle: Equatable {
 }
 
 struct ReaderView: View {
+    var embedded = false
     @ObservedObject private var store = ReaderStore.shared
     @ObservedObject private var selection = ReaderSelection.shared
     @State private var section: ReaderSection? = .location(.inbox)
@@ -145,6 +151,126 @@ struct ReaderView: View {
     private var current: ReadingItem? { selection.selected.flatMap(store.item) }
 
     var body: some View {
+        Group {
+            if embedded {
+                embeddedBody
+            } else {
+                standaloneBody
+            }
+        }
+        .onChange(of: section) { _, _ in
+            if section != .highlights { selection.selected = list.first?.id }
+        }
+        .onAppear { if current == nil { selection.selected = list.first?.id } }
+    }
+
+    private var embeddedBody: some View {
+        HSplitView {
+            VStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    HStack(spacing: 2) {
+                        embeddedTab(.location(.inbox), title: "Inbox", count: store.items(in: .inbox).count)
+                        embeddedTab(.location(.later), title: "Later", count: store.items(in: .later).count)
+                        embeddedTab(.location(.archive), title: "Archive", count: 0)
+                        embeddedTab(.highlights, title: "Highlights", count: store.items.reduce(0) { $0 + $1.highlights.count })
+                    }
+                    Spacer(minLength: 4)
+                    Button { adding = true } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 12, weight: .semibold))
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(Color.primary.opacity(0.06)))
+                    }
+                    .buttonStyle(.plainHit)
+                    .help("Save a link")
+                    .accessibilityLabel("Save a link")
+                    .popover(isPresented: $adding, arrowEdge: .bottom) { addLinkPopover }
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.secondaryText)
+                    TextField("Search saved articles…", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color.secondaryText)
+                        }
+                        .buttonStyle(.plainHit)
+                        .accessibilityLabel("Clear search")
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+
+                Divider().opacity(0.5)
+
+                Group {
+                    if section == .highlights {
+                        AllHighlightsList(query: query, open: openFromHighlights)
+                    } else {
+                        articleList
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if let status = store.importStatus, store.importing || !status.hasPrefix("Imported") {
+                    Divider().opacity(0.4)
+                    HStack(alignment: .top, spacing: 6) {
+                        if store.importing { ProgressView().controlSize(.small) }
+                        Text(status)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(10)
+                }
+            }
+            .frame(minWidth: 300, idealWidth: 350, maxWidth: 440)
+
+            Group {
+                if let item = current {
+                    ArticleDetail(item: item, style: style, showHighlights: $showHighlights, next: selectNext)
+                        .id(item.id)
+                } else {
+                    ContentUnavailableView("Nothing open", systemImage: "book",
+                                           description: Text("Pick an article to read it here."))
+                }
+            }
+            .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func embeddedTab(_ target: ReaderSection, title: String, count: Int) -> some View {
+        let on = section == target
+        return Button { section = target } label: {
+            HStack(spacing: 4) {
+                Text(title).font(.system(size: 11.5, weight: on ? .semibold : .medium))
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(on ? Color.accentColor : Color.secondaryText)
+                }
+            }
+            .foregroundStyle(on ? Color.primary : Color.secondaryText)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? Color.primary.opacity(0.09) : .clear))
+        }
+        .buttonStyle(.plainHit)
+    }
+
+    private var standaloneBody: some View {
         NavigationSplitView {
             sidebar
                 .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 240)
@@ -170,10 +296,6 @@ struct ReaderView: View {
                     .popover(isPresented: $adding, arrowEdge: .bottom) { addLinkPopover }
             }
         }
-        .onChange(of: section) { _, _ in
-            if section != .highlights { selection.selected = list.first?.id }
-        }
-        .onAppear { if current == nil { selection.selected = list.first?.id } }
     }
 
     // MARK: Sidebar

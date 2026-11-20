@@ -60,8 +60,6 @@ cat > "$APP_DIR/Info.plist" <<'EOF'
     <string>APPL</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
-    <key>LSUIElement</key>
-    <true/>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

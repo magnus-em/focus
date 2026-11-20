@@ -43,7 +43,6 @@ targets:
         CFBundleShortVersionString: "1.0"
         CFBundleVersion: "1"
         CFBundleIconFile: AppIcon
-        LSUIElement: true
         LSMinimumSystemVersion: "14.0"
         NSLocalNetworkUsageDescription: "Focus uses your local network to sync the timer instantly between your Mac and iPad on the same Wi-Fi."
         NSBonjourServices:

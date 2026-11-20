@@ -17,7 +17,13 @@ final class InsightsWindowController: NSObject, NSWindowDelegate {
         guard hotKey == nil else { return }
         let mods = GlobalHotKey.controlModifier | GlobalHotKey.optionModifier | GlobalHotKey.commandModifier
         hotKey = GlobalHotKey(keyCode: UInt32(kVK_ANSI_G), modifiers: mods) { [weak self] in
-            Task { @MainActor in self?.open() }
+            Task { @MainActor in
+                if let openSection = QuickSwitch.shared?.openSection {
+                    openSection(.insights)
+                } else {
+                    self?.open()
+                }
+            }
         }
     }
 

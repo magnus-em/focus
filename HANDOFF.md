@@ -2,7 +2,27 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-11-20 (App-wide performance, architecture & UX overhaul: eliminated main-thread re-render storms/I/O/WindowServer IPC stalls, redesigned Settings into 4 tabs, integrated Interview Prep into Dashboard Day/Week & Ask Focus, pruned dead DashboardView code, and fixed window lifecycle timer leaks).
+Last touched: 2026-11-20 (Standalone Dock app, Adderall/Fap removal on Mac, unified `NavigationSplitView` main app window, and redesigned 4-tab menu-bar popover).
+
+## Standalone Dock app, Mac Health/Adderall removal & Popover/Dashboard UI redo — 11/20
+
+- **Cut Adderall & Fap from Mac app**:
+  - Deleted `Sources/HealthStore.swift`, `Sources/HealthView.swift`, `Sources/AdderallCheckInStore.swift`, `Sources/AdderallCheckInView.swift`, `Sources/AdderallDayView.swift`; removed `Health` popover tab, `doseLine`, and Adderall reminder scheduling.
+  - Preserved `StoredHealthEvent`, `HealthKind`, and `AdderallCheckIn` in `FocusCore` so CloudKit schema and `FocusPad` (iOS/iPadOS) remain unaffected; `FocusAppDelegate` clears any lingering `adderall-checkin-*` notifications on launch.
+- **Standalone macOS Dock app**:
+  - Removed `LSUIElement` from `build.sh`, `Sources/Info.plist`, and `project.yml`.
+  - `FocusAppDelegate` sets `.regular` activation policy, reopens/deminiaturizes the main Focus window on Dock icon click (`applicationShouldHandleReopen`), and installs native macOS menus (`Open Focus ⌘0`, `Settings… ⌘,`, `Navigate` `⌘1`–`⌘7`, `Window`).
+  - Launches quietly without popping a window over the user's work; clicking the Dock icon or Spotlight immediately opens the unified Focus app.
+- **Redesigned Popover (`TimerView.swift`, `LockInApp.swift`)**:
+  - Clean 4-tab menu-bar remote (`Now · Prep · Stats · Notes` + compact `More` menu).
+  - Clean `topHeader` (`CategoryMenu` + `Open` capsule button replacing the overlapping `.overlay` button), spacious 76pt ring + 46pt timer hero + compact flame streak pill, dedicated full-width `liveReadingBar` well below the hero, and `"Today's timeline & log"` disclosure.
+  - Non-Now popover tabs carry a matching `"Open"` pill that jumps straight to that section in the main app.
+- **Unified Standalone App Window (`DashboardView.swift`, `DayCalendarView.swift`, `ReaderView.swift`)**:
+  - Rebuilt `DashboardView` into a native macOS `NavigationSplitView` (`1240×820`, autosaved `"FocusMainWindow"`) with pinned `SidebarTimerCard` at top, **Focus** (`Today`, `Week`, `Interview Prep`, `Insights`), **Workspace** (`Ask Focus`, `Reading List` via 2-pane `ReaderView(embedded: true)`, `Notes`), and footer (`Settings`, `More tools`).
+  - Replaced bare Day header metrics + strip with unified `overviewBand` card on `DayCalendarView`.
+  - Deleted ~750 lines of obsolete legacy Week charts in `DashboardView.swift`.
+  - Routed `⌃⌥⌘J` switcher, `⌃⌥⌘G` Insights hotkey, `focus://` URLs, Chrome reader open, and DayReview/Settings shortcuts into the single main window (`DashboardNavigation`).
+- **Verified**: 370/370 `FocusCore` tests pass, full macOS build clean with zero errors/warnings in edited files, signed deploy via `./deploy.sh`.
 
 ## App-wide performance, architecture & UX overhaul — 11/20
 

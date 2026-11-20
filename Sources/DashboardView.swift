@@ -1,51 +1,133 @@
 import AppKit
 import Combine
 import FocusCore
+import SwiftData
 import SwiftUI
 
-// MARK: - Window controller
+// MARK: - Window controller & shared navigation
 
-final class DashboardVisibility: ObservableObject {
+enum DashboardDestination: String, CaseIterable, Identifiable {
+    case day = "Today"
+    case week = "Week"
+    case prep = "Interview Prep"
+    case insights = "Insights"
+    case ask = "Ask Focus"
+    case reader = "Reading List"
+    case notes = "Notes"
+    case settings = "Settings"
+
+    static let coreItems: [DashboardDestination] = [.day, .week, .prep, .insights]
+    static let workspaceItems: [DashboardDestination] = [.ask, .reader, .notes]
+
+    /// Old names still open the page that replaced them.
+    init?(name: String) {
+        switch name {
+        case "Day", "Today", "Review": self = .day
+        case "Week", "Trends": self = .week
+        case "Prep", "Interview Prep": self = .prep
+        case "Insights", "Goals": self = .insights
+        case "Ask", "Ask Focus", "Coach": self = .ask
+        case "Reader", "Reading List": self = .reader
+        case "Notes", "Scratchpad": self = .notes
+        case "Settings": self = .settings
+        default: return nil
+        }
+    }
+
+    var id: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .day: "calendar.day.timeline.left"
+        case .week: "calendar"
+        case .prep: "chevron.left.forwardslash.chevron.right"
+        case .insights: "chart.line.uptrend.xyaxis"
+        case .ask: "bubble.left.and.text.bubble.right"
+        case .reader: "book"
+        case .notes: "square.and.pencil"
+        case .settings: "gearshape"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .day: "Today's calendar, timer log, screen reading, and quick fixes"
+        case .week: "Last 7 days: focus rhythm, courses, exams, and interview prep"
+        case .prep: "Daily 1–2h interview prep hub across SWE, Quant, and ML"
+        case .insights: "Goals, distraction-free focus stretches, AI usage, and accuracy"
+        case .ask: "Ask Focus about your days, courses, or interview prep"
+        case .reader: "Saved articles and highlights"
+        case .notes: "Quick distraction dump and scratchpad"
+        case .settings: "Timer, tracking, interview prep, site blocking, and iCloud sync"
+        }
+    }
+}
+
+final class DashboardNavigation: ObservableObject {
     @Published var isVisible = true
+    @Published var destination: DashboardDestination
+
+    init(destination: DashboardDestination = .day) {
+        self.destination = destination
+    }
 }
 
 class DashboardWindowController: NSObject, ObservableObject, NSWindowDelegate {
     private var window: NSWindow?
-    private let visibility = DashboardVisibility()
+    let navigation = DashboardNavigation()
 
-    func open(sessionStore: SessionStore, problemStore: ProblemStore, homeworkStore: HomeworkStore,
+    func open(container: ModelContainer,
+              sessionStore: SessionStore, problemStore: ProblemStore, homeworkStore: HomeworkStore,
               settings: AppSettings, dayStore: DayStore, timerManager: TimerManager,
-              browserStore: BrowserStore, prepStore: PrepStore? = nil, openPrep: (() -> Void)? = nil) {
+              browserStore: BrowserStore, prepStore: PrepStore, scratchStore: ScratchStore,
+              section: DashboardDestination? = nil,
+              openZetamac: @escaping () -> Void = {},
+              openPractice: @escaping () -> Void = {},
+              openRecall: @escaping () -> Void = {},
+              openReview: @escaping () -> Void = {},
+              openOnboarding: (() -> Void)? = nil) {
+        if let section { navigation.destination = section }
         if let w = window {
-            visibility.isVisible = true
+            navigation.isVisible = true
+            if w.isMiniaturized { w.deminiaturize(nil) }
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        visibility.isVisible = true
-        let view = DashboardView(sessionStore: sessionStore, problemStore: problemStore, homeworkStore: homeworkStore,
-                                 settings: settings, dayStore: dayStore, timerManager: timerManager,
-                                 browserStore: browserStore, prepStore: prepStore, openPrep: openPrep,
-                                 visibility: visibility)
+        navigation.isVisible = true
+        let view = DashboardView(
+            sessionStore: sessionStore, problemStore: problemStore, homeworkStore: homeworkStore,
+            settings: settings, dayStore: dayStore, timerManager: timerManager,
+            browserStore: browserStore, prepStore: prepStore, scratchStore: scratchStore,
+            navigation: navigation,
+            openZetamac: openZetamac, openPractice: openPractice, openRecall: openRecall,
+            openReview: openReview, openOnboarding: openOnboarding
+        )
+        .modelContainer(container)
         let vc = NSHostingController(rootView: view)
         // The window sets its own sizes; by default SwiftUI re-measured the
         // whole page for the window's minimum size on every update.
         vc.sizingOptions = []
         let w = NSWindow(contentViewController: vc)
         w.title = "Focus"
-        w.setContentSize(NSSize(width: 1020, height: 740))
-        w.minSize = NSSize(width: 740, height: 520)
-        w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        w.titleVisibility = .hidden
+        w.titlebarAppearsTransparent = true
+        w.setContentSize(NSSize(width: 1240, height: 820))
+        w.minSize = NSSize(width: 900, height: 600)
+        w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        w.toolbarStyle = .unified
         w.isReleasedWhenClosed = false
+        w.setFrameAutosaveName("FocusMainWindow")
+        if !w.setFrameUsingName("FocusMainWindow") { w.center() }
         w.delegate = self
-        w.center()
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         window = w
     }
 
     func windowWillClose(_ notification: Notification) {
-        visibility.isVisible = false
+        navigation.isVisible = false
+        ReaderStore.shared.flush()
     }
 }
 
@@ -72,38 +154,6 @@ private func fmtMins(_ m: Double) -> String {
 
 private func fmtHours(_ h: Double) -> String {
     h >= 1 ? String(format: "%.1fh", h) : "\(Int(h * 60))m"
-}
-
-private enum DashboardDestination: String, CaseIterable, Identifiable {
-    case day = "Day"
-    case week = "Week"
-    case insights = "Insights"
-
-    /// Old names still open the page that replaced them.
-    init?(name: String) {
-        switch name {
-        case "Day", "Today", "Review": self = .day
-        case "Week", "Trends": self = .week
-        case "Insights", "Goals": self = .insights
-        default: return nil
-        }
-    }
-
-    var id: String { rawValue }
-    var symbol: String {
-        switch self {
-        case .day: "text.alignleft"
-        case .week: "calendar"
-        case .insights: "flag"
-        }
-    }
-    var help: String {
-        switch self {
-        case .day: "One day's story: what you did, what the screen saw, what to fix"
-        case .week: "The last 7 days: courses, exams and days that need fixing"
-        case .insights: "Your goals, where the effort went and when attention left the work"
-        }
-    }
 }
 
 private struct DayChange: Identifiable {
@@ -235,11 +285,17 @@ struct DashboardView: View {
     private let screenWatcher = ScreenWatcher.shared
     @StateObject private var liveState: DashboardLiveState
     @ObservedObject var browserStore: BrowserStore
-    @ObservedObject private var visibility: DashboardVisibility
-    let prepStore: PrepStore?
-    let openPrep: (() -> Void)?
+    @ObservedObject var prepStore: PrepStore
+    @ObservedObject var scratchStore: ScratchStore
+    @ObservedObject private var navigation: DashboardNavigation
+    @ObservedObject private var readerStore = ReaderStore.shared
+    let openZetamac: () -> Void
+    let openPractice: () -> Void
+    let openRecall: () -> Void
+    let openReview: () -> Void
+    let openOnboarding: (() -> Void)?
 
-    @State private var destination: DashboardDestination = .day
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @StateObject private var dayModel = DayStoryModel()
     @State private var lastChange: DayChange?
     @State private var showTrackedLog = false
@@ -260,8 +316,13 @@ struct DashboardView: View {
 
     init(sessionStore: SessionStore, problemStore: ProblemStore, homeworkStore: HomeworkStore,
          settings: AppSettings, dayStore: DayStore, timerManager: TimerManager, browserStore: BrowserStore,
-         prepStore: PrepStore? = nil, openPrep: (() -> Void)? = nil,
-         visibility: DashboardVisibility = DashboardVisibility(),
+         prepStore: PrepStore, scratchStore: ScratchStore,
+         navigation: DashboardNavigation? = nil,
+         openZetamac: @escaping () -> Void = {},
+         openPractice: @escaping () -> Void = {},
+         openRecall: @escaping () -> Void = {},
+         openReview: @escaping () -> Void = {},
+         openOnboarding: (() -> Void)? = nil,
          initialDestination: String = "Today", initialDay: Date? = nil, initialLayout: String? = nil,
          initialScroll: String? = nil) {
         self.initialScroll = initialScroll
@@ -273,12 +334,22 @@ struct DashboardView: View {
         self.timerManager = timerManager
         self.browserStore = browserStore
         self.prepStore = prepStore
-        self.openPrep = openPrep
-        self._visibility = ObservedObject(wrappedValue: visibility)
-        _destination = State(initialValue: DashboardDestination(name: initialDestination) ?? .day)
+        self.scratchStore = scratchStore
+        self.openZetamac = openZetamac
+        self.openPractice = openPractice
+        self.openRecall = openRecall
+        self.openReview = openReview
+        self.openOnboarding = openOnboarding
+        let nav = navigation ?? DashboardNavigation(destination: DashboardDestination(name: initialDestination) ?? .day)
+        self._navigation = ObservedObject(wrappedValue: nav)
         if let initialDay { _selectedDay = State(initialValue: Calendar.current.startOfDay(for: initialDay)) }
         _layoutOverride = State(initialValue: initialLayout)
         _liveState = StateObject(wrappedValue: DashboardLiveState(timer: timerManager))
+    }
+
+    private var destination: DashboardDestination {
+        get { navigation.destination }
+        nonmutating set { navigation.destination = newValue }
     }
 
     private let red   = Color(red: 0.96, green: 0.36, blue: 0.36)
@@ -470,48 +541,40 @@ struct DashboardView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            dashboardToolbar
-                .padding(.horizontal, 24)
-                .padding(.top, 16)
-                .padding(.bottom, 20)
-            HStack(spacing: 0) {
-                rightPanel
-                if showTrackedLog && (layout == "classic" || destination == .week) && destination != .insights {
-                    Divider()
-                    leftPanel.frame(width: 280)
-                        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
-                }
-            }
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            sidebar
+                .navigationSplitViewColumnWidth(min: 205, ideal: 228, max: 264)
+        } detail: {
+            detailContent
         }
-        .background {
-            Color(nsColor: .windowBackgroundColor)
-                .overlay(alignment: .topLeading) {
-                    LinearGradient(colors: [accent.opacity(0.09), .clear], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 360)
-                        .allowsHitTesting(false)
-                }
-        }
-        .frame(minWidth: 740, minHeight: 520)
+        .navigationSplitViewStyle(.balanced)
+        .frame(minWidth: 900, minHeight: 600)
         .onAppear {
-            liveState.setVisible(visibility.isVisible)
-            if visibility.isVisible { refreshDayData() }
+            liveState.setVisible(navigation.isVisible)
+            if navigation.isVisible { refreshDayData() }
         }
-        .onChange(of: visibility.isVisible) { _, visible in
+        .onChange(of: navigation.isVisible) { _, visible in
             liveState.setVisible(visible)
             if visible { refreshDayData() }
         }
-        .task(id: visibility.isVisible) {
-            guard visibility.isVisible else { return }
+        .task(id: navigation.isVisible) {
+            guard navigation.isVisible else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
-                guard !Task.isCancelled, visibility.isVisible, isSelectedDayToday else { continue }
+                guard !Task.isCancelled, navigation.isVisible, isSelectedDayToday,
+                      destination == .day || destination == .week else { continue }
                 refreshStory()
             }
         }
-        .onChange(of: liveState.snapshot.label) { _, _ in if visibility.isVisible { refreshStory() } }
-        .onReceive(sessionStore.$sessions) { if visibility.isVisible { refreshDayData(sessions: $0) } }
-        .onReceive(problemStore.$problems) { if visibility.isVisible { refreshDayData(problems: $0) } }
+        .onChange(of: liveState.snapshot.label) { _, _ in
+            if navigation.isVisible && (destination == .day || destination == .week) { refreshStory() }
+        }
+        .onReceive(sessionStore.$sessions) {
+            if navigation.isVisible { refreshDayData(sessions: $0) }
+        }
+        .onReceive(problemStore.$problems) {
+            if navigation.isVisible { refreshDayData(problems: $0) }
+        }
         .onChange(of: selectedDay) { _, day in
             refreshDayData()
             let calendar = Calendar.current
@@ -546,6 +609,224 @@ struct DashboardView: View {
         }
     }
 
+    // MARK: - Sidebar
+
+    private var sidebar: some View {
+        VStack(spacing: 0) {
+            SidebarTimerCard(timer: timerManager, store: sessionStore, settings: settings)
+                .padding(.horizontal, 12)
+                .padding(.top, 12)
+                .padding(.bottom, 10)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    sidebarSection("Focus", items: DashboardDestination.coreItems)
+                    sidebarSection("Workspace", items: DashboardDestination.workspaceItems)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+            }
+
+            Divider().opacity(0.5)
+
+            VStack(spacing: 4) {
+                sidebarRow(.settings)
+                HStack(spacing: 6) {
+                    Menu {
+                        Button { openZetamac() } label: { Label("Math Sprint", systemImage: "plus.forwardslash.minus") }
+                        Button { openPractice() } label: { Label("Stat 110 Practice", systemImage: "scope") }
+                        Button { openRecall() } label: { Label("Recall", systemImage: "brain.head.profile") }
+                        Divider()
+                        Button { openReview() } label: { Label("End of Day Review", systemImage: "moon") }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "ellipsis.circle")
+                                .font(.system(size: 13, weight: .medium))
+                                .frame(width: 18)
+                            Text("More tools")
+                                .font(.system(size: 13, weight: .medium))
+                            Spacer()
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .foregroundStyle(Color.secondaryText)
+                        .padding(.horizontal, 10)
+                        .frame(height: 32)
+                        .contentShape(Rectangle())
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plainHit)
+                    .menuIndicator(.hidden)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+        }
+    }
+
+    private func sidebarSection(_ title: String, items: [DashboardDestination]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.secondaryText)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 3)
+            ForEach(items) { item in
+                sidebarRow(item)
+            }
+        }
+    }
+
+    private func sidebarBadge(for item: DashboardDestination) -> (text: String, color: Color)? {
+        switch item {
+        case .prep:
+            if let r = prepStore.state.running {
+                return (PrepClock.format(r.elapsed(at: prepStore.now)), r.track.color)
+            }
+            let due = prepStore.dueQueue.count
+            if due > 0 { return ("\(due) due", Color.attention) }
+            let mins = prepStore.todayPrepMinutes
+            if mins >= 1 { return (PrepClock.minutesLabel(mins), Color.secondaryText) }
+            return nil
+        case .reader:
+            return readerStore.inboxCount > 0 ? ("\(readerStore.inboxCount)", Color.secondaryText) : nil
+        case .notes:
+            let count = scratchStore.items.filter { !$0.isChecked }.count
+            return count > 0 ? ("\(count)", Color.secondaryText) : nil
+        default:
+            return nil
+        }
+    }
+
+    private func sidebarRow(_ item: DashboardDestination) -> some View {
+        let selected = destination == item
+        return Button { destination = item } label: {
+            HStack(spacing: 8) {
+                Image(systemName: item.symbol)
+                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? accent : Color.secondaryText)
+                    .frame(width: 18)
+                Text(item.rawValue)
+                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.82))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if let badge = sidebarBadge(for: item) {
+                    Text(badge.text)
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(badge.color)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(badge.color.opacity(0.12)))
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(accent.opacity(0.14))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plainHit)
+        .help(item.help)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    // MARK: - Detail pane
+
+    @ViewBuilder
+    private var detailContent: some View {
+        ZStack {
+            Color(nsColor: .windowBackgroundColor)
+                .ignoresSafeArea()
+                .overlay(alignment: .topLeading) {
+                    LinearGradient(colors: [accent.opacity(0.06), .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 300)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                }
+
+            switch destination {
+            case .day, .week:
+                VStack(spacing: 0) {
+                    dateHeaderBar
+                        .padding(.horizontal, 28)
+                        .padding(.top, 16)
+                        .padding(.bottom, 14)
+                    HStack(spacing: 0) {
+                        rightPanel
+                        if showTrackedLog && (layout == "classic" || destination == .week) {
+                            Divider()
+                            leftPanel.frame(width: 280)
+                                .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+                        }
+                    }
+                }
+            case .prep:
+                PrepHubView(store: prepStore, settings: settings, openZetamac: openZetamac)
+            case .insights:
+                ScrollView {
+                    InsightsContent(embedded: false)
+                        .frame(maxWidth: 1040, alignment: .leading)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 32)
+                        .padding(.vertical, 24)
+                }
+            case .ask:
+                VStack(spacing: 0) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Ask Focus").font(.system(size: 24, weight: .semibold))
+                            Text("Questions about your days, courses, and SWE · Quant · ML interview prep")
+                                .font(.system(size: 13)).foregroundStyle(Color.secondaryText)
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 28).padding(.top, 18).padding(.bottom, 12)
+                    Divider().opacity(0.5)
+                    CoachChatView()
+                        .frame(maxWidth: 820)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            case .reader:
+                ReaderView(embedded: true)
+                    .onAppear { ReaderStore.shared.fetchMissing() }
+            case .notes:
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Notes").font(.system(size: 24, weight: .semibold))
+                        Text("Quick distraction capture — dump stray thoughts here and review on breaks.")
+                            .font(.system(size: 13)).foregroundStyle(Color.secondaryText)
+                    }
+                    .padding(.horizontal, 28).padding(.top, 18).padding(.bottom, 14)
+                    Divider().opacity(0.5)
+                    ScratchpadView(store: scratchStore)
+                        .frame(maxWidth: 700)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.top, 8)
+                }
+            case .settings:
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Settings").font(.system(size: 24, weight: .semibold))
+                        Text("Timer, screen tracking, interview prep, site blocking, and iCloud sync.")
+                            .font(.system(size: 13)).foregroundStyle(Color.secondaryText)
+                    }
+                    .padding(.horizontal, 28).padding(.top, 18).padding(.bottom, 10)
+                    Divider().opacity(0.5)
+                    SettingsView(settings: settings, timer: timerManager, store: sessionStore,
+                                 prep: prepStore, openOnboarding: openOnboarding)
+                        .frame(maxWidth: 720)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+    }
+
     private var accent: Color {
         let snapshot = liveState.snapshot
         guard snapshot.isActive else { return .accentColor }
@@ -557,43 +838,18 @@ struct DashboardView: View {
         return "\(start.formatted(.dateTime.month(.abbreviated).day())) – \(weekEndDay.formatted(.dateTime.month(.abbreviated).day()))"
     }
 
-    private var dashboardToolbar: some View {
+    private var dateHeaderBar: some View {
         HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(destination == .insights ? "Insights"
-                     : destination == .week ? (Calendar.current.isDateInToday(weekEndDay) ? "This week" : "Week")
+            VStack(alignment: .leading, spacing: 3) {
+                Text(destination == .week ? (Calendar.current.isDateInToday(weekEndDay) ? "This week" : "Week")
                      : isSelectedDayToday ? "Today" : selectedDay.formatted(.dateTime.weekday(.wide)))
                     .font(.system(size: 26, weight: .semibold))
-                Text(destination == .insights ? "Your goals and where the effort went"
-                     : destination == .week ? "\(weekRangeText), 7 days"
+                Text(destination == .week ? "\(weekRangeText), 7 days"
                      : isSelectedDayToday ? selectedDay.formatted(.dateTime.weekday(.wide).month(.wide).day())
                      : selectedDay.formatted(.dateTime.month(.wide).day().year()))
                     .font(.system(size: 13)).foregroundStyle(Color.secondaryText)
             }
             Spacer(minLength: 16)
-            HStack(spacing: 4) {
-                ForEach(DashboardDestination.allCases) { item in
-                    Button { destination = item } label: {
-                        Label(item.rawValue, systemImage: item.symbol)
-                            .font(.system(size: 13, weight: .medium))
-                            .padding(.horizontal, 12)
-                            .frame(height: 36)
-                            .background {
-                                if item == destination {
-                                    Capsule().fill(accent.opacity(0.15))
-                                }
-                            }
-                    }
-                    .buttonStyle(.plainHit)
-                    .foregroundStyle(item == destination ? Color.primary : Color.secondaryText)
-                    .help(item.help)
-                    .accessibilityAddTraits(item == destination ? .isSelected : [])
-                }
-            }
-            .padding(4)
-            .modifier(FloatingGlass())
-            Spacer(minLength: 16)
-            if destination != .insights {
             HStack(spacing: 0) {
                 if !isSelectedDayToday {
                     Button("Today") { selectedDay = Calendar.current.startOfDay(for: Date()) }
@@ -620,7 +876,6 @@ struct DashboardView: View {
             }
             .padding(4)
             .modifier(FloatingGlass())
-            }
         }
     }
 
@@ -766,27 +1021,25 @@ struct DashboardView: View {
                     switch destination {
                     case .day: dayContent(proxy)
                     case .week: weekContent
-                    case .insights: InsightsContent(embedded: true)
+                    default: EmptyView()
                     }
                 }
                 .frame(maxWidth: 1080)
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, 24)
-                .padding(.bottom, 24)
+                .padding(.horizontal, 28)
+                .padding(.bottom, 28)
             }
             .onAppear {
                 guard let initialScroll else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { proxy.scrollTo(initialScroll, anchor: .top) }
             }
         }
-        .contentMargins(.bottom, liveState.snapshot.isActive ? 90 : 0, for: .scrollContent)
         .overlay(alignment: .bottom) {
-            VStack(spacing: 10) {
-                if let change = lastChange { changeBar(change) }
-                DashboardFloatingTimer(timer: timerManager)
+            if let change = lastChange {
+                changeBar(change)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 16)
             }
-            .padding(.horizontal, 24)
-            .padding(.bottom, liveState.snapshot.isActive ? 0 : 16)
         }
     }
 
@@ -830,9 +1083,9 @@ struct DashboardView: View {
                 scrollTo: { id in withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) } },
                 selectDay: { selectedDay = $0 },
                 edit: perform,
-                openCoach: { CoachChatWindow.shared.open() },
+                openCoach: { destination = .ask },
                 prep: prepStore,
-                openPrep: openPrep)
+                openPrep: { destination = .prep })
             if isSelectedDayToday { NextBlockSummary(day: selectedDay) }
             Button { showTimeline.toggle() } label: {
                 HStack(spacing: 10) {
@@ -868,7 +1121,7 @@ struct DashboardView: View {
         DayStoryPage(model: dayModel, day: selectedDay, focusMinutes: selectedDayFocusMinutes,
                      goalHours: Double(settings.dailyGoal), commitment: selectedDayCommitmentText,
                      categories: settings.tags + ["Break"], apply: applyFix,
-                     openCoach: { CoachChatWindow.shared.open() })
+                     openCoach: { destination = .ask })
         if isSelectedDayToday { NextBlockSummary(day: selectedDay) }
         DisclosureGroup(isExpanded: $showTimeline) {
             if showTimeline {
@@ -889,7 +1142,7 @@ struct DashboardView: View {
     private var weekContent: some View {
         FocusHistorySection(sessions: liveSessions, goalHours: Double(settings.dailyGoal))
         WeekPage(endDay: weekEndDay, sessions: liveSessions, live: Set(liveBlocks.map(\.id)), problems: problemStore.problems,
-                 focus: focusCategories, settings: settings, prep: prepStore, openPrep: openPrep,
+                 focus: focusCategories, settings: settings, prep: prepStore, openPrep: { destination = .prep },
                  onSelectDay: { selectedDay = $0; destination = .day })
         WhereTimeWentSection(store: sessionStore, settings: settings, live: liveBlocks,
                             endDay: weekEndDay, selectedDay: selectedDay,
@@ -917,24 +1170,15 @@ struct DashboardView: View {
                     DistractionSection(watcher: screenWatcher, day: selectedDay, sessions: reviewSessions)
                     weeklySection
                     focusSplitSection
-                    problemProgressSection
                     heatmapSection
-                    homeworkHeatmapSection
-                    narrativeInsightsSection
-                    commitmentHistorySection
-                    awardsSection
-                    HStack(alignment: .top, spacing: 16) {
-                        insightsSection
-                        weakAreasSection
-                    }
                     browserSection
                     lifetimeSection
                 }
                 .padding(.top, 12)
             }
         } label: {
-            SectionTitle("More charts",
-                         subtitle: "Weekly totals, focus split, heatmaps, problems, commitments, awards, browsing and all-time stats")
+            SectionTitle("Archive & lifetime",
+                         subtitle: "14-day bars, focus split, 18-week heatmap, browsing, and lifetime totals")
         }
     }
 
@@ -1008,335 +1252,6 @@ struct DashboardView: View {
         case ..<300:  return red.opacity(0.80)
         default:      return red
         }
-    }
-
-    // MARK: - Homework heatmap (18 weeks)
-
-    private var homeworkHeatmapSection: some View {
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: Date())
-        let earliest = cal.date(byAdding: .day, value: -(18 * 7 - 1), to: today)!
-        let recent = homeworkStore.items.filter { $0.date >= earliest }
-        var countByDay: [Date: Int] = [:]
-        for h in recent {
-            let d = cal.startOfDay(for: h.date)
-            countByDay[d, default: 0] += 1
-        }
-        let weekday = cal.component(.weekday, from: today)
-        let mondayOffset = ((weekday + 5) % 7)
-        let thisWeekMonday = cal.date(byAdding: .day, value: -mondayOffset, to: today)!
-        let startDay = cal.date(byAdding: .weekOfYear, value: -17, to: thisWeekMonday)!
-        let total = countByDay.values.reduce(0, +)
-        let goal = max(1, settings.homeworkDailyGoal)
-        let purple = Color(red: 0.62, green: 0.45, blue: 0.92)
-
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                sectionLabel("Homework, 18 weeks")
-                Spacer()
-                Text("\(total) problems")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.secondary)
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 2) {
-                    ForEach(0..<18, id: \.self) { w in
-                        VStack(spacing: 2) {
-                            ForEach(0..<7, id: \.self) { d in
-                                let day = cal.date(byAdding: .day, value: w * 7 + d, to: startDay)!
-                                let n = countByDay[cal.startOfDay(for: day)] ?? 0
-                                RoundedRectangle(cornerRadius: 2)
-                                    .fill(day > Date() ? Color.gray.opacity(0.05)
-                                          : homeworkCellColor(count: n, goal: goal, base: purple))
-                                    .frame(width: 11, height: 11)
-                            }
-                        }
-                    }
-                }
-            }
-            HStack(spacing: 4) {
-                Text("0").font(.system(size: 9)).foregroundStyle(.tertiary)
-                ForEach([0, max(1, goal/4), max(2, goal/2), goal, goal * 2], id: \.self) { n in
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(homeworkCellColor(count: n, goal: goal, base: purple))
-                        .frame(width: 9, height: 9)
-                }
-                Text("goal+").font(.system(size: 9)).foregroundStyle(.tertiary)
-            }
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
-    }
-
-    private func homeworkCellColor(count: Int, goal: Int, base: Color) -> Color {
-        if count <= 0 { return Color.gray.opacity(0.18) }
-        let ratio = Double(count) / Double(goal)
-        switch ratio {
-        case ..<0.25: return base.opacity(0.22)
-        case ..<0.5:  return base.opacity(0.40)
-        case ..<1.0:  return base.opacity(0.65)
-        case ..<1.5:  return base.opacity(0.85)
-        default:      return base
-        }
-    }
-
-    // MARK: - Narrative insights ("Wednesday is your power day", etc.)
-
-    private struct NarrativeInsight: Identifiable {
-        let id: String
-        let kind: Kind
-        let headline: String
-        let body: String
-        enum Kind { case positive, neutral, attention }
-    }
-
-    private var narrativeInsightsList: [NarrativeInsight] {
-        var out: [NarrativeInsight] = []
-        let work = sessionStore.sessions.filter { $0.isFocus }
-        let cal = Calendar.current
-
-        // Peak weekday
-        if work.count >= 10 {
-            var byWeekday: [Int: Double] = [:]
-            for s in work {
-                let wd = cal.component(.weekday, from: s.startTime)
-                byWeekday[wd, default: 0] += s.durationMinutes
-            }
-            if let best = byWeekday.max(by: { $0.value < $1.value }) {
-                let name = cal.weekdaySymbols[best.key - 1]
-                out.append(.init(
-                    id: "bestDay", kind: .positive,
-                    headline: "\(name) is your power day",
-                    body: "\(fmtMins(best.value)) of focus on \(name)s overall — your most of any weekday."
-                ))
-            }
-
-            // Peak hour
-            var byHour: [Int: Double] = [:]
-            for s in work {
-                let h = cal.component(.hour, from: s.startTime)
-                byHour[h, default: 0] += s.durationMinutes
-            }
-            if let best = byHour.max(by: { $0.value < $1.value }) {
-                let label: String
-                switch best.key {
-                case 5..<9:   label = "early-morning"
-                case 9..<12:  label = "mid-morning"
-                case 12..<14: label = "lunchtime"
-                case 14..<17: label = "afternoon"
-                case 17..<20: label = "evening"
-                case 20..<24: label = "late-evening"
-                default:      label = "overnight"
-                }
-                let mod = best.key % 12 == 0 ? 12 : best.key % 12
-                let ampm = best.key < 12 ? "AM" : "PM"
-                out.append(.init(
-                    id: "peakHour", kind: .neutral,
-                    headline: "Your sharpest hour: \(mod) \(ampm)",
-                    body: "You do your most focused work in the \(label) block. Try guarding that window."
-                ))
-            }
-        }
-
-        // Week-over-week
-        let thisWeek = sessionStore.last7DaysMinutes
-        let lastWeek = sessionStore.prior7DaysMinutes
-        if lastWeek > 30 {
-            let delta = thisWeek - lastWeek
-            let pct = delta / lastWeek * 100
-            if abs(pct) < 10 {
-                out.append(.init(id: "wow-flat", kind: .neutral,
-                                 headline: "Steady week",
-                                 body: "About the same focus as last week (\(fmtMins(thisWeek)) vs \(fmtMins(lastWeek)))."))
-            } else if delta > 0 {
-                out.append(.init(id: "wow-up", kind: .positive,
-                                 headline: "Up \(Int(pct))% vs last week",
-                                 body: "\(fmtMins(thisWeek)) so far this week, up from \(fmtMins(lastWeek)). Momentum."))
-            } else {
-                out.append(.init(id: "wow-down", kind: .attention,
-                                 headline: "Down \(Int(abs(pct)))% vs last week",
-                                 body: "\(fmtMins(thisWeek)) vs \(fmtMins(lastWeek)). Worth checking — what's different?"))
-            }
-        }
-
-        // Consistency dip
-        let c7 = sessionStore.consistencyScore(days: 7)
-        let c30 = sessionStore.consistencyScore(days: 30)
-        if work.count >= 5 {
-            if c7 >= 0.9 {
-                out.append(.init(id: "consistency-high", kind: .positive,
-                                 headline: "Hit every day this week",
-                                 body: "\(Int(c7 * 7))/7 of the last week. The habit is working."))
-            } else if c7 < c30 - 0.15 {
-                out.append(.init(id: "consistency-dip", kind: .attention,
-                                 headline: "Consistency dipped this week",
-                                 body: "Last 7 days: \(Int(c7 * 100))%. Last 30 days: \(Int(c30 * 100))%. Don't break the chain."))
-            }
-        }
-
-        return out
-    }
-
-    private var narrativeInsightsSection: some View {
-        let insights = narrativeInsightsList
-        return VStack(alignment: .leading, spacing: 8) {
-            sectionLabel("Patterns")
-            if insights.isEmpty {
-                Text("Log a few more focus sessions and patterns will appear here.")
-                    .font(.system(size: 11)).foregroundStyle(.tertiary)
-            } else {
-                VStack(spacing: 8) {
-                    ForEach(insights) { insight in
-                        HStack(alignment: .top, spacing: 10) {
-                            let c = insightColor(insight.kind)
-                            ZStack {
-                                Circle().fill(c.opacity(0.18)).frame(width: 26, height: 26)
-                                Image(systemName: insightIcon(insight.kind))
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(c)
-                            }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(insight.headline)
-                                    .font(.system(size: 12, weight: .semibold))
-                                Text(insight.body)
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                    }
-                }
-            }
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
-    }
-
-    private func insightColor(_ k: NarrativeInsight.Kind) -> Color {
-        switch k {
-        case .positive:  return green
-        case .neutral:   return blue
-        case .attention: return amber
-        }
-    }
-    private func insightIcon(_ k: NarrativeInsight.Kind) -> String {
-        switch k {
-        case .positive:  return "checkmark.seal.fill"
-        case .neutral:   return "info.circle.fill"
-        case .attention: return "lightbulb.fill"
-        }
-    }
-
-    // MARK: - Awards (Fitness-style milestones)
-
-    private struct Award: Identifiable {
-        let id: String
-        let title: String
-        let subtitle: String
-        let icon: String
-        let earned: Bool
-        let progress: String
-    }
-
-    private var allAwards: [Award] {
-        let work = sessionStore.sessions.filter { $0.isFocus }
-        let totalSessions = work.count
-        let totalHours = work.reduce(0) { $0 + $1.durationMinutes } / 60
-        let bestStreak = sessionStore.bestStreak
-        let bestDayMin = sessionStore.bestDayMinutes
-
-        return [
-            .init(id: "first", title: "First Session", subtitle: "Complete one focus session",
-                  icon: "flag.fill", earned: totalSessions >= 1,
-                  progress: totalSessions >= 1 ? "Earned" : "0/1"),
-            .init(id: "ten", title: "Getting Going", subtitle: "10 sessions",
-                  icon: "10.circle.fill", earned: totalSessions >= 10,
-                  progress: "\(min(totalSessions, 10))/10"),
-            .init(id: "hundred", title: "Centurion", subtitle: "100 sessions",
-                  icon: "100.circle.fill", earned: totalSessions >= 100,
-                  progress: "\(min(totalSessions, 100))/100"),
-            .init(id: "10h", title: "Deep End", subtitle: "10 hours",
-                  icon: "hourglass.bottomhalf.filled", earned: totalHours >= 10,
-                  progress: String(format: "%.0f/10h", min(totalHours, 10))),
-            .init(id: "50h", title: "Half a Hundred", subtitle: "50 hours",
-                  icon: "hourglass", earned: totalHours >= 50,
-                  progress: String(format: "%.0f/50h", min(totalHours, 50))),
-            .init(id: "100h", title: "Triple Digits", subtitle: "100 hours",
-                  icon: "trophy.fill", earned: totalHours >= 100,
-                  progress: String(format: "%.0f/100h", min(totalHours, 100))),
-            .init(id: "s3", title: "On a Roll", subtitle: "3-day streak",
-                  icon: "flame.fill", earned: bestStreak >= 3,
-                  progress: "\(min(bestStreak, 3))/3"),
-            .init(id: "s7", title: "Full Week", subtitle: "7-day streak",
-                  icon: "flame.fill", earned: bestStreak >= 7,
-                  progress: "\(min(bestStreak, 7))/7"),
-            .init(id: "s30", title: "Monthly Habit", subtitle: "30-day streak",
-                  icon: "flame.circle.fill", earned: bestStreak >= 30,
-                  progress: "\(min(bestStreak, 30))/30"),
-            .init(id: "d4", title: "Solid Day", subtitle: "4h in one day",
-                  icon: "sun.max.fill", earned: bestDayMin >= 240,
-                  progress: String(format: "%.1f/4h", min(bestDayMin / 60, 4))),
-            .init(id: "d8", title: "Marathon", subtitle: "8h in one day",
-                  icon: "sun.horizon.fill", earned: bestDayMin >= 480,
-                  progress: String(format: "%.1f/8h", min(bestDayMin / 60, 8))),
-            .init(id: "p1", title: "First Solve", subtitle: "Log one problem",
-                  icon: "checkmark.circle.fill", earned: problemStore.totalCount >= 1,
-                  progress: problemStore.totalCount >= 1 ? "Earned" : "0/1"),
-            .init(id: "p50", title: "Pattern Recognizer", subtitle: "50 problems",
-                  icon: "brain.head.profile", earned: problemStore.totalCount >= 50,
-                  progress: "\(min(problemStore.totalCount, 50))/50"),
-            .init(id: "p200", title: "Quant Cohort", subtitle: "200 problems",
-                  icon: "function", earned: problemStore.totalCount >= 200,
-                  progress: "\(min(problemStore.totalCount, 200))/200"),
-        ]
-    }
-
-    private var awardsSection: some View {
-        let awards = allAwards
-        let earned = awards.filter(\.earned).count
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                sectionLabel("Awards")
-                Spacer()
-                Text("\(earned) / \(awards.count)")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.secondary)
-            }
-            LazyVGrid(columns: Array(repeating: .init(.flexible(), spacing: 8), count: 4), spacing: 8) {
-                ForEach(awards) { a in
-                    awardTile(a)
-                }
-            }
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
-    }
-
-    private func awardTile(_ a: Award) -> some View {
-        VStack(spacing: 4) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(a.earned ? amber.opacity(0.2) : Color.secondary.opacity(0.1))
-                    .frame(width: 36, height: 36)
-                Image(systemName: a.icon)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(a.earned ? amber : .secondary)
-                    .opacity(a.earned ? 1 : 0.5)
-            }
-            Text(a.title)
-                .font(.system(size: 10, weight: .semibold))
-                .lineLimit(1)
-                .foregroundStyle(a.earned ? .primary : .secondary)
-            Text(a.progress)
-                .font(.system(size: 9, weight: .medium, design: .monospaced))
-                .foregroundStyle(a.earned ? AnyShapeStyle(amber) : AnyShapeStyle(HierarchicalShapeStyle.tertiary))
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-        .padding(.horizontal, 6)
-        .background(Color.secondary.opacity(0.04))
-        .cornerRadius(8)
     }
 
     // MARK: - Day timeline
@@ -1490,131 +1405,6 @@ struct DashboardView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - Stat cards
-
-    private var statCards: some View {
-        HStack(spacing: 8) {
-            dashCard(value: fmtMins(sessionStore.todayWorkMinutes), label: "Today's Focus", icon: "timer", color: red)
-            if settings.dailyGoal > 0 {
-                let pct = min(1.0, sessionStore.todayWorkMinutes / 60.0 / Double(settings.dailyGoal))
-                let met = pct >= 1.0
-                dashCard(
-                    value: String(format: "%.0f%%", pct * 100),
-                    label: "of \(settings.dailyGoal)h goal",
-                    icon: met ? "checkmark.seal.fill" : "target",
-                    color: met ? green : blue
-                )
-            } else {
-                dashCard(value: fmtMins(sessionStore.todayBreakMinutes), label: "On Break", icon: "cup.and.saucer.fill", color: blue)
-            }
-            dashCard(value: "\(sessionStore.currentStreak)d", label: "Streak", icon: "flame.fill", color: .orange)
-            dashCard(value: fmtHours(sessionStore.totalWorkHours), label: "Total Hours", icon: "clock.fill", color: blue)
-        }
-    }
-
-    // MARK: - Problem progress
-
-    private var problemProgressSection: some View {
-        let cal = Calendar.current
-        let hwTodayCount = homeworkStore.items.filter { cal.isDateInToday($0.date) }.count
-        let hwGoal = settings.homeworkDailyGoal
-        let hwPct: Double = hwGoal > 0 ? min(1, Double(hwTodayCount) / Double(hwGoal)) : 0
-        let purple = Color(red: 0.62, green: 0.45, blue: 0.92)
-
-        return VStack(alignment: .leading, spacing: 8) {
-            sectionLabel("Problem progress")
-
-            ForEach(ProblemDomain.allCases, id: \.self) { domain in
-                let count = problemStore.count(for: domain)
-                let goal  = domain == .quant ? settings.quantGoal : (domain == .swe ? settings.sweGoal : 0)
-                let pct: Double = goal > 0 ? min(1, Double(count) / Double(goal)) : 0
-                let col: Color  = domain.color
-
-                HStack(spacing: 8) {
-                    Text(domain.rawValue)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(col)
-                        .frame(width: 64, alignment: .leading)
-                    GeometryReader { g in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(col.opacity(0.1))
-                            if goal > 0 {
-                                Capsule().fill(col.opacity(0.85))
-                                    .frame(width: g.size.width * CGFloat(pct))
-                                    .animation(.spring(response: 0.5), value: pct)
-                            }
-                        }
-                    }
-                    .frame(height: 6)
-                    Text(goal > 0 ? "\(count)/\(goal)" : "\(count)")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 56, alignment: .trailing)
-                }
-            }
-
-            HStack(spacing: 8) {
-                Text("Homework")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(purple)
-                    .frame(width: 64, alignment: .leading)
-                GeometryReader { g in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(purple.opacity(0.1))
-                        if hwGoal > 0 {
-                            Capsule().fill(purple.opacity(0.85))
-                                .frame(width: g.size.width * CGFloat(hwPct))
-                                .animation(.spring(response: 0.5), value: hwPct)
-                        }
-                    }
-                }
-                .frame(height: 6)
-                Text(hwGoal > 0 ? "\(hwTodayCount)/\(hwGoal)" : "\(hwTodayCount)")
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 56, alignment: .trailing)
-            }
-
-            HStack(spacing: 0) {
-                ForEach(problemStore.countByDifficulty(), id: \.difficulty) { item in
-                    VStack(spacing: 1) {
-                        Text("\(item.count)")
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                            .foregroundStyle(item.difficulty.color)
-                        Text(item.difficulty.rawValue)
-                            .font(.system(size: 9))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                Divider().frame(height: 28)
-                let rate = problemStore.cleanSolveRate
-                VStack(spacing: 1) {
-                    Text(String(format: "%.0f%%", rate * 100))
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                        .foregroundStyle(rate >= 0.8 ? .green : rate >= 0.5 ? amber : .red)
-                    Text("clean")
-                        .font(.system(size: 9))
-                        .foregroundStyle(.tertiary)
-                }
-                .frame(maxWidth: .infinity)
-                Divider().frame(height: 28)
-                VStack(spacing: 1) {
-                    Text("\(problemStore.problemStreak)d")
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                        .foregroundStyle(.orange)
-                    Text("streak")
-                        .font(.system(size: 9))
-                        .foregroundStyle(.tertiary)
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .padding(.top, 4)
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
-    }
-
     // MARK: - 14-day chart
 
     private var weeklySection: some View {
@@ -1711,274 +1501,38 @@ struct DashboardView: View {
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
     }
 
-    // MARK: - Insights
-
-    private var insightsSection: some View {
-        let delta = sessionStore.last7DaysMinutes - sessionStore.prior7DaysMinutes
-        let hasPrior = sessionStore.prior7DaysMinutes > 0
-
-        let tally7 = dayStore.commitmentTally(lastDays: 7)
-        let committedDays7 = tally7.fulfilled + tally7.missed + tally7.unreviewed
-        let streak = dayStore.commitmentStreak
-
-        return VStack(alignment: .leading, spacing: 8) {
-            sectionLabel("Insights")
-            VStack(spacing: 6) {
-                let consistency = sessionStore.consistencyScore(days: 14)
-                iRow("Consistency (14d)", "\(Int(consistency * 100))%",
-                     color: consistency >= 0.8 ? .green : consistency >= 0.5 ? .orange : .red)
-                if committedDays7 > 0 {
-                    iRow("Promises kept (7d)",
-                         "\(tally7.fulfilled)/\(committedDays7)",
-                         color: tally7.fulfilled == committedDays7 ? .green :
-                                tally7.fulfilled * 2 >= committedDays7 ? .orange : .red)
-                    iRow("Commitment streak", "\(streak)d",
-                         color: streak >= 3 ? .green : .primary)
-                }
-                iRow("Avg session",  fmtMins(sessionStore.averageSessionMinutes(last: 20)))
-                iRow("Best day",     fmtMins(sessionStore.bestDayMinutes))
-                iRow("Best week",    fmtHours(sessionStore.bestWeekMinutes / 60.0))
-                iRow("Best streak",  "\(sessionStore.bestStreak)d")
-                if hasPrior {
-                    iRow("vs last week",
-                         (delta >= 0 ? "+" : "") + fmtMins(delta),
-                         color: delta >= 0 ? .green : .red)
-                }
-            }
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
-        .frame(maxWidth: .infinity)
-    }
-
-    // MARK: - Commitment history
-
-    private var commitmentHistorySection: some View {
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: Date())
-        let committed = dayStore.committedDays
-        let reviewed = committed.filter { $0.commitmentFulfilled != nil }
-        let kept = reviewed.filter { $0.commitmentFulfilled == true }
-        let cutoff30 = cal.date(byAdding: .day, value: -29, to: today)!
-        let reviewed30 = reviewed.filter { $0.calendarDay >= cutoff30 }
-        let kept30 = reviewed30.filter { $0.commitmentFulfilled == true }
-
-        func focusHours(_ days: [DayRecord]) -> Double? {
-            guard !days.isEmpty else { return nil }
-            let total = days.reduce(0.0) { acc, r in
-                acc + sessionStore.workMinutes(since: r.calendarDay,
-                                               until: cal.date(byAdding: .day, value: 1, to: r.calendarDay)!)
-            }
-            return total / Double(days.count) / 60
-        }
-        let keptHours = focusHours(kept)
-        let missedHours = focusHours(reviewed.filter { $0.commitmentFulfilled == false })
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                sectionLabel("Commitments")
-                Spacer()
-                if !reviewed.isEmpty {
-                    Text("\(kept.count)/\(reviewed.count) kept all-time")
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-
-            if committed.isEmpty {
-                Text("Write a commitment when you start your day; check in at night to build a record.")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                HStack(spacing: 8) {
-                    commitmentStat("30-day",
-                                   reviewed30.isEmpty ? "—" : "\(Int((Double(kept30.count) / Double(reviewed30.count) * 100).rounded()))%",
-                                   sub: "\(kept30.count)/\(reviewed30.count) kept")
-                    commitmentStat("Streak", "\(dayStore.commitmentStreak)d", sub: "best \(dayStore.bestCommitmentStreak)d")
-                    commitmentStat("Focus when kept", keptHours.map { fmtHours($0) } ?? "—",
-                                   sub: missedHours.map { "vs \(fmtHours($0)) missed" } ?? "avg per day")
-                }
-
-                commitmentStrip(from: cutoff30, days: 30)
-
-                VStack(spacing: 4) {
-                    ForEach(committed.prefix(7)) { rec in
-                        commitmentHistoryRow(rec)
-                    }
-                }
-            }
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
-    }
-
-    private func commitmentStat(_ label: String, _ value: String, sub: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label.uppercased())
-                .font(.system(size: 8, weight: .bold))
-                .tracking(0.8)
-                .foregroundStyle(.tertiary)
-            Text(value)
-                .font(.system(size: 16, weight: .semibold, design: .rounded))
-            Text(sub)
-                .font(.system(size: 9))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func commitmentStrip(from start: Date, days: Int) -> some View {
-        let cal = Calendar.current
-        return HStack(spacing: 3) {
-            ForEach(0..<days, id: \.self) { i in
-                let day = cal.date(byAdding: .day, value: i, to: start)!
-                let rec = dayStore.record(for: day)
-                let hasText = rec?.commitmentText?.isEmpty == false
-                let color: Color = !hasText ? Color.secondary.opacity(0.08)
-                    : rec?.commitmentFulfilled == true ? green
-                    : rec?.commitmentFulfilled == false ? red
-                    : Color.orange.opacity(0.5)
-                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                    .fill(color)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 14)
-                    .help(stripHelp(day: day, rec: rec))
-                    .onTapGesture { selectedDay = day }
-            }
-        }
-    }
-
-    private func stripHelp(day: Date, rec: DayRecord?) -> String {
-        let f = DateFormatter(); f.dateFormat = "EEE MMM d"
-        guard let text = rec?.commitmentText, !text.isEmpty else { return "\(f.string(from: day)) — no commitment" }
-        let outcome = rec?.commitmentFulfilled.map { $0 ? "Kept" : "Missed" } ?? "Not reviewed"
-        return "\(f.string(from: day)) — \(outcome)\n\(text)"
-    }
-
-    private func commitmentHistoryRow(_ rec: DayRecord) -> some View {
-        let f = DateFormatter(); f.dateFormat = "EEE d"
-        return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(f.string(from: rec.calendarDay))
-                .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.tertiary)
-                .frame(width: 42, alignment: .leading)
-            Text(rec.commitmentText ?? "")
-                .font(.system(size: 11))
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            switch rec.commitmentFulfilled {
-            case .some(true):
-                Image(systemName: "checkmark.seal.fill").foregroundStyle(green).font(.system(size: 11))
-            case .some(false):
-                Image(systemName: "xmark.seal.fill").foregroundStyle(red).font(.system(size: 11))
-            case .none:
-                Button { reviewTargetForDashboard = rec } label: {
-                    Text(Calendar.current.isDateInToday(rec.calendarDay) ? "Check in" : "Review")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.orange)
-                }
-                .buttonStyle(.plainHit)
-            }
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { selectedDay = rec.calendarDay }
-    }
-
-    // MARK: - Weak areas
-
-    private var weakAreasSection: some View {
-        let weak = problemStore.weakestCategories(limit: 4)
-
-        return VStack(alignment: .leading, spacing: 8) {
-            sectionLabel("Weak areas")
-            if weak.isEmpty {
-                Text("Log 2+ problems per category to see weak spots.")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                VStack(spacing: 5) {
-                    ForEach(weak, id: \.category) { item in
-                        HStack(spacing: 6) {
-                            Circle().fill(scoreColor(item.avgScore)).frame(width: 6, height: 6)
-                            Text(item.category)
-                                .font(.system(size: 10, weight: .medium))
-                                .lineLimit(1)
-                            Spacer()
-                            Text("\(item.count)")
-                                .font(.system(size: 9, design: .monospaced))
-                                .foregroundStyle(.quaternary)
-                        }
-                    }
-                }
-            }
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
-        .frame(maxWidth: .infinity)
-    }
-
     // MARK: - Lifetime
 
     private var lifetimeSection: some View {
         HStack(spacing: 0) {
             lStat("\(sessionStore.totalWorkSessions)", "Sessions")
             lStat(fmtHours(sessionStore.totalWorkHours), "Hours")
-            lStat("\(problemStore.totalCount)", "Problems")
+            lStat("\(prepStore.reps.count)", "Prep reps")
             lStat("\(sessionStore.bestStreak)d", "Best Streak",
                   icon: "trophy.fill", iconColor: Color(red: 1, green: 0.75, blue: 0.2))
         }
-        .padding(10)
+        .padding(12)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
     }
 
     // MARK: - Helpers
 
-    private func dashCard(value: String, label: String, icon: String, color: Color) -> some View {
-        VStack(spacing: 4) {
-            Image(systemName: icon).font(.system(size: 14)).foregroundStyle(color)
-            Text(value).font(.system(size: 16, weight: .bold, design: .rounded))
-            Text(label)
-                .font(.system(size: 9, weight: .medium))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
-        .background(color.opacity(0.07))
-        .cornerRadius(10)
-    }
-
     private func sectionLabel(_ t: String) -> some View {
         Text(t).font(.system(size: 15, weight: .semibold))
-    }
-
-    private func iRow(_ label: String, _ value: String, color: Color = .primary) -> some View {
-        HStack {
-            Text(label).font(.system(size: 11)).foregroundStyle(.secondary)
-            Spacer()
-            Text(value).font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(color)
-        }
     }
 
     private func lStat(_ value: String, _ label: String, icon: String? = nil, iconColor: Color = .primary) -> some View {
         VStack(spacing: 2) {
             HStack(spacing: 3) {
                 if let icon { Image(systemName: icon).font(.system(size: 9)).foregroundStyle(iconColor) }
-                Text(value).font(.system(size: 13, weight: .semibold, design: .rounded))
+                Text(value).font(.system(size: 14, weight: .semibold, design: .rounded)).monospacedDigit()
             }
-            Text(label).font(.system(size: 9)).foregroundStyle(.secondary)
+            Text(label).font(.system(size: 11)).foregroundStyle(Color.secondaryText)
         }
         .frame(maxWidth: .infinity)
     }
 
     private func tagColor(_ tag: String) -> Color { categoryColor(tag) }
-
-    private func scoreColor(_ score: Double) -> Color {
-        score < 0.7 ? .red : score < 1.4 ? amber : green
-    }
 
     private func clockStr(_ d: Date) -> String {
         d.formatted(date: .omitted, time: .shortened)
@@ -1995,11 +1549,193 @@ struct DashboardView: View {
     }
 }
 
-private struct DashboardFloatingTimer: View {
+/// Live timer widget pinned at the top of the standalone app's sidebar.
+/// Keeps `TimerTicking` isolated here so the rest of the sidebar never redraws at 1 Hz.
+private struct SidebarTimerCard: View {
     @ObservedObject var timer: TimerManager
+    @ObservedObject var store: SessionStore
+    @ObservedObject var settings: AppSettings
+
+    private var onBreak: Bool { timer.isActive && timer.isOnBreak }
+
+    private var accent: Color {
+        if onBreak { return TimerView.breakBlue }
+        if !timer.isActive && !timer.labelPickedByHand { return .accentColor }
+        return timer.currentLabel.isEmpty ? .accentColor : categoryColor(timer.currentLabel)
+    }
+
+    private var title: String {
+        if onBreak { return "Break" }
+        if timer.isActive && !timer.currentLabel.isEmpty { return timer.currentLabel }
+        if timer.labelPickedByHand && !timer.currentLabel.isEmpty { return timer.currentLabel }
+        return "Ready"
+    }
+
+    private var renamesRunning: Bool {
+        timer.isActive && !onBreak && !timer.currentLabel.isEmpty && !FocusCategories.isLife(timer.currentLabel)
+    }
+
+    private func pick(_ tag: String) {
+        if renamesRunning, !FocusCategories.isLife(tag) {
+            guard tag != timer.currentLabel else { return }
+            let from = timer.currentLabel
+            timer.relabelRunning(tag)
+            if let start = timer.sessionStartTime {
+                ReadingCorrection.logRename(from: from, to: tag,
+                                            windows: ScreenWatcher.shared.correct(from: from, to: tag, since: start),
+                                            since: start)
+            }
+        } else if timer.isActive || FocusCategories.isLife(tag) {
+            if !(timer.isActive && !timer.isOnBreak && timer.currentLabel == tag) { timer.switchTo(tag) }
+        } else {
+            timer.currentLabel = tag
+            timer.labelPickedByHand = true
+        }
+    }
+
+    private func focusTags(for group: CategoryGroup) -> [String] {
+        settings.tags.filter { !settings.lifeTags.contains($0) && CategoryGroup.of($0, isLife: false) == group }
+    }
+
+    private var lifeTagsList: [String] {
+        settings.tags.filter { settings.lifeTags.contains($0) }
+    }
+
+    @ViewBuilder
+    private var categoryMenuItems: some View {
+        Text(renamesRunning ? "Rename block to…" : "Focus on…")
+        ForEach([CategoryGroup.school, .career, .learning], id: \.self) { g in
+            let items = focusTags(for: g)
+            if !items.isEmpty {
+                Section(g.rawValue) {
+                    ForEach(items, id: \.self) { t in
+                        Button(t) { pick(t) }
+                    }
+                }
+            }
+        }
+        let life = lifeTagsList
+        if !life.isEmpty {
+            Section("Other") {
+                ForEach(life, id: \.self) { t in
+                    Button(t) { pick(t) }
+                }
+            }
+        }
+        Divider()
+        Button("Break") { if !onBreak { timer.startManualBreak(minutes: 0) } }
+    }
 
     var body: some View {
-        if timer.isActive { NowPlayingBar(timer: timer) }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 6) {
+                Menu {
+                    categoryMenuItems
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle().fill(accent).frame(width: 8, height: 8)
+                        Text(title)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Color.secondaryText)
+                    }
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plainHit)
+                .menuIndicator(.hidden)
+                Spacer(minLength: 4)
+                TimerTicking(clock: timer.clock) {
+                    Text(timer.timeString)
+                        .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
+                        .contentTransition(.numericText())
+                        .foregroundStyle(timer.isActive ? .primary : Color.secondaryText)
+                }
+            }
+
+            TimelineView(.everyMinute) { _ in
+                let saved = FocusStats.focusCategoryMinutes(store.sessions, live: timer.currentInProgressSession,
+                                                            on: Date(), through: Date(), lifeTags: Set(settings.lifeTags))
+                let mins = saved.values.reduce(0, +)
+                let goal = Double(settings.dailyGoal) * 60
+                if goal > 0 {
+                    VStack(alignment: .leading, spacing: 4) {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.primary.opacity(0.08))
+                                Capsule().fill(mins >= goal ? Color.good : accent)
+                                    .frame(width: mins > 0 ? max(4, geo.size.width * CGFloat(min(1, mins / goal))) : 0)
+                            }
+                        }
+                        .frame(height: 4)
+                        HStack {
+                            Text(durationText(minutes: mins))
+                                .font(.system(size: 11, weight: .medium)).monospacedDigit()
+                            Spacer()
+                            Text(mins >= goal ? "Goal met" : "of \(settings.dailyGoal)h")
+                                .font(.system(size: 11))
+                                .foregroundStyle(mins >= goal ? Color.good : Color.secondaryText)
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 6) {
+                if timer.isActive {
+                    Button { timer.reset() } label: {
+                        Image(systemName: "stop.fill").font(.system(size: 11))
+                            .frame(width: 28, height: 28)
+                            .background(Circle().fill(Color.primary.opacity(0.08)))
+                    }
+                    .buttonStyle(.plainHit)
+                    .help("Stop and save session")
+                    .accessibilityLabel("Stop")
+                }
+
+                Button {
+                    if timer.isActive && timer.isOnBreak && !timer.currentLabel.isEmpty {
+                        timer.switchTo(timer.currentLabel)
+                    } else if timer.isRunning {
+                        timer.pause()
+                    } else if timer.isActive {
+                        timer.start()
+                    } else {
+                        timer.startFocus()
+                    }
+                } label: {
+                    let returning = timer.isActive && timer.isOnBreak && !timer.currentLabel.isEmpty
+                    Label(returning ? "Back" : timer.isRunning ? "Pause" : timer.isActive ? "Resume" : "Start",
+                          systemImage: returning ? "arrow.uturn.backward" : timer.isRunning ? "pause.fill" : "play.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 28)
+                        .background(Capsule().fill(accent))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plainHit)
+
+                if timer.isActive && !timer.isOnBreak {
+                    Button { timer.startManualBreak(minutes: 0) } label: {
+                        Image(systemName: "cup.and.saucer").font(.system(size: 11))
+                            .frame(width: 28, height: 28)
+                            .background(Circle().fill(Color.primary.opacity(0.08)))
+                    }
+                    .buttonStyle(.plainHit)
+                    .help("Take a break")
+                    .accessibilityLabel("Take a break")
+                }
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(timer.isActive ? accent.opacity(0.09) : Color.primary.opacity(0.05))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(timer.isActive ? accent.opacity(0.18) : Color.primary.opacity(0.06), lineWidth: 0.5)
+        )
     }
 }
 

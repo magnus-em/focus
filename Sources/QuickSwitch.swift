@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import SwiftUI
+import UserNotifications
 import FocusCore
 
 /// Every way to change what the timer is tracking without opening the
@@ -29,6 +30,7 @@ final class QuickSwitch {
     var openGallery: ((String, Bool) -> Void)?
     private static let testPanel = AwayPanel()
     var openDashboard: (() -> Void)?
+    var openSection: ((DashboardDestination) -> Void)?
 
     /// Right-hand keys for categories, in `settings.tags` order.
     static let categoryKeys: [(key: Character, code: Int)] = [
@@ -169,7 +171,8 @@ final class QuickSwitch {
         case "toggle": toggle()
         case "switcher": showSwitcher()
         case "recall": openRecall?()
-        case "prep", "leetcode": openPrep?()
+        case "prep", "leetcode":
+            if let openSection { openSection(.prep) } else { openPrep?() }
         case "attempt": MainActor.assumeIsolated { toggleAttempt() }
         case "insights":
             Task { @MainActor in
@@ -177,7 +180,7 @@ final class QuickSwitch {
                 if param("bundle") != nil { _ = await store.writeBundle(); return }
                 if param("reload") != nil { store.reloadReports(); return }
                 if param("write") != nil { await store.write(reason: "url") }
-                InsightsWindowController.shared.open()
+                if let openSection { openSection(.insights) } else { InsightsWindowController.shared.open() }
             }
         case "reader":
             let remove = param("remove"), importFrom = param("import"), refetch = param("refetch")
@@ -185,9 +188,17 @@ final class QuickSwitch {
                 if let remove { ReaderStore.shared.remove(url: remove) }
                 else if let refetch { ReaderStore.shared.refetch(url: refetch) }
                 else if importFrom == "readwise" { ReaderStore.shared.importFromReadwise() }
+                else if let openSection { openSection(.reader) }
                 else { ReaderWindowController.shared.open() }
             }
-        case "coach": Task { @MainActor in CoachChatWindow.shared.open() }
+        case "coach":
+            Task { @MainActor in
+                if let openSection { openSection(.ask) } else { CoachChatWindow.shared.open() }
+            }
+        case "settings":
+            Task { @MainActor in openSection?(.settings) }
+        case "notes":
+            Task { @MainActor in openSection?(.notes) }
         case "coach-day":
             // focus://coach-day?date=2026-10-15 writes (or rewrites) that day's record now.
             let f = DateFormatter()
@@ -365,16 +376,35 @@ private struct SwitcherView: View {
         if quick.isActive, !quick.isOnBreak {
             out.append(Item(title: "Wrong?", detail: "what's in front is…", color: nil, icon: "questionmark.circle", hint: "⌃⌥⌘'") {})
         }
-        out.append(Item(title: "Dashboard", color: nil, icon: "rectangle.grid.2x2") { quick.openDashboard?() })
-        out.append(Item(title: "Interview Prep", detail: "SWE · Quant · ML", color: nil, icon: "chevron.left.forwardslash.chevron.right") { quick.openPrep?() })
-        out.append(Item(title: "Insights", detail: "goals & focus stretches", color: nil, icon: "flag", hint: "⌃⌥⌘G") {
-            Task { @MainActor in InsightsWindowController.shared.open() }
+        out.append(Item(title: "Today", detail: "Focus window", color: nil, icon: "calendar.day.timeline.left") {
+            if let open = quick.openSection { open(.day) } else { quick.openDashboard?() }
+        })
+        out.append(Item(title: "Week", detail: "7-day review", color: nil, icon: "calendar") {
+            if let open = quick.openSection { open(.week) } else { quick.openDashboard?() }
+        })
+        out.append(Item(title: "Interview Prep", detail: "SWE · Quant · ML", color: nil, icon: "chevron.left.forwardslash.chevron.right") {
+            if let open = quick.openSection { open(.prep) } else { quick.openPrep?() }
+        })
+        out.append(Item(title: "Insights", detail: "goals & focus stretches", color: nil, icon: "chart.line.uptrend.xyaxis", hint: "⌃⌥⌘G") {
+            Task { @MainActor in
+                if let open = quick.openSection { open(.insights) } else { InsightsWindowController.shared.open() }
+            }
         })
         out.append(Item(title: "Ask Focus", color: nil, icon: "bubble.left.and.text.bubble.right") {
-            Task { @MainActor in CoachChatWindow.shared.open() }
+            Task { @MainActor in
+                if let open = quick.openSection { open(.ask) } else { CoachChatWindow.shared.open() }
+            }
         })
-        out.append(Item(title: "Reading list", color: nil, icon: "book") {
-            Task { @MainActor in ReaderWindowController.shared.open() }
+        out.append(Item(title: "Reading List", color: nil, icon: "book") {
+            Task { @MainActor in
+                if let open = quick.openSection { open(.reader) } else { ReaderWindowController.shared.open() }
+            }
+        })
+        out.append(Item(title: "Notes", detail: "scratchpad", color: nil, icon: "square.and.pencil") {
+            Task { @MainActor in quick.openSection?(.notes) }
+        })
+        out.append(Item(title: "Settings", color: nil, icon: "gearshape") {
+            Task { @MainActor in quick.openSection?(.settings) }
         })
         out.append(Item(title: "Math Sprint", detail: "mental arithmetic", color: nil, icon: "plus.forwardslash.minus") { quick.openZetamac?() })
         out.append(Item(title: "Recall", color: nil, icon: "brain.head.profile", hint: "⌃⌥⌘;") { quick.openRecall?() })
@@ -505,7 +535,112 @@ private extension Array {
 }
 
 final class FocusAppDelegate: NSObject, NSApplicationDelegate {
+    static var onReopen: (() -> Void)?
+    static var onOpenSection: ((DashboardDestination) -> Void)?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        installMainMenu()
+        // SwiftUI's MenuBarExtra-only scene may populate the default menu on the next turn.
+        DispatchQueue.main.async { [weak self] in self?.installMainMenu() }
+        // Clear any lingering notifications from the removed Adderall check-in module.
+        UNUserNotificationCenter.current().getPendingNotificationRequests { requests in
+            let stale = requests.map(\.identifier).filter { $0.hasPrefix("adderall-checkin-") }
+            if !stale.isEmpty { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: stale) }
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        let mainOpen = sender.windows.contains { $0.frameAutosaveName == "FocusMainWindow" && $0.isVisible && !$0.isMiniaturized }
+        if !flag || !mainOpen { Self.onReopen?() }
+        return true
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls { QuickSwitch.shared?.handle(url: url) }
     }
+
+    private func installMainMenu() {
+        let mainMenu = NSApp.mainMenu ?? NSMenu()
+        if mainMenu.items.isEmpty {
+            let appItem = NSMenuItem()
+            let appMenu = NSMenu(title: "Focus")
+            appMenu.addItem(withTitle: "Open Focus", action: #selector(menuOpenMain), keyEquivalent: "0")
+                .target = self
+            appMenu.addItem(withTitle: "Settings…", action: #selector(menuOpenSettings), keyEquivalent: ",")
+                .target = self
+            appMenu.addItem(.separator())
+            appMenu.addItem(withTitle: "Hide Focus", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+            appMenu.addItem(withTitle: "Quit Focus", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+            appItem.submenu = appMenu
+            mainMenu.addItem(appItem)
+
+            let editItem = NSMenuItem()
+            let editMenu = NSMenu(title: "Edit")
+            editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+            editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+            editMenu.addItem(.separator())
+            editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+            editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+            editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+            editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+            editItem.submenu = editMenu
+            mainMenu.addItem(editItem)
+        }
+
+        if let appMenu = mainMenu.items.first?.submenu,
+           appMenu.item(withTitle: "Settings…") == nil {
+            let openItem = NSMenuItem(title: "Open Focus", action: #selector(menuOpenMain), keyEquivalent: "0")
+            openItem.target = self
+            let settingsItem = NSMenuItem(title: "Settings…", action: #selector(menuOpenSettings), keyEquivalent: ",")
+            settingsItem.target = self
+            let insertAt = min(1, appMenu.items.count)
+            appMenu.insertItem(NSMenuItem.separator(), at: insertAt)
+            appMenu.insertItem(settingsItem, at: insertAt)
+            appMenu.insertItem(openItem, at: insertAt)
+        }
+
+        if mainMenu.item(withTitle: "Navigate") == nil {
+            let navItem = NSMenuItem(title: "Navigate", action: nil, keyEquivalent: "")
+            let navMenu = NSMenu(title: "Navigate")
+            let pairs: [(String, Selector, String)] = [
+                ("Today", #selector(menuNavDay), "1"),
+                ("Week", #selector(menuNavWeek), "2"),
+                ("Interview Prep", #selector(menuNavPrep), "3"),
+                ("Insights", #selector(menuNavInsights), "4"),
+                ("Ask Focus", #selector(menuNavAsk), "5"),
+                ("Reading List", #selector(menuNavReader), "6"),
+                ("Notes", #selector(menuNavNotes), "7"),
+            ]
+            for (title, sel, key) in pairs {
+                let item = NSMenuItem(title: title, action: sel, keyEquivalent: key)
+                item.target = self
+                navMenu.addItem(item)
+            }
+            navItem.submenu = navMenu
+            mainMenu.addItem(navItem)
+        }
+
+        if mainMenu.item(withTitle: "Window") == nil {
+            let winItem = NSMenuItem(title: "Window", action: nil, keyEquivalent: "")
+            let winMenu = NSMenu(title: "Window")
+            winMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+            winMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+            winItem.submenu = winMenu
+            mainMenu.addItem(winItem)
+            NSApp.windowsMenu = winMenu
+        }
+
+        NSApp.mainMenu = mainMenu
+    }
+
+    @objc private func menuOpenMain() { Self.onReopen?() }
+    @objc private func menuOpenSettings() { Self.onOpenSection?(.settings) }
+    @objc private func menuNavDay() { Self.onOpenSection?(.day) }
+    @objc private func menuNavWeek() { Self.onOpenSection?(.week) }
+    @objc private func menuNavPrep() { Self.onOpenSection?(.prep) }
+    @objc private func menuNavInsights() { Self.onOpenSection?(.insights) }
+    @objc private func menuNavAsk() { Self.onOpenSection?(.ask) }
+    @objc private func menuNavReader() { Self.onOpenSection?(.reader) }
+    @objc private func menuNavNotes() { Self.onOpenSection?(.notes) }
 }

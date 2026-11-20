@@ -245,7 +245,8 @@ final class RecallStore: ObservableObject {
 
     /// Oldest first, ending with the current week.
     func weeks(_ n: Int, sessionStore: SessionStore) -> [RecallWeek] {
-        let cal = HealthStore.calendar
+        var cal = Calendar.current
+        cal.firstWeekday = 2
         let thisWeek = cal.dateInterval(of: .weekOfYear, for: Date())?.start ?? cal.startOfDay(for: Date())
         return (0..<n).reversed().compactMap { back in
             guard let start = cal.date(byAdding: .weekOfYear, value: -back, to: thisWeek),

@@ -314,7 +314,13 @@ struct SettingsView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(Color.secondaryText)
                 Spacer()
-                Button("Open reading list") { ReaderWindowController.shared.open() }
+                Button("Open reading list") {
+                    if let openSection = QuickSwitch.shared?.openSection {
+                        openSection(.reader)
+                    } else {
+                        ReaderWindowController.shared.open()
+                    }
+                }
                     .controlSize(.small)
             }
             Text("The block page's \u{201C}Save for later\u{201D}, the extension's toolbar button, right-click \u{2192} Save to reading list and \u{2325}R save the page into Focus's own reading list.")
