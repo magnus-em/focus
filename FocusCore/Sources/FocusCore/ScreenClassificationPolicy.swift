@@ -367,6 +367,17 @@ public enum ScreenClassificationPolicy {
         return ["chatgpt", "claude", "codex"].contains { app.contains($0) }
     }
 
+    /// A coding-interview problem in an editor or assistant chat: the usual algorithm marks,
+    /// or a problem statement ("Return the smallest r such that…", "Return an order…").
+    public static func showsInterviewProblem(app: String, title: String, text: String) -> Bool {
+        guard isCodeEditor(app: app) || isAssistantApp(app) else { return false }
+        if showsCodingProblem(title: title, text: text) { return true }
+        let content = normalized(String(text.prefix(2400)))
+        return content.range(of: #"\breturn (?:the|an?) (?:smallest|largest|minimum|maximum|min|max|number|length|size|count|shortest|longest|order|index|indices|sum|cheapest|fewest|most|least)\b"#,
+                             options: .regularExpression) != nil
+            || content.range(of: #"\b(?:bisect|heappush|heappop|deque)\b"#, options: .regularExpression) != nil
+    }
+
     private static func showsCodingProblem(title: String, text: String) -> Bool {
         let content = normalized(String(title.prefix(240)) + "\n" + String(text.prefix(2400)))
         // No "interview": ChatGPT's recents ("Review recent interview prep…") sit beside every chat.

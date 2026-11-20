@@ -136,9 +136,16 @@ final class ScreenWatcher: ObservableObject {
     /// OCR sometimes drops a space in a chat's title ("Activitycategory
     /// naming"), splitting one chat into two windows; the spaced spelling wins.
     private var chatTitles: [String: String] = [:]
+    /// Windows that last showed a coding-interview problem (an editor or chat).
+    private(set) var codingProblemWindows: [String: Date] = [:]
 
     private func canonicalChatTitle(_ t: String, bundle: String) -> String {
         let key = bundle + "|" + t.lowercased().filter { !$0.isWhitespace }
+        // 11/19: the title's dropdown chevron OCR'd as "v g'", "v Д", "vg", "v kg"…, one chat as six windows.
+        if chatTitles[key] == nil, let known = chatTitles.values.first(where: { known in
+            known.count >= 6 && t.hasPrefix(known)
+                && t.dropFirst(known.count).range(of: #"^\s*[Vv⌄]\s?\S{0,2}'?$"#, options: .regularExpression) != nil
+        }) { return known }
         let spaces = { (x: String) in x.filter(\.isWhitespace).count }
         if let known = chatTitles[key], spaces(known) >= spaces(t) { return known }
         if chatTitles.count > 300 { chatTitles.removeAll() }
@@ -561,6 +568,9 @@ final class ScreenWatcher: ObservableObject {
             idleSeconds: idle, privacy: privacy, evidenceImageID: imageID, text: read.fullText), token: journalToken)
         let course = courseReading(app: appName, bundle: bundle, title: title, url: privacy == .incognito ? nil : url,
                                    category: labelUncertain ? nil : category, at: now)
+        if ScreenClassificationPolicy.showsInterviewProblem(app: appName, title: title, text: text) {
+            codingProblemWindows[Self.memoryKey(bundle: bundle, title: title)] = now
+        }
         record(ScreenSample(date: now, app: appName, bundleID: bundle, title: title,
                             summary: summary, category: category, active: PresenceMonitor.idleSeconds < 90,
                             learned: learned, source: source, reason: labelReason, uncertain: labelUncertain,
@@ -980,7 +990,7 @@ final class ScreenWatcher: ObservableObject {
             .map { $0.replacingOccurrences(of: #"\s+[VvY⌄]$"#, with: "", options: .regularExpression)
                 .trimmingCharacters(in: CharacterSet(charactersIn: " v⌄›>•")) }
             // Text scrolled under the translucent bar reads as sentences; titles don't.
-            .filter { (6...60).contains($0.count) && !$0.contains(". ") && !$0.hasSuffix(".") }
+            .filter { (6...60).contains($0.count) && !$0.contains(". ") && !$0.hasSuffix(".") && !Self.isToolbarLine($0) }
             .max { $0.count < $1.count }
         let fullLines = (request.results ?? []).compactMap { observation -> ScreenTextLayout.Line? in
             guard let text = observation.topCandidates(1).first?.string else { return nil }
@@ -989,6 +999,11 @@ final class ScreenWatcher: ObservableObject {
         }
         let fullText = ScreenTextLayout.ordered(fullLines).joined(separator: "\n")
         return (String(lines.joined(separator: "\n").prefix(2500)), fullText, header)
+    }
+
+    /// 11/19: Claude's toolbar ("≔4 Share") was the chat's title for 26 min.
+    nonisolated private static func isToolbarLine(_ line: String) -> Bool {
+        line.range(of: #"(?i)\bshare$"#, options: .regularExpression) != nil
     }
 
     nonisolated private static func chromeFraction(_ shot: Shot, bundle: String?) -> CGFloat {
@@ -1689,6 +1704,8 @@ final class ScreenCoach {
         let trusted: Bool
         let projectAdmin: Bool
         let inChat: Bool
+        /// Every window of the run showed a coding-interview problem.
+        let codingProblem: Bool
     }
 
     /// The model labeled the window, or you did earlier: your own label needs
@@ -1724,6 +1741,7 @@ final class ScreenCoach {
         var allLearned = true
         var allProjectAdmin = c == "Admin"
         var allChat = true
+        var allProblem = true
         var newer = last.date
         for s in samples.reversed() {
             if newer.timeIntervalSince(s.date) > 60 { break }
@@ -1737,6 +1755,7 @@ final class ScreenCoach {
                 allLearned = allLearned && s.learned
                 allProjectAdmin = allProjectAdmin && s.source == "rule"
                 allChat = allChat && ScreenWatcher.chatApps.contains(s.bundleID)
+                allProblem = allProblem && watcher.codingProblemWindows[s.memoryKey].map { s.date.timeIntervalSince($0) < 30 * 60 } == true
             } else {
                 missStreak += 1
                 if missStreak >= 2 { total -= 2; break }
@@ -1758,7 +1777,8 @@ final class ScreenCoach {
         // (10/13: accepting Math taught this Claude chat "Math").
         let keys = Set(keyCounts.filter { $0.value >= 2 && Double($0.value) >= Double(hits) * 0.25 }.keys)
         return Run(category: c, start: start, keys: keys, summary: last.summary,
-                   trusted: allLearned, projectAdmin: allProjectAdmin, inChat: allChat)
+                   trusted: allLearned, projectAdmin: allProjectAdmin, inChat: allChat,
+                   codingProblem: allProblem)
     }
 
     /// Plain-language reason no card fired, from the recent snapshots.
@@ -1850,6 +1870,11 @@ final class ScreenCoach {
         // 10/23: a ChatGPT chat on C++ syntax ("Find a faster approach") was SWE mid-LeetCode.
         if running == FocusCategories.leetCode, run.category == "SWE", run.inChat {
             return say("Coding help in a chat is part of LeetCode practice")
+        }
+        // 11/19 prep sprint: mock interview problems in VS Code (mock4.py, heaters.py, dij.py) and the
+        // interview-prep chat flipped LeetCode → SWE four times (one undone), splitting one practice day.
+        if running == FocusCategories.leetCode, run.category == "SWE", run.codingProblem {
+            return say("An interview problem in an editor or chat is LeetCode practice")
         }
         if Self.endsBreak(running: running, category: run.category), settings.screenAutoSwitch {
             say("Back from your break: switched to \(run.category)")

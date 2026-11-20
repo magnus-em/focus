@@ -74,4 +74,18 @@ final class LeetCodeCategoryTests: XCTestCase {
         XCTAssertEqual(summary.new, 1)
         XCTAssertEqual(summary.redo, 1)
     }
+
+    // 11/19: mock interview files and the prep chat flipped a LeetCode block to SWE four times.
+    func testInterviewProblemInEditorOrChat() {
+        XCTAssertTrue(ScreenClassificationPolicy.showsInterviewProblem(app: "Code", title: "heaters.py — Desktop",
+            text: "# Return the smallest r such that every sensor is within r of at least one base station.\ndef min_broadcast_radius("))
+        XCTAssertTrue(ScreenClassificationPolicy.showsInterviewProblem(app: "Code", title: "mock4.py — Desktop",
+            text: "# Return an order in which to start every service,\ndef boot_order(n: int, deps: list[list[int]]) -> list[int]:"))
+        XCTAssertTrue(ScreenClassificationPolicy.showsInterviewProblem(app: "Claude", title: "Anduril SWE interview prep",
+            text: "Here's the binary-search version\nfrom bisect import bisect_left"))
+        XCTAssertFalse(ScreenClassificationPolicy.showsInterviewProblem(app: "Claude", title: "Anduril SWE interview prep",
+            text: "local variables live on the stack, mapped to physical addresses by the operating system"))
+        XCTAssertFalse(ScreenClassificationPolicy.showsInterviewProblem(app: "Google Chrome", title: "heapq docs",
+            text: "heappush(heap, item)"))
+    }
 }
