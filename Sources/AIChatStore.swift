@@ -74,7 +74,8 @@ final class AIChatStore: ObservableObject {
     }
 
     private func tick() {
-        trusted = AXIsProcessTrusted()
+        let isTrusted = AXIsProcessTrusted()
+        if isTrusted != trusted { trusted = isTrusted }
         guard enabled, settings?.screenWatch == true, trusted, !reading, !PresenceMonitor.shared.isAway,
               PresenceMonitor.idleSeconds < 120,
               let app = NSWorkspace.shared.frontmostApplication, let bundle = app.bundleIdentifier,

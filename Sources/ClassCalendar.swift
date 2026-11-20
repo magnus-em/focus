@@ -66,18 +66,31 @@ final class ClassCalendar: ObservableObject {
             : "\(today.count) class\(today.count == 1 ? "" : "es") today: " + today.map { $0.title ?? "" }.joined(separator: ", ")
     }
 
+    /// Classes (and exams) across a multi-day range in a single EventKit query, keyed by start of day.
+    func classes(from start: Date, to end: Date) -> [Date: [(title: String, start: Date, end: Date)]] {
+        guard authorized, end > start else { return [:] }
+        let cal = Calendar.current
+        let events = store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
+        var seen: [Date: Set<String>] = [:]
+        var out: [Date: [(title: String, start: Date, end: Date)]] = [:]
+        for e in events where Self.isClass(e) {
+            guard let s = e.startDate, let en = e.endDate else { continue }
+            let day = cal.startOfDay(for: s)
+            let title = e.title ?? ""
+            if seen[day, default: []].insert("\(title)|\(s.timeIntervalSince1970)").inserted {
+                out[day, default: []].append((title: title, start: s, end: en))
+            }
+        }
+        for key in out.keys { out[key]?.sort { $0.start < $1.start } }
+        return out
+    }
+
     /// Classes (and exams) on any day, one per title and start.
     func classes(on day: Date) -> [(title: String, start: Date, end: Date)] {
         guard authorized else { return [] }
         let cal = Calendar.current
         let start = cal.startOfDay(for: day)
-        let events = store.events(matching: store.predicateForEvents(
-            withStart: start, end: cal.date(byAdding: .day, value: 1, to: start)!, calendars: nil))
-        var seen = Set<String>()
-        return events.filter(Self.isClass)
-            .map { (title: $0.title ?? "", start: $0.startDate!, end: $0.endDate!) }
-            .filter { seen.insert("\($0.title)|\($0.start.timeIntervalSince1970)").inserted }
-            .sorted { $0.start < $1.start }
+        return classes(from: start, to: cal.date(byAdding: .day, value: 1, to: start)!)[start] ?? []
     }
 
     /// Exams that took place on `day` (for the morning-after debrief).

@@ -61,7 +61,22 @@ struct CoachChatView: View {
             }
             Divider()
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("Ask about your days, or say \u{201C}quiz me\u{201D}", text: $input, axis: .vertical)
+                if !turns.isEmpty {
+                    Button {
+                        turns.removeAll()
+                        error = nil
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 12, weight: .medium))
+                            .iconTarget(28, height: 28)
+                    }
+                    .buttonStyle(.plainHit)
+                    .foregroundStyle(Color.secondaryText)
+                    .disabled(busy)
+                    .help("Start a fresh conversation")
+                    .accessibilityLabel("New chat")
+                }
+                TextField("Ask about your days, prep, or say \u{201C}quiz me\u{201D}", text: $input, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .lineLimit(1...5)
@@ -93,7 +108,7 @@ struct CoachChatView: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
             }
-            ForEach(CoachChat.suggestions, id: \.self) { s in
+            ForEach(CoachChat.suggestions + ["How is my interview prep going across SWE, Quant, and ML?"], id: \.self) { s in
                 Button(s) { send(s) }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -121,7 +136,7 @@ struct CoachChatView: View {
         guard !q.isEmpty, !busy else { return }
         guard let client = Coach.client else {
             error = coachEnabled ? "No xAI key in the Keychain (service \(XAIKey.service))."
-                : "Turn on cloud AI first (above, or Settings → AI)."
+                : "Turn on cloud AI first (above, or Settings → Tracking → Cloud AI)."
             return
         }
         let history = turns
@@ -132,7 +147,10 @@ struct CoachChatView: View {
         Task { @MainActor in
             defer { busy = false }
             let worker = CoachDayWorker.shared
-            let prompt = CoachChat.prompt(records: worker.recentRecords(days: 7), today: await worker.todayEvidence(),
+            let evidence = [await worker.todayEvidence(), Self.prepContext()]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+            let prompt = CoachChat.prompt(records: worker.recentRecords(days: 7),
+                                          today: evidence.isEmpty ? nil : evidence,
                                           history: history, question: q)
             let model = XAIClient.Model.strong
             let estimate = XAIClient.estimateUSD(model: model, text: CoachChat.system + prompt, images: 0,
@@ -149,5 +167,39 @@ struct CoachChatView: View {
                 self.error = CoachDayWorker.describe(error)
             }
         }
+    }
+
+    private static func prepContext() -> String? {
+        guard let prep = PrepStore.shared else { return nil }
+        let now = Date()
+        let today = prep.todayTrackMinutes(now: now)
+        let week = prep.weeklyTrackMinutes(now: now)
+        let weekStart = Calendar.current.date(byAdding: .day, value: -6, to: Calendar.current.startOfDay(for: now)) ?? .distantPast
+        let w = PrepAnalytics.window(prep.reps.filter { $0.date >= weekStart })
+        let failures = PrepAnalytics.failureModes(prep.reps, days: 30, now: now).prefix(3)
+        let due = prep.dueQueue.prefix(5).compactMap { state -> String? in
+            guard let item = prep.item(for: state.itemID) else { return nil }
+            return "\(item.title) [\(item.track.rawValue)]"
+        }
+        let fmtTracks: ([ProblemDomain: Double]) -> String = { m in
+            ProblemDomain.allCases.map { "\($0.rawValue) \(PrepClock.minutesLabel(m[$0, default: 0]))" }.joined(separator: ", ")
+        }
+        var lines = [
+            "INTERVIEW PREP HUB (goal \(prep.state.config.dailyMinMinutes)–\(prep.state.config.dailyTargetMinutes)m/day):",
+            "- Today: \(PrepClock.minutesLabel(today.values.reduce(0, +))) (\(fmtTracks(today)))",
+            "- Last 7 days: \(PrepClock.minutesLabel(week.values.reduce(0, +))) (\(fmtTracks(week))); \(w.ratedReps) rated reps"
+                + (w.readyShare.map { ", \(Int(($0 * 100).rounded()))% interview-ready" } ?? ""),
+        ]
+        if let u = prep.state.config.upcomingInterview {
+            let trackName = u.track?.rawValue ?? "All tracks"
+            lines.append("- Upcoming interview: \(u.title) (\(trackName)) on \(u.date.formatted(date: .abbreviated, time: .omitted))")
+        }
+        if !due.isEmpty {
+            lines.append("- Due cold redos (\(prep.dueQueue.count)): " + due.joined(separator: "; "))
+        }
+        if !failures.isEmpty {
+            lines.append("- Top failure modes (30d): " + failures.map { "\($0.mode.rawValue) (\($0.count)×)" }.joined(separator: ", "))
+        }
+        return lines.joined(separator: "\n")
     }
 }

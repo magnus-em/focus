@@ -90,14 +90,24 @@ class SessionStore: ObservableObject {
             }
         }
         sessions = stored.map { $0.asValue }
-        overlaps = TimeIntegrity.overlaps(in: sessions, from: now.addingTimeInterval(-7 * 86400), to: now)
+        let nextOverlaps = TimeIntegrity.overlaps(in: sessions, from: now.addingTimeInterval(-7 * 86400), to: now)
+        let sameOverlaps = nextOverlaps.count == overlaps.count && zip(nextOverlaps, overlaps).allSatisfy {
+            $0.first.id == $1.first.id && $0.second.id == $1.second.id && $0.start == $1.start && $0.end == $1.end
+        }
+        if !sameOverlaps { overlaps = nextOverlaps }
         if !overlaps.isEmpty { scheduleAutoResolve() }
         if now.timeIntervalSince(diskCheckedAt) > 60 {
             diskCheckedAt = now
-            let free = (try? URL(fileURLWithPath: NSHomeDirectory())
-                .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
-                .volumeAvailableCapacityForImportantUsage
-            lowDiskGB = free.map { Double($0) / 1e9 }.flatMap { $0 < 5 ? $0 : nil }
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let free = (try? URL(fileURLWithPath: NSHomeDirectory())
+                    .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+                    .volumeAvailableCapacityForImportantUsage
+                let nextLow = free.map { Double($0) / 1e9 }.flatMap { $0 < 5 ? $0 : nil }
+                DispatchQueue.main.async {
+                    guard let self, self.lowDiskGB != nextLow else { return }
+                    self.lowDiskGB = nextLow
+                }
+            }
         }
     }
 

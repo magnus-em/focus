@@ -11,10 +11,20 @@ struct HealthView: View {
     @State private var justLogged: UUID?
     @State private var showBackdate = false
     @State private var backdate = Date()
+    @State private var cachedWeeks: [HealthWeek] = []
 
     private let accent = Color(red: 0.62, green: 0.48, blue: 0.95)
 
-    private var weeks: [HealthWeek] { store.weeks(tracker, count: 12, sessionStore: sessionStore) }
+    private var weeks: [HealthWeek] { cachedWeeks }
+
+    private var weeksCacheKey: String {
+        let ev = store.events(tracker)
+        return "\(tracker.rawValue)|\(ev.count)|\(ev.first?.id.uuidString ?? "")|\(sessionStore.sessions.count)"
+    }
+
+    private func refreshWeeks() {
+        cachedWeeks = store.weeks(tracker, count: 12, sessionStore: sessionStore)
+    }
 
     var body: some View {
         ScrollView {
@@ -45,7 +55,11 @@ struct HealthView: View {
             .padding(.vertical, 14)
             .padding(.horizontal, 18)
         }
-        .onAppear { store.refresh() }
+        .onAppear {
+            store.refresh()
+            refreshWeeks()
+        }
+        .onChange(of: weeksCacheKey) { _, _ in refreshWeeks() }
     }
 
     // MARK: - Log

@@ -42,7 +42,7 @@ public enum LogCorrection {
         if s == "now" { return now }
         if s.hasPrefix("-"), let minutes = Double(s.dropFirst()) { return now.addingTimeInterval(-minutes * 60) }
         let meridiem = ["am", "pm"].first { s.hasSuffix($0) }
-        if let meridiem { s = String(s.dropLast(2)).trimmingCharacters(in: .whitespaces) }
+        if meridiem != nil { s = String(s.dropLast(2)).trimmingCharacters(in: .whitespaces) }
         let parts = s.split(separator: ":")
         guard (1...2).contains(parts.count), let h = Int(parts[0]), (0...23).contains(h) else { return nil }
         let m = parts.count == 2 ? Int(parts[1]) : 0

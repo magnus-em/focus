@@ -10,7 +10,7 @@ import FocusCore
 @MainActor
 final class InsightsStore: ObservableObject {
     static let shared = InsightsStore()
-    static let budgetKey = "insightsDailyCapUSD"
+    nonisolated static let budgetKey = "insightsDailyCapUSD"
 
     @Published var days = 7 { didSet { refresh() } }
     @Published var endDay = Calendar.current.startOfDay(for: Date()) { didSet { refresh() } }

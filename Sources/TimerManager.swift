@@ -17,9 +17,10 @@ class TimerManager: ObservableObject {
     var timeRemaining: TimeInterval {
         get { remaining }
         set {
-            objectWillChange.send()
-            clock.objectWillChange.send()
+            guard newValue != remaining else { return }
             remaining = newValue
+            clock.objectWillChange.send()
+            objectWillChange.send()
         }
     }
     @Published var totalTime: TimeInterval
@@ -49,6 +50,8 @@ class TimerManager: ObservableObject {
     private var settingsSubscriptions = Set<AnyCancellable>()
     private let completionPanel = CompletionPanel()
     private var tickCount = 0
+    private var lastClockSecond = -1
+    private var lastClockText = ""
     private static let legacyCheckpointKey = "timerCheckpoint"
 
     var sessionStore: SessionStore?
@@ -354,24 +357,31 @@ class TimerManager: ObservableObject {
     private func mirror() {
         let now = Date()
         if let b = core.block {
-            currentPhase = b.isBreak ? .shortBreak : .work
+            let nextPhase: Phase = b.isBreak ? .shortBreak : .work
+            if currentPhase != nextPhase { currentPhase = nextPhase }
             if currentLabel != b.label { currentLabel = b.label }
-            currentBreakKinds = b.breakKinds
-            totalTime = b.totalTime
-            timeRemaining = max(0, b.remaining(at: now))
+            if currentBreakKinds != b.breakKinds { currentBreakKinds = b.breakKinds }
+            if totalTime != b.totalTime { totalTime = b.totalTime }
+            let nextRemaining = max(0, b.remaining(at: now))
+            if remaining != nextRemaining {
+                remaining = nextRemaining
+                clock.objectWillChange.send()
+            }
             if sessionStartTime != b.start { sessionStartTime = b.start }
-            isRunning = b.isRunning
+            if isRunning != b.isRunning { isRunning = b.isRunning }
         } else {
             let wasActive = sessionStartTime != nil
-            currentPhase = .work
-            currentBreakKinds = []
+            if currentPhase != .work { currentPhase = .work }
+            if !currentBreakKinds.isEmpty { currentBreakKinds = [] }
             if sessionStartTime != nil { sessionStartTime = nil }
-            isRunning = false
+            if isRunning { isRunning = false }
             if wasActive { setIdleTime() }
         }
         if pauseStartedAt != nil && (isRunning || core.block == nil || currentPhase != .work) { cancelPauseGrace() }
         if isRunning, timer == nil {
             tickCount = 0
+            lastClockSecond = -1
+            lastClockText = ""
             timer = Timer.publish(every: 0.5, on: .main, in: .common)
                 .autoconnect()
                 .sink { [weak self] _ in self?.tick() }
@@ -435,9 +445,17 @@ class TimerManager: ObservableObject {
             countdownFinished()
         }
         guard let b = core.block else { return }
-        clock.objectWillChange.send()
         if totalTime != b.totalTime { totalTime = b.totalTime }
         remaining = max(0, b.remaining(at: now))
+        // Timer fires at 2 Hz for low-drift countdown rollover, but views only
+        // display whole seconds; suppress duplicate redraws within the same second.
+        let sec = Int(now.timeIntervalSince1970)
+        let text = timeString
+        if sec != lastClockSecond || text != lastClockText {
+            lastClockSecond = sec
+            lastClockText = text
+            clock.objectWillChange.send()
+        }
         tickCount += 1
         // Live day totals elsewhere read the running block; refreshing them
         // every 30s is plenty.

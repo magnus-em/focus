@@ -20,20 +20,44 @@ final class WeekStoryModel: ObservableObject {
     private var task: Task<Void, Never>?
     private var key = ""
 
-    private typealias Input = (Date, [DayStory.Tracked], CoachDay.Record?, [DayStory.CalendarEvent], [DayStory.Screen], [DayStory.Note])
-
     func refresh(endDay: Date, sessions: [WorkSession], live: Set<UUID>, focus: Set<String>, categories: Set<String>) {
         let cal = Calendar.current
         let dates = (0..<28).reversed().compactMap { cal.date(byAdding: .day, value: -$0, to: cal.startOfDay(for: endDay)) }
+        guard let rangeStart = dates.first, let lastDay = dates.last,
+              let rangeEnd = cal.date(byAdding: .day, value: 1, to: lastDay) else { return }
         let newKey = "\(endDay.timeIntervalSince1970)|\(sessions.count)|\(Int(Date().timeIntervalSince1970 / 300))"
         guard newKey != key else { return }
         key = newKey
         let now = Date()
         let prefixes = ClassCalendar.shared.coursePrefixes
-        let week = Self.inputs(Array(dates.suffix(7)), sessions: sessions, live: live, now: now)
-        let weekContext = CoachDayWorker.courseContext(for: Array(dates.suffix(7)))
-        let build: @Sendable ([Input], CoachCourse.Context) -> [Day] = { inputs, context in
-            inputs.map { day, tracked, record, events, screen, notes in
+        let allTracked: [DayStory.Tracked] = sessions.compactMap { s in
+            let end = s.startTime.addingTimeInterval(s.durationMinutes * 60)
+            guard s.startTime < rangeEnd, end > rangeStart else { return nil }
+            return DayStory.Tracked(start: s.startTime, end: end,
+                                    label: s.type == .work ? (s.label ?? "Focus") : "Break",
+                                    running: live.contains(s.id))
+        }
+        let eventsByDay = ClassCalendar.shared.classes(from: rangeStart, to: rangeEnd).mapValues { list in
+            list.map { DayStory.CalendarEvent(start: $0.start, end: $0.end, title: $0.title) }
+        }
+        let cachedRecords = CoachDayWorker.shared.records
+        let allSpans = ScreenWatcher.shared.spans
+        let allNotes = ScreenWatcher.shared.activityNotes
+        let ignored = Set(ScreenWatcher.userIgnored.keys)
+        let weekDates = Array(dates.suffix(7))
+        let beforeDates = Array(dates.prefix(21))
+        let weekContext = CoachDayWorker.courseContext(for: weekDates)
+        let beforeContext = CoachDayWorker.courseContext(for: beforeDates)
+
+        let build: @Sendable ([Date], CoachCourse.Context) -> [Day] = { slice, context in
+            let bgCal = Calendar.current
+            return slice.map { day in
+                let end = bgCal.date(byAdding: .day, value: 1, to: day)!
+                let tracked = allTracked.filter { $0.start < end && $0.end > day }
+                let (screen, notes) = ScreenWatcher.macScreen(spans: allSpans, notes: allNotes, ignored: ignored,
+                                                              from: day, to: min(end, now))
+                let record = cachedRecords[CoachDay.dayKey(day)] ?? CoachDayWorker.loadRecord(for: day)
+                let events = eventsByDay[day] ?? []
                 let observations = DayStoryModel.observations(for: day)
                 return Day(date: day, story: DayStory.build(day: day, now: now, tracked: tracked, record: record,
                                                             observations: observations, events: events, screen: screen,
@@ -44,34 +68,15 @@ final class WeekStoryModel: ObservableObject {
         }
         task?.cancel()
         task = Task { [weak self] in
-            let built = await Task.detached(priority: .utility) { build(week, weekContext) }.value
+            let built = await Task.detached(priority: .utility) { build(weekDates, weekContext) }.value
             guard !Task.isCancelled, let self else { return }
             self.days = built
-            let before = Self.inputs(Array(dates.prefix(21)), sessions: sessions, live: live, now: now)
-            let context = CoachDayWorker.courseContext(for: Array(dates.prefix(21)))
             let (older, records) = await Task.detached(priority: .utility) {
-                (build(before, context), Self.allRecords())
+                (build(beforeDates, beforeContext), Self.allRecords())
             }.value
             guard !Task.isCancelled else { return }
             self.earlier = older
             self.records = records
-        }
-    }
-
-    private static func inputs(_ dates: [Date], sessions: [WorkSession], live: Set<UUID>, now: Date) -> [Input] {
-        let cal = Calendar.current
-        return dates.map { day in
-            let end = cal.date(byAdding: .day, value: 1, to: day)!
-            let tracked = sessions.filter { $0.startTime < end && $0.startTime.addingTimeInterval($0.durationMinutes * 60) > day }
-                .map { DayStory.Tracked(start: $0.startTime, end: $0.startTime.addingTimeInterval($0.durationMinutes * 60),
-                                        label: $0.type == .work ? ($0.label ?? "Focus") : "Break",
-                                        running: live.contains($0.id)) }
-            CoachDayWorker.shared.load(day)
-            let events = ClassCalendar.shared.classes(on: day).map {
-                DayStory.CalendarEvent(start: $0.start, end: $0.end, title: $0.title)
-            }
-            let (screen, notes) = DayStoryModel.screen(from: day, to: min(end, now))
-            return (day, tracked, CoachDayWorker.shared.record(for: day), events, screen, notes)
         }
     }
 
@@ -96,6 +101,8 @@ struct WeekPage: View {
     let problems: [ProblemEntry]
     let focus: Set<String>
     @ObservedObject var settings: AppSettings
+    var prep: PrepStore? = nil
+    var openPrep: (() -> Void)? = nil
     let onSelectDay: (Date) -> Void
 
     @StateObject private var model = WeekStoryModel()
@@ -159,8 +166,18 @@ struct WeekPage: View {
         }
     }
 
-    private var lastLeetCode: Date? { problems.filter { $0.domain == .swe }.map(\.date).max() }
-    private var leetCodeThisWeek: Int { problems.filter { $0.domain == .swe && $0.date >= start && $0.date < end }.count }
+    private var lastLeetCode: Date? {
+        let repLast = prep?.reps.map(\.date).max()
+        let legacyLast = problems.filter { $0.domain == .swe }.map(\.date).max()
+        return [repLast, legacyLast].compactMap { $0 }.max()
+    }
+    private var prepRepsThisWeek: [PrepRep] {
+        (prep?.reps ?? []).filter { $0.date >= start && $0.date < end }
+    }
+    private var leetCodeThisWeek: Int {
+        let fromPrep = prepRepsThisWeek.count
+        return fromPrep > 0 ? fromPrep : problems.filter { $0.domain == .swe && $0.date >= start && $0.date < end }.count
+    }
 
     private var dismissed: Set<String> { Set(UserDefaults.standard.stringArray(forKey: DayStoryPage.dismissedKey) ?? []) }
 
@@ -176,6 +193,7 @@ struct WeekPage: View {
                 }
             }
             coursesCard
+            if let prep { prepWeekCard(prep) }
             examsCard
             fixesCard
         }
@@ -210,9 +228,94 @@ struct WeekPage: View {
             parts.append("Nothing on \(stale.0) since \(stale.1.formatted(.dateTime.month(.abbreviated).day())).")
         }
         if parts.count < 2, let last = lastLeetCode, leetCodeThisWeek == 0 {
-            parts.append("No LeetCode since \(last.formatted(.dateTime.month(.abbreviated).day())).")
+            parts.append("No interview prep logged since \(last.formatted(.dateTime.month(.abbreviated).day())).")
         }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    // MARK: Interview Prep (7 days)
+
+    private func prepWeekCard(_ prep: PrepStore) -> some View {
+        let isCurrentWeek = cal.isDateInToday(endDay)
+        let trackMins = prep.trackMinutes(endingOn: endDay)
+        let totalMins = trackMins.values.reduce(0, +)
+        let minWeekly = Double(prep.state.config.dailyMinMinutes * 7)
+        let targetWeekly = Double(prep.state.config.dailyTargetMinutes * 7)
+        let dueCount = isCurrentWeek ? prep.dueQueue.count : 0
+        let inboxCount = isCurrentWeek ? prep.state.pendingSync.count : 0
+        let ratedCount = prepRepsThisWeek.filter { !$0.unrated }.count
+        let weeklyGoalStr: String = {
+            func fmt(_ m: Int) -> String { m % 60 == 0 ? "\(m / 60)h" : String(format: "%.1fh", Double(m) / 60.0) }
+            return "\(fmt(prep.state.config.dailyMinMinutes * 7))–\(fmt(prep.state.config.dailyTargetMinutes * 7))"
+        }()
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                SectionTitle("Interview prep",
+                             subtitle: "SWE, Quant & ML across these 7 days · weekly goal \(weeklyGoalStr)")
+                Spacer(minLength: 8)
+                if let openPrep {
+                    Button("Open Prep Hub", action: openPrep)
+                        .buttonStyle(.plainHit)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 28) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(PrepClock.minutesLabel(totalMins))
+                        .font(.system(size: 22, weight: .semibold)).monospacedDigit()
+                        .foregroundStyle(totalMins >= minWeekly ? Color.good : .primary)
+                    Text(totalMins >= targetWeekly ? "weekly target met"
+                         : totalMins >= minWeekly ? "daily floor met · \(PrepClock.minutesLabel(targetWeekly - totalMins)) to target"
+                         : "\(PrepClock.minutesLabel(max(0, minWeekly - totalMins))) under \(weeklyGoalStr) floor")
+                        .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(prepRepsThisWeek.count)")
+                        .font(.system(size: 22, weight: .semibold)).monospacedDigit()
+                    Text(ratedCount == prepRepsThisWeek.count ? "reps logged" : "reps (\(ratedCount) rated)")
+                        .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                }
+                if isCurrentWeek && (dueCount > 0 || inboxCount > 0) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(dueCount + inboxCount)")
+                            .font(.system(size: 22, weight: .semibold)).monospacedDigit()
+                            .foregroundStyle(dueCount > 0 ? Color.attention : Color.accentColor)
+                        Text([dueCount > 0 ? "\(dueCount) due redos" : nil, inboxCount > 0 ? "\(inboxCount) to rate" : nil]
+                             .compactMap { $0 }.joined(separator: " · "))
+                            .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 16) {
+                ForEach(ProblemDomain.allCases, id: \.self) { track in
+                    let m = trackMins[track, default: 0]
+                    let reps = prepRepsThisWeek.filter { $0.track == track }.count
+                    let share = totalMins > 0 ? m / totalMins : 0
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Circle().fill(track.color).frame(width: 7, height: 7)
+                            Text(track.rawValue).font(.system(size: 12, weight: .semibold))
+                            Spacer()
+                            Text(PrepClock.minutesLabel(m)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Color.secondaryText)
+                        }
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.primary.opacity(0.07))
+                                Capsule().fill(track.color).frame(width: m > 0 ? max(4, geo.size.width * CGFloat(share)) : 0)
+                            }
+                        }
+                        .frame(height: 5)
+                        Text("\(reps) \(reps == 1 ? "rep" : "reps")").font(.system(size: 11)).foregroundStyle(Color.secondaryText)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
     }
 
     // MARK: Courses and goals
@@ -244,22 +347,17 @@ struct WeekPage: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            Divider()
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(quiet.prefix(4), id: \.label) { q in
-                    HStack(spacing: 8) {
-                        Circle().fill(CategoryGroup.shade(of: q.label)).frame(width: 6, height: 6)
-                        Text(q.last.map { "\(q.label): nothing this week, last on \($0.formatted(.dateTime.month(.abbreviated).day()))" }
-                             ?? "\(q.label): never tracked")
-                            .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+            if !quiet.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(quiet.prefix(4), id: \.label) { q in
+                        HStack(spacing: 8) {
+                            Circle().fill(CategoryGroup.shade(of: q.label)).frame(width: 6, height: 6)
+                            Text(q.last.map { "\(q.label): nothing this week, last on \($0.formatted(.dateTime.month(.abbreviated).day()))" }
+                                 ?? "\(q.label): never tracked")
+                                .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                        }
                     }
-                }
-                HStack(spacing: 8) {
-                    Circle().fill(CategoryGroup.career.color).frame(width: 6, height: 6)
-                    Text(leetCodeThisWeek > 0 ? "LeetCode: \(leetCodeThisWeek) solved this week"
-                         : lastLeetCode.map { "LeetCode: none this week, last on \($0.formatted(.dateTime.month(.abbreviated).day()))" }
-                         ?? "LeetCode: none logged yet")
-                        .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
                 }
             }
         }

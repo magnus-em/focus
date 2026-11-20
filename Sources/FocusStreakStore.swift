@@ -76,7 +76,8 @@ final class FocusStreakStore: ObservableObject {
         }
         let event = live.tick(now, kind: kind, day: day)
         if seen != reading { reading = seen }
-        focusing = kind != nil
+        let isFocusing = kind != nil
+        if isFocusing != focusing { focusing = isFocusing }
         let m = Int(live.current(at: now) / 60), b = Int(live.best(at: now, day: day) / 60)
         if m != minutes { minutes = m }
         if b != bestMinutes { bestMinutes = b }

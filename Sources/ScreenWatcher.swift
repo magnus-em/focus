@@ -10,7 +10,7 @@ import Vision
 
 /// What the frontmost window showed over a stretch of time. Device-local;
 /// Review images are retained separately in the bounded local evidence store.
-struct ScreenSpan: Codable, Equatable, Identifiable {
+struct ScreenSpan: Codable, Equatable, Identifiable, Sendable {
     var start: Date
     var end: Date
     var app: String
@@ -33,6 +33,15 @@ struct ScreenSpan: Codable, Equatable, Identifiable {
     var id: Date { start }
 }
 
+/// High-churn live capture diagnostics kept off `ScreenWatcher`'s main publisher
+/// so views observing spans or status don't re-render four times per sample.
+@MainActor
+final class ScreenInspector: ObservableObject {
+    @Published var stage = ""
+    @Published var lastSnapshot: ScreenWatcher.Snapshot?
+    @Published var coachStatus = ""
+}
+
 /// Every 15s (and on every app switch) while you're at the Mac: capture the frontmost window, read it
 /// with Vision, label it (your past choices first, then the on-device Apple
 /// Intelligence model), and let `ScreenCoach` suggest a backdated switch.
@@ -42,6 +51,13 @@ final class ScreenWatcher: ObservableObject {
 
     @Published private(set) var spans: [ScreenSpan] = []
     @Published private(set) var status = "Off"
+    let inspector = ScreenInspector()
+    let sampleDidRecord = PassthroughSubject<Void, Never>()
+    private let ioQueue = DispatchQueue(label: "focus.screen.io", qos: .utility)
+
+    private func setStatus(_ next: String) {
+        if status != next { status = next }
+    }
 
     static let interval: TimeInterval = 15
     private static let keepDays = 30
@@ -92,9 +108,15 @@ final class ScreenWatcher: ObservableObject {
         var reason: String = ""
         var uncertain = false
     }
-    @Published private(set) var lastSnapshot: Snapshot?
+    var lastSnapshot: Snapshot? {
+        get { inspector.lastSnapshot }
+        set { inspector.lastSnapshot = newValue }
+    }
     /// Why the coach did or didn't show a card after the last snapshot.
-    @Published var coachStatus = ""
+    var coachStatus: String {
+        get { inspector.coachStatus }
+        set { if inspector.coachStatus != newValue { inspector.coachStatus = newValue } }
+    }
     private var labelSource = ""
     private var labelReason = ""
     private var labelUncertain = false
@@ -153,7 +175,10 @@ final class ScreenWatcher: ObservableObject {
         return t
     }
     /// What the watcher is doing right now, for the live line on the Dashboard.
-    @Published private(set) var stage = ""
+    var stage: String {
+        get { inspector.stage }
+        set { if inspector.stage != newValue { inspector.stage = newValue } }
+    }
     var nextSnapshotAt: Date? { tick?.fireDate }
     private struct CachedLabel {
         var category: String?
@@ -193,7 +218,7 @@ final class ScreenWatcher: ObservableObject {
     /// are written from it and it's never saved.
     private var pageTexts: [PageText] = []
 
-    struct ActivityNotes: Codable {
+    struct ActivityNotes: Codable, Sendable {
         var title: String
         var bullets: [String]
         var updatedAt: Date
@@ -274,8 +299,16 @@ final class ScreenWatcher: ObservableObject {
         // capture running every 4s.
         titleWatch = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, let app = NSWorkspace.shared.frontmostApplication, let bundle = app.bundleIdentifier,
-                      let title = Self.frontTitle(pid: app.processIdentifier) else { return }
+                guard let self, let app = NSWorkspace.shared.frontmostApplication, let bundle = app.bundleIdentifier else { return }
+                let pid = app.processIdentifier
+                let title: String
+                if let cached = WindowTimelineRecorder.shared.latestRawTitle,
+                   cached.pid == pid, Date().timeIntervalSince(cached.at) < 3 {
+                    title = cached.title
+                } else {
+                    guard let fetched = await Task.detached(priority: .utility, operation: { Self.frontTitle(pid: pid) }).value else { return }
+                    title = fetched
+                }
                 let seen = "\(bundle)|\(title)"
                 defer { self.lastSeenTitle = seen }
                 guard !self.busy, Date().timeIntervalSince(self.lastSampleAt) > 4,
@@ -412,12 +445,12 @@ final class ScreenWatcher: ObservableObject {
     // MARK: - Sampling
 
     private func sample() async {
-        guard let settings, settings.screenWatch else { status = "Off"; taskContext.clear(); return }
+        guard let settings, settings.screenWatch else { setStatus("Off"); taskContext.clear(); return }
         guard !busy else { return }
-        guard !PresenceMonitor.shared.isAway else { status = "Paused while you're away"; taskContext.clear(); return }
+        guard !PresenceMonitor.shared.isAway else { setStatus("Paused while you're away"); taskContext.clear(); return }
         let idle = PresenceMonitor.idleSeconds
         guard idle < PresenceMonitor.idleAwaySeconds else {
-            status = "Paused, no keyboard or mouse for 10 min"; taskContext.clear(); return
+            setStatus("Paused, no keyboard or mouse for 10 min"); taskContext.clear(); return
         }
         // Reading without touching anything still counts as being here (you
         // only count as away at 10 min), just sampled once a minute.
@@ -425,15 +458,15 @@ final class ScreenWatcher: ObservableObject {
         // During Chores etc. a lit screen says nothing, but hands on the
         // keyboard/mouse mean you're back, so watch (and suggest) again.
         if let c = runningCategory(), Self.offScreenCategories.contains(c), idle > 30 {
-            status = "Paused during \(c) until you use the Mac"
+            setStatus("Paused during \(c) until you use the Mac")
             return
         }
-        guard CGPreflightScreenCaptureAccess() else { status = "Needs Screen Recording permission"; return }
+        guard CGPreflightScreenCaptureAccess() else { setStatus("Needs Screen Recording permission"); return }
         guard let app = NSWorkspace.shared.frontmostApplication, let bundle = app.bundleIdentifier,
               !Self.ignoredApps.contains(bundle) else { return }
         if Self.userIgnored[bundle] != nil {
             taskContext.clear()
-            status = "Skipping \(app.localizedName ?? bundle) (ignored)"
+            setStatus("Skipping \(app.localizedName ?? bundle) (ignored)")
             return
         }
         let appName = app.localizedName ?? bundle
@@ -443,7 +476,7 @@ final class ScreenWatcher: ObservableObject {
         let trackedAtCapture = runningCategory()
 
         if bundle == Self.ownBundle {
-            let window = Self.frontTitle(pid: app.processIdentifier) ?? ""
+            let window = NSApp.keyWindow?.title ?? ""
             lastSampleAt = now
             lastSampled = "\(bundle)|\(window)"
             record(ScreenSample(date: now, app: "Focus", bundleID: bundle, title: window.isEmpty ? "Focus" : window,
@@ -534,7 +567,7 @@ final class ScreenWatcher: ObservableObject {
         stage = "Labeling \(title.isEmpty ? appName : title)"
         let (category, summary) = await classify(app: appName, bundle: bundle, title: title, text: text, url: url)
         guard canRecordSample(generation: generation, bundle: bundle) else { return }
-        status = Self.modelAvailable ? "Watching" : "Watching · Apple Intelligence off, learning from your choices only"
+        setStatus(Self.modelAvailable ? "Watching" : "Watching · Apple Intelligence off, learning from your choices only")
         lastSampled = "\(bundle)|\(shot.title)"
         let learned = category != nil && !Self.isGeneric(title: title, app: appName)
             && Self.memory[Self.memoryKey(bundle: bundle, title: title)] == category
@@ -630,6 +663,7 @@ final class ScreenWatcher: ObservableObject {
         }
         unsavedSamples += 1
         if unsavedSamples >= 4 { save() }
+        sampleDidRecord.send()
         onSample?(s)
         Task { await updateNotes() }
     }
@@ -644,19 +678,38 @@ final class ScreenWatcher: ObservableObject {
         lastRead.removeAll()
     }
 
-    func save() {
+    func save(sync: Bool = false) {
         unsavedSamples = 0
         let cutoff = Date().addingTimeInterval(-Double(Self.keepDays) * 86400)
         let expired = spans.filter { $0.end < cutoff }
         let expiredNotes = activityNotes.filter { $0.key < cutoff }
-        // Old rows move to a monthly archive for long-range insights; if that
-        // write fails they stay here and are tried again next save.
-        if (expired.isEmpty && expiredNotes.isEmpty) || ScreenArchive.append(spans: expired, notes: expiredNotes) {
-            spans.removeAll { $0.end < cutoff }
-            activityNotes = activityNotes.filter { $0.key >= cutoff }
+        let snapshotSpans = spans
+        let snapshotNotes = activityNotes
+        let spansURL = fileURL
+        let notesFileURL = notesURL
+        let work: @Sendable () -> Void = { [weak self] in
+            var keptSpans = snapshotSpans
+            var keptNotes = snapshotNotes
+            var pruned = false
+            // Old rows move to a monthly archive for long-range insights; if that
+            // write fails they stay here and are tried again next save.
+            if !expired.isEmpty || !expiredNotes.isEmpty {
+                if ScreenArchive.append(spans: expired, notes: expiredNotes) {
+                    keptSpans.removeAll { $0.end < cutoff }
+                    keptNotes = keptNotes.filter { $0.key >= cutoff }
+                    pruned = true
+                }
+            }
+            if let data = try? JSONEncoder().encode(keptSpans) { try? data.write(to: spansURL, options: .atomic) }
+            if let data = try? JSONEncoder().encode(keptNotes) { try? data.write(to: notesFileURL, options: .atomic) }
+            if pruned {
+                Task { @MainActor [weak self] in
+                    self?.spans.removeAll { $0.end < cutoff }
+                    self?.activityNotes = self?.activityNotes.filter { $0.key >= cutoff } ?? [:]
+                }
+            }
         }
-        if let data = try? JSONEncoder().encode(spans) { try? data.write(to: fileURL, options: .atomic) }
-        if let data = try? JSONEncoder().encode(activityNotes) { try? data.write(to: notesURL, options: .atomic) }
+        if sync { ioQueue.sync(execute: work) } else { ioQueue.async(execute: work) }
     }
 
     // MARK: - iPhone / iPad
@@ -678,7 +731,11 @@ final class ScreenWatcher: ObservableObject {
         }
         let cutoff = Date().addingTimeInterval(-Double(Self.keepDays) * 86400)
         deviceActivities = byID.values.filter { $0.date > cutoff }.sorted { $0.date < $1.date }
-        if let data = try? JSONEncoder().encode(deviceActivities) { try? data.write(to: devicesURL, options: .atomic) }
+        let snapshotDevices = deviceActivities
+        let targetURL = devicesURL
+        ioQueue.async {
+            if let data = try? JSONEncoder().encode(snapshotDevices) { try? data.write(to: targetURL, options: .atomic) }
+        }
     }
 
     private func categoryForApp(_ app: String, device: String) async -> String? {
@@ -867,7 +924,45 @@ final class ScreenWatcher: ObservableObject {
         let others: [(app: String, shot: Shot, bundle: String)]
     }
 
-    private static func frontTitle(pid: pid_t) -> String? {
+    /// Off-main-thread builder for Day/Week screen lanes from a snapshot of spans and notes.
+    nonisolated static func macScreen(spans allSpans: [ScreenSpan], notes allNotes: [Date: ActivityNotes],
+                                      ignored: Set<String>, from: Date, to: Date) -> (screen: [DayStory.Screen], notes: [DayStory.Note]) {
+        guard to > from else { return ([], []) }
+        let list = allSpans
+            .filter { $0.end > from && $0.start < to && !ignored.contains($0.bundleID) }
+            .sorted { $0.start < $1.start }
+        var smoothed = list.map(\.category)
+        if list.count >= 3 {
+            for i in 1..<(list.count - 1) {
+                let d = list[i].end.timeIntervalSince(list[i].start)
+                if d < 60, smoothed[i - 1] == smoothed[i + 1], smoothed[i] != smoothed[i - 1] { smoothed[i] = smoothed[i - 1] }
+            }
+        }
+        var blocks: [(start: Date, end: Date, category: String?)] = []
+        for (i, span) in list.enumerated() {
+            let c = smoothed[i]
+            if var last = blocks.last, last.category == c, span.start.timeIntervalSince(last.end) < 5 * 60 {
+                last.end = max(last.end, span.end)
+                blocks[blocks.count - 1] = last
+            } else {
+                blocks.append((span.start, span.end, c))
+            }
+        }
+        let screen = blocks.map { DayStory.Screen(start: $0.start, end: $0.end, category: $0.category) }
+        let notes: [DayStory.Note] = blocks.compactMap { a in
+            var best: (title: String, overlap: TimeInterval)?
+            for (k, n) in allNotes {
+                let s = n.start ?? k, e = n.end ?? k.addingTimeInterval(60)
+                let o = min(e, a.end).timeIntervalSince(max(s, a.start))
+                guard o > 0 || (s >= a.start && s < a.end) else { continue }
+                if best == nil || o > best!.overlap { best = (n.title, max(o, 0)) }
+            }
+            return best.map { DayStory.Note(start: a.start, end: a.end, title: $0.title) }
+        }
+        return (screen, notes)
+    }
+
+    private nonisolated static func frontTitle(pid: pid_t) -> String? {
         let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
         return info.first {

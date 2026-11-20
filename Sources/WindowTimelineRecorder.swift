@@ -22,16 +22,20 @@ final class WindowTimelineRecorder {
     private(set) var front: Front?
     /// When the current front app came to the front.
     private(set) var frontSince = Date()
+    /// Most recent raw window title fetched off the main thread, reused by ScreenWatcher.
+    private(set) var latestRawTitle: (pid: pid_t, bundle: String, title: String, at: Date)?
     private var pending: (front: Front, seen: Int)?
     private var recent: [WindowTimeline.Event] = []
     private var timer: Timer?
     private var lastPoll = Date()
     private var polls = 0
     private var away = false
+    private var pollingWindow = false
     private var counters: [Int] = []
     private var buffer: [WindowTimeline.Event] = []
     private var settings: AppSettings?
     private let io = DispatchQueue(label: "focus.timeline.io", qos: .utility)
+    private let windowQueue = DispatchQueue(label: "focus.timeline.window", qos: .utility)
 
     nonisolated static var directory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -79,24 +83,33 @@ final class WindowTimelineRecorder {
         }
         away = false
         polls += 1
+        let dayChanged = Calendar.current.component(.day, from: now) != Calendar.current.component(.day, from: lastPoll)
         if let app = NSWorkspace.shared.frontmostApplication, let bundle = app.bundleIdentifier {
-            let seen = read(app, bundle: bundle)
-            if seen != front {
-                if front == nil || seen.bundle != front?.bundle {
-                    switchTo(seen, at: now)
-                } else if let p = pending, p.front == seen {
-                    if p.seen + 1 >= 2 { switchTo(seen, at: now.addingTimeInterval(-1)) } else { pending = (seen, p.seen + 1) }
-                } else {
-                    pending = (seen, 1)
+            let name = app.localizedName ?? bundle
+            if ScreenWatcher.privateApps.contains(bundle) || ScreenWatcher.userIgnored[bundle] != nil {
+                applySeen(Front(app: name, bundle: bundle), at: now, dayChanged: dayChanged)
+            } else if !pollingWindow {
+                pollingWindow = true
+                let pid = app.processIdentifier
+                let activeTab = BrowserBridge.shared.activeTab.map { (url: $0.url, title: $0.title, at: $0.at) }
+                windowQueue.async { [weak self] in
+                    let rawTitle = Self.title(pid: pid)
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.pollingWindow = false
+                        guard self.settings?.screenWatch == true, !self.away else { return }
+                        let raw = rawTitle.map(WindowTimeline.normalizedTitle) ?? ""
+                        self.latestRawTitle = (pid: pid, bundle: bundle, title: rawTitle ?? "", at: now)
+                        let seen = Self.buildFront(name: name, bundle: bundle, raw: raw, activeTab: activeTab, now: now)
+                        self.applySeen(seen, at: now, dayChanged: dayChanged)
+                    }
                 }
             } else {
-                pending = nil
+                FocusStreakStore.shared.tick(front: away ? nil : front, now: now)
             }
+        } else {
+            FocusStreakStore.shared.tick(front: away ? nil : front, now: now)
         }
-        if Calendar.current.component(.day, from: now) != Calendar.current.component(.day, from: lastPoll), let f = front {
-            emit(.window(now, app: f.app, bundle: f.bundle, title: f.title, url: f.url))
-        }
-        FocusStreakStore.shared.tick(front: away ? nil : front, now: now)
         if polls % 5 == 0 {
             let c = Self.readCounters()
             let d = zip(c, counters).map { max(0, $0 - $1) }
@@ -109,6 +122,24 @@ final class WindowTimelineRecorder {
         if polls % 20 == 0 { emit(.alive(now)) }
     }
 
+    private func applySeen(_ seen: Front, at now: Date, dayChanged: Bool) {
+        if seen != front {
+            if front == nil || seen.bundle != front?.bundle {
+                switchTo(seen, at: now)
+            } else if let p = pending, p.front == seen {
+                if p.seen + 1 >= 2 { switchTo(seen, at: now.addingTimeInterval(-1)) } else { pending = (seen, p.seen + 1) }
+            } else {
+                pending = (seen, 1)
+            }
+        } else {
+            pending = nil
+        }
+        if dayChanged, let f = front {
+            emit(.window(now, app: f.app, bundle: f.bundle, title: f.title, url: f.url))
+        }
+        FocusStreakStore.shared.tick(front: away ? nil : front, now: now)
+    }
+
     private func switchTo(_ f: Front, at: Date) {
         if f.bundle != front?.bundle { frontSince = at }
         front = f
@@ -116,16 +147,12 @@ final class WindowTimelineRecorder {
         emit(.window(at, app: f.app, bundle: f.bundle, title: f.title, url: f.url))
     }
 
-    private func read(_ app: NSRunningApplication, bundle: String) -> Front {
-        let name = app.localizedName ?? bundle
-        if ScreenWatcher.privateApps.contains(bundle) || ScreenWatcher.userIgnored[bundle] != nil {
-            return Front(app: name, bundle: bundle)
-        }
-        let raw = Self.title(pid: app.processIdentifier).map(WindowTimeline.normalizedTitle) ?? ""
+    private nonisolated static func buildFront(name: String, bundle: String, raw: String,
+                                               activeTab: (url: String, title: String, at: Date)?, now: Date) -> Front {
         if ScreenWatcher.browsers.contains(bundle) {
             // 11/14: a full-screen YouTube video's title is cut in the middle with 🔊
             // after it; a plain prefix check failed and the log said Chrome, no title.
-            guard let tab = BrowserBridge.shared.activeTab, Date().timeIntervalSince(tab.at) < 300, !tab.title.isEmpty,
+            guard let tab = activeTab, now.timeIntervalSince(tab.at) < 300, !tab.title.isEmpty,
                   !raw.isEmpty, BrowserWindowPrivacy.sameTab(windowTitle: raw, tabTitle: tab.title)
                     || raw.hasPrefix(tab.title) || tab.title.hasPrefix(raw) else {
                 return Front(app: name, bundle: bundle)
@@ -135,7 +162,7 @@ final class WindowTimelineRecorder {
         return Front(app: name, bundle: bundle, title: raw.isEmpty ? nil : raw)
     }
 
-    private static func title(pid: pid_t) -> String? {
+    private nonisolated static func title(pid: pid_t) -> String? {
         let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
         return info.first {
@@ -187,7 +214,7 @@ final class WindowTimelineRecorder {
         guard !buffer.isEmpty else { return }
         let rows = buffer
         buffer = []
-        let work = {
+        let work: @Sendable () -> Void = {
             let enc = JSONEncoder()
             var byDay: [String: Data] = [:]
             for r in rows {

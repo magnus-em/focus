@@ -11,6 +11,7 @@ final class InsightsWindowController: NSObject, NSWindowDelegate {
     static let shared = InsightsWindowController()
     private var window: NSWindow?
     private var hotKey: GlobalHotKey?
+    private var isVisible = false
 
     func registerHotKey() {
         guard hotKey == nil else { return }
@@ -22,10 +23,15 @@ final class InsightsWindowController: NSObject, NSWindowDelegate {
 
     func open() {
         if let w = window {
+            if !isVisible {
+                isVisible = true
+                InsightsStore.shared.appeared()
+            }
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
+        isVisible = true
         let w = NSWindow(contentViewController: NSHostingController(rootView: InsightsView()))
         w.title = "Insights"
         w.setContentSize(NSSize(width: 1040, height: 820))
@@ -37,6 +43,13 @@ final class InsightsWindowController: NSObject, NSWindowDelegate {
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         window = w
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if isVisible {
+            isVisible = false
+            InsightsStore.shared.disappeared()
+        }
     }
 }
 

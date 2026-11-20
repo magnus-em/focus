@@ -5,16 +5,28 @@ import SwiftUI
 
 // MARK: - Window controller
 
-class DashboardWindowController: ObservableObject {
-    private var window: NSWindow?
+final class DashboardVisibility: ObservableObject {
+    @Published var isVisible = true
+}
 
-    func open(sessionStore: SessionStore, problemStore: ProblemStore, homeworkStore: HomeworkStore, settings: AppSettings, dayStore: DayStore, timerManager: TimerManager, browserStore: BrowserStore) {
+class DashboardWindowController: NSObject, ObservableObject, NSWindowDelegate {
+    private var window: NSWindow?
+    private let visibility = DashboardVisibility()
+
+    func open(sessionStore: SessionStore, problemStore: ProblemStore, homeworkStore: HomeworkStore,
+              settings: AppSettings, dayStore: DayStore, timerManager: TimerManager,
+              browserStore: BrowserStore, prepStore: PrepStore? = nil, openPrep: (() -> Void)? = nil) {
         if let w = window {
+            visibility.isVisible = true
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        let view = DashboardView(sessionStore: sessionStore, problemStore: problemStore, homeworkStore: homeworkStore, settings: settings, dayStore: dayStore, timerManager: timerManager, browserStore: browserStore)
+        visibility.isVisible = true
+        let view = DashboardView(sessionStore: sessionStore, problemStore: problemStore, homeworkStore: homeworkStore,
+                                 settings: settings, dayStore: dayStore, timerManager: timerManager,
+                                 browserStore: browserStore, prepStore: prepStore, openPrep: openPrep,
+                                 visibility: visibility)
         let vc = NSHostingController(rootView: view)
         // The window sets its own sizes; by default SwiftUI re-measured the
         // whole page for the window's minimum size on every update.
@@ -25,10 +37,15 @@ class DashboardWindowController: ObservableObject {
         w.minSize = NSSize(width: 740, height: 520)
         w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         w.isReleasedWhenClosed = false
+        w.delegate = self
         w.center()
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         window = w
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        visibility.isVisible = false
     }
 }
 
@@ -118,10 +135,31 @@ private final class DashboardLiveState: ObservableObject {
     @Published private(set) var snapshot = Snapshot()
     private var identity: Identity?
     private var lastRefresh = Date.distantPast
+    private weak var timer: TimerManager?
     private var subscription: AnyCancellable?
+    private var visible = true
 
     init(timer: TimerManager) {
+        self.timer = timer
         refresh(timer)
+        attach(timer)
+    }
+
+    func setVisible(_ isVisible: Bool) {
+        guard visible != isVisible else { return }
+        visible = isVisible
+        if isVisible, let timer {
+            lastRefresh = .distantPast
+            refresh(timer)
+            attach(timer)
+        } else {
+            subscription?.cancel()
+            subscription = nil
+        }
+    }
+
+    private func attach(_ timer: TimerManager) {
+        subscription?.cancel()
         // Timer publishes before mutation; receive on the next main-loop turn.
         subscription = timer.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self, weak timer] _ in
             guard let timer else { return }
@@ -197,6 +235,9 @@ struct DashboardView: View {
     private let screenWatcher = ScreenWatcher.shared
     @StateObject private var liveState: DashboardLiveState
     @ObservedObject var browserStore: BrowserStore
+    @ObservedObject private var visibility: DashboardVisibility
+    let prepStore: PrepStore?
+    let openPrep: (() -> Void)?
 
     @State private var destination: DashboardDestination = .day
     @StateObject private var dayModel = DayStoryModel()
@@ -209,17 +250,18 @@ struct DashboardView: View {
     @State private var editingEvent: DayEvent? = nil
     @State private var selectedDay: Date = Calendar.current.startOfDay(for: Date())
     @State private var reviewTargetForDashboard: DayRecord? = nil
-    /// "calendar" (the hour grid, 11/9) or "classic" (the story page it replaced), so the two can be compared.
-    @AppStorage("dayPageLayout") private var dayLayout = "calendar"
     /// The gallery's pick, which shouldn't change the user's.
     @State private var layoutOverride: String?
-    private var layout: String { layoutOverride ?? dayLayout }
+    private var layout: String { layoutOverride ?? "calendar" }
     private let initialScroll: String?
     @State private var dayWhy: DayWhy.Report?
+    @State private var whyTask: Task<Void, Never>?
     @State private var stripDays: [DayStripDay] = []
 
     init(sessionStore: SessionStore, problemStore: ProblemStore, homeworkStore: HomeworkStore,
          settings: AppSettings, dayStore: DayStore, timerManager: TimerManager, browserStore: BrowserStore,
+         prepStore: PrepStore? = nil, openPrep: (() -> Void)? = nil,
+         visibility: DashboardVisibility = DashboardVisibility(),
          initialDestination: String = "Today", initialDay: Date? = nil, initialLayout: String? = nil,
          initialScroll: String? = nil) {
         self.initialScroll = initialScroll
@@ -230,6 +272,9 @@ struct DashboardView: View {
         self.dayStore = dayStore
         self.timerManager = timerManager
         self.browserStore = browserStore
+        self.prepStore = prepStore
+        self.openPrep = openPrep
+        self._visibility = ObservedObject(wrappedValue: visibility)
         _destination = State(initialValue: DashboardDestination(name: initialDestination) ?? .day)
         if let initialDay { _selectedDay = State(initialValue: Calendar.current.startOfDay(for: initialDay)) }
         _layoutOverride = State(initialValue: initialLayout)
@@ -337,19 +382,34 @@ struct DashboardView: View {
             }
             return DayStripDay(date: d, minutes: minutes)
         }
-        guard !isSelectedDayToday else { return dayWhy = nil }
-        let dayEnd = cal.date(byAdding: .day, value: 1, to: selectedDay)!
+        whyTask?.cancel()
+        guard !isSelectedDayToday else { dayWhy = nil; return }
+        let targetDay = selectedDay
+        let dayEnd = cal.date(byAdding: .day, value: 1, to: targetDay)!
         let tracked = sessions.map {
             DayStory.Tracked(start: $0.startTime, end: TimeIntegrity.end(of: $0),
                              label: $0.type == .work ? ($0.label ?? "Focus") : "Break")
         }
-        let windows = screenWatcher.spans(from: selectedDay, to: dayEnd).map {
-            DayWhy.Window(start: $0.start, end: $0.end, app: $0.app, title: $0.title, category: $0.category)
+        let allSpans = screenWatcher.spans
+        let allNotes = screenWatcher.activityNotes
+        let ignored = Set(ScreenWatcher.userIgnored.keys)
+        let away = PresenceMonitor.shared.spans(from: targetDay, to: dayEnd).map { DateInterval(start: $0.start, end: $0.end) }
+        let focus = focusCategories.union(["Focus"])
+        let goalMinutes = Double(settings.dailyGoal) * 60
+        let now = Date()
+        whyTask = Task {
+            let report = await Task.detached(priority: .utility) {
+                let windows = allSpans
+                    .filter { $0.end > targetDay && $0.start < dayEnd && !ignored.contains($0.bundleID) }
+                    .map { DayWhy.Window(start: $0.start, end: $0.end, app: $0.app, title: $0.title, category: $0.category) }
+                let (screen, _) = ScreenWatcher.macScreen(spans: allSpans, notes: allNotes, ignored: ignored,
+                                                          from: targetDay, to: min(dayEnd, now))
+                return DayWhy.report(day: targetDay, now: now, tracked: tracked, focus: focus,
+                                     goalMinutes: goalMinutes, screen: screen, windows: windows, away: away)
+            }.value
+            guard !Task.isCancelled else { return }
+            dayWhy = report
         }
-        let away = PresenceMonitor.shared.spans(from: selectedDay, to: dayEnd).map { DateInterval(start: $0.start, end: $0.end) }
-        dayWhy = DayWhy.report(day: selectedDay, now: Date(), tracked: tracked, focus: focusCategories.union(["Focus"]),
-                               goalMinutes: Double(settings.dailyGoal) * 60, screen: dayModel.lanes.screen,
-                               windows: windows, away: away)
     }
 
     private var selectedDayFocusMinutes: Double {
@@ -433,13 +493,25 @@ struct DashboardView: View {
                 }
         }
         .frame(minWidth: 740, minHeight: 520)
-        .onAppear { refreshDayData() }
-        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
-            if isSelectedDayToday { refreshStory() }
+        .onAppear {
+            liveState.setVisible(visibility.isVisible)
+            if visibility.isVisible { refreshDayData() }
         }
-        .onChange(of: liveState.snapshot.label) { _, _ in refreshStory() }
-        .onReceive(sessionStore.$sessions) { refreshDayData(sessions: $0) }
-        .onReceive(problemStore.$problems) { refreshDayData(problems: $0) }
+        .onChange(of: visibility.isVisible) { _, visible in
+            liveState.setVisible(visible)
+            if visible { refreshDayData() }
+        }
+        .task(id: visibility.isVisible) {
+            guard visibility.isVisible else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard !Task.isCancelled, visibility.isVisible, isSelectedDayToday else { continue }
+                refreshStory()
+            }
+        }
+        .onChange(of: liveState.snapshot.label) { _, _ in if visibility.isVisible { refreshStory() } }
+        .onReceive(sessionStore.$sessions) { if visibility.isVisible { refreshDayData(sessions: $0) } }
+        .onReceive(problemStore.$problems) { if visibility.isVisible { refreshDayData(problems: $0) } }
         .onChange(of: selectedDay) { _, day in
             refreshDayData()
             let calendar = Calendar.current
@@ -521,18 +593,17 @@ struct DashboardView: View {
             .padding(4)
             .modifier(FloatingGlass())
             Spacer(minLength: 16)
-            if destination == .day {
-                HStack(spacing: 2) {
-                    layoutButton("calendar", title: "Calendar", symbol: "calendar.day.timeline.left",
-                                 help: "Your day on an hour grid: drag to fix it")
-                    layoutButton("classic", title: "Classic", symbol: "doc.text",
-                                 help: "The earlier Day page, to compare")
-                }
-                .padding(4)
-                .modifier(FloatingGlass())
-            }
             if destination != .insights {
             HStack(spacing: 0) {
+                if !isSelectedDayToday {
+                    Button("Today") { selectedDay = Calendar.current.startOfDay(for: Date()) }
+                        .buttonStyle(.plainHit)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 12).frame(height: 36)
+                        .help("Jump back to today")
+                    Divider().frame(height: 20).padding(.horizontal, 2)
+                }
                 dayNavButton(systemImage: "chevron.left") { shiftSelectedDay(by: -1) }
                 dayNavButton(systemImage: "chevron.right", disabled: isSelectedDayToday) { shiftSelectedDay(by: 1) }
                 if layout == "classic" || destination == .week {
@@ -629,19 +700,6 @@ struct DashboardView: View {
         }
     }
 
-    private func layoutButton(_ value: String, title: String, symbol: String, help: String) -> some View {
-        Button { dayLayout = value; layoutOverride = nil } label: {
-            Label(title, systemImage: symbol)
-                .font(.system(size: 13, weight: .medium))
-                .padding(.horizontal, 10).frame(height: 36)
-                .background { if layout == value { Capsule().fill(Color.primary.opacity(0.1)) } }
-        }
-        .buttonStyle(.plainHit)
-        .foregroundStyle(layout == value ? Color.primary : Color.secondaryText)
-        .help(help)
-        .accessibilityAddTraits(layout == value ? .isSelected : [])
-    }
-
     private func dayNavButton(systemImage: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
         let label = systemImage == "chevron.left" ? "Previous day" : "Next day"
         return Button(action: action) {
@@ -661,13 +719,11 @@ struct DashboardView: View {
         let cal = Calendar.current
         if cal.isDateInToday(d) { return "Today · " + shortDate(d) }
         if cal.isDateInYesterday(d) { return "Yesterday · " + shortDate(d) }
-        let f = DateFormatter(); f.dateFormat = "EEEE, MMM d"
-        return f.string(from: d)
+        return d.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
     }
 
     private func shortDate(_ d: Date) -> String {
-        let f = DateFormatter(); f.dateFormat = "MMM d"
-        return f.string(from: d)
+        d.formatted(.dateTime.month(.abbreviated).day())
     }
 
     // MARK: - Right: Stats + insights
@@ -774,7 +830,9 @@ struct DashboardView: View {
                 scrollTo: { id in withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) } },
                 selectDay: { selectedDay = $0 },
                 edit: perform,
-                openCoach: { CoachChatWindow.shared.open() })
+                openCoach: { CoachChatWindow.shared.open() },
+                prep: prepStore,
+                openPrep: openPrep)
             if isSelectedDayToday { NextBlockSummary(day: selectedDay) }
             Button { showTimeline.toggle() } label: {
                 HStack(spacing: 10) {
@@ -831,7 +889,7 @@ struct DashboardView: View {
     private var weekContent: some View {
         FocusHistorySection(sessions: liveSessions, goalHours: Double(settings.dailyGoal))
         WeekPage(endDay: weekEndDay, sessions: liveSessions, live: Set(liveBlocks.map(\.id)), problems: problemStore.problems,
-                 focus: focusCategories, settings: settings,
+                 focus: focusCategories, settings: settings, prep: prepStore, openPrep: openPrep,
                  onSelectDay: { selectedDay = $0; destination = .day })
         WhereTimeWentSection(store: sessionStore, settings: settings, live: liveBlocks,
                             endDay: weekEndDay, selectedDay: selectedDay,
@@ -1922,13 +1980,8 @@ struct DashboardView: View {
         score < 0.7 ? .red : score < 1.4 ? amber : green
     }
 
-    private var todayDateString: String {
-        let f = DateFormatter(); f.dateFormat = "EEEE, MMM d"
-        return f.string(from: Date())
-    }
-
     private func clockStr(_ d: Date) -> String {
-        let f = DateFormatter(); f.dateFormat = "h:mma"; return f.string(from: d)
+        d.formatted(date: .omitted, time: .shortened)
     }
 
     private func weekdayLetter(_ date: Date) -> String {
@@ -1942,84 +1995,11 @@ struct DashboardView: View {
     }
 }
 
-private struct DashboardDeferredSection<Content: View>: View {
-    private let content: () -> Content
-
-    init(@ViewBuilder content: @escaping () -> Content) {
-        self.content = content
-    }
-
-    var body: some View { content() }
-}
-
 private struct DashboardFloatingTimer: View {
     @ObservedObject var timer: TimerManager
 
     var body: some View {
         if timer.isActive { NowPlayingBar(timer: timer) }
-    }
-}
-
-private struct DashboardFocusSummary: View {
-    let day: Date
-    let sessions: [WorkSession]
-    let goalHours: Int
-    let problemCount: Int
-    let accent: Color
-
-    var body: some View {
-        let end = Calendar.current.date(byAdding: .day, value: 1, to: day)!
-        let focus = sessions.filter(\.isFocus).map { session in
-            (label: session.label ?? "Focus",
-             minutes: max(0, min(end, session.startTime.addingTimeInterval(session.durationMinutes * 60))
-                .timeIntervalSince(max(day, session.startTime))) / 60)
-        }
-        let minutes = focus.reduce(0) { $0 + $1.minutes }
-        let goal = Double(goalHours) * 60
-        let byCategory = Dictionary(grouping: focus.filter { $0.minutes > 0 }, by: \.label)
-            .map { (label: $0.key, minutes: $0.value.reduce(0) { $0 + $1.minutes }) }
-            .sorted { $0.minutes > $1.minutes }
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(fmtMins(minutes))
-                    .font(.system(size: 46, weight: .semibold, design: .rounded).monospacedDigit())
-                Text("of focus").font(.system(size: 15)).foregroundStyle(Color.secondaryText)
-                Spacer(minLength: 12)
-                if problemCount > 0 {
-                    Label("\(problemCount) \(problemCount == 1 ? "problem" : "problems")", systemImage: "checkmark.circle")
-                        .font(.system(size: 13)).foregroundStyle(Color.secondaryText)
-                }
-            }
-            if goal > 0 {
-                HStack(spacing: 12) {
-                    GeometryReader { geometry in
-                        Capsule().fill(accent.opacity(0.12))
-                            .overlay(alignment: .leading) {
-                                Capsule().fill(minutes >= goal ? Color.good : accent)
-                                    .frame(width: geometry.size.width * min(1, minutes / goal))
-                            }
-                    }
-                    .frame(maxWidth: 160).frame(height: 4)
-                    Text(minutes >= goal ? "\(goalHours)h goal met" : "\(fmtMins(goal - minutes)) to your \(goalHours)h goal")
-                        .font(.system(size: 13)).foregroundStyle(minutes >= goal ? Color.good : .secondaryText)
-                }
-            }
-            if !byCategory.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 16) {
-                        ForEach(byCategory, id: \.label) { item in
-                            HStack(spacing: 6) {
-                                Circle().fill(categoryColor(item.label)).frame(width: 6, height: 6)
-                                Text(item.label).font(.system(size: 13, weight: .medium))
-                                Text(fmtMins(item.minutes)).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .padding(.bottom, 8)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -2769,232 +2749,6 @@ private struct GapFillPopover: View {
             .disabled(end.timeIntervalSince(start) < 60)
     }
 }
-
-// MARK: - Day ring
-
-/// The day as a 24-hour dial (DESIGN.md idea 4): what you tracked on the
-/// outer ring, what the screen thought on the inner one, a hand at now.
-/// Hover to scrub. Beside it, one big number per fact (idea 5).
-struct DayRingSection: View {
-    @ObservedObject var store: SessionStore
-    @ObservedObject var watcher: ScreenWatcher
-    @ObservedObject var settings: AppSettings
-    let day: Date
-    let sessions: [WorkSession]
-
-    @State private var scrub: Date?
-    private let cal = Calendar.current
-    private var dayEnd: Date { cal.date(byAdding: .day, value: 1, to: day)! }
-    private var isToday: Bool { cal.isDateInToday(day) }
-
-    private struct Arc { let start: Date, end: Date, label: String }
-
-    private var tracked: [Arc] {
-        sessions.compactMap { s in
-            let e = s.startTime.addingTimeInterval(s.durationMinutes * 60)
-            guard e > day, s.startTime < dayEnd else { return nil }
-            return Arc(start: max(day, s.startTime), end: min(dayEnd, e), label: s.type != .work ? "Break" : (s.label ?? "Focus"))
-        }
-    }
-
-    /// Blocks under 3 min fold into their neighbour so the inner ring reads
-    /// as stretches, not confetti (the Snapshots card has the detail).
-    private var screen: [Arc] {
-        var out: [Arc] = []
-        for a in watcher.activities(from: day, to: dayEnd) {
-            guard let c = a.category else { continue }
-            if let l = out.last, l.label == c || a.minutes < 3, a.start.timeIntervalSince(l.end) < 300 {
-                out[out.count - 1] = Arc(start: l.start, end: a.end, label: l.label)
-            } else {
-                out.append(Arc(start: a.start, end: a.end, label: c))
-            }
-        }
-        return out
-    }
-
-    /// Focus minutes on `d` before `cutoff` seconds into the day.
-    private func focus(on d: Date, before cutoff: TimeInterval) -> Double {
-        let start = cal.startOfDay(for: d), stop = start.addingTimeInterval(cutoff)
-        return store.sessions.filter(\.isFocus).reduce(0) { sum, s in
-            let e = s.startTime.addingTimeInterval(s.durationMinutes * 60)
-            return sum + max(0, min(e, stop).timeIntervalSince(max(s.startTime, start))) / 60
-        }
-    }
-
-    var body: some View {
-        let arcs = tracked, guesses = screen
-        let cutoff = isToday ? Date().timeIntervalSince(day) : 86400
-        let today = sessions.filter { $0.isFocus }.reduce(0.0) { sum, s in
-            let e = s.startTime.addingTimeInterval(s.durationMinutes * 60)
-            return sum + max(0, min(e, dayEnd).timeIntervalSince(max(s.startTime, day))) / 60
-        }
-        let past = (1...6).compactMap { cal.date(byAdding: .day, value: -7 * $0, to: day) }
-            .filter { d in store.sessions.contains { cal.isDate($0.startTime, inSameDayAs: d) } }
-        let usual = past.isEmpty ? nil : past.map { focus(on: $0, before: cutoff) }.reduce(0, +) / Double(past.count)
-        let weekday = day.formatted(.dateTime.weekday(.wide))
-        HStack(alignment: .center, spacing: 28) {
-            VStack(spacing: 8) {
-                ring(arcs, guesses)
-                    .frame(width: 220, height: 220)
-                HStack(spacing: 12) {
-                    Label("Outer: you", systemImage: "circle")
-                    Label("Inner: screen", systemImage: "circle.dotted")
-                }
-                .labelStyle(.titleOnly)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-            }
-            VStack(alignment: .leading, spacing: 16) {
-                heroNumber(fmt(today), "focus",
-                          usual.map { u in
-                              let d = today - u
-                              guard abs(d) >= 5 else { return "about your usual \(weekday)\(isToday ? " by now" : "")" }
-                              return "\(fmt(abs(d))) \(d > 0 ? "more" : "less") than your usual \(weekday)\(isToday ? " by now" : "")"
-                          } ?? "no other \(weekday)s yet",
-                          goal: settings.dailyGoal > 0 ? {
-                              let goal = Double(settings.dailyGoal) * 60
-                              return today >= goal ? "\(settings.dailyGoal)h goal met, \(fmt(today - goal)) to spare"
-                                  : "\(fmt(goal - today)) to your \(settings.dailyGoal)h goal"
-                          }() : nil,
-                          met: settings.dailyGoal > 0 && today / 60 >= Double(settings.dailyGoal))
-                let streak = store.currentStreak
-                if isToday, streak > 0 {
-                    bigNumber("\(streak)", "day streak", "\(fmt(store.totalWorkHours * 60)) of focus all-time", tint: .primary)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(20)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
-    }
-
-    private func heroNumber(_ value: String, _ unit: String, _ line: String, goal: String?, met: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(value).font(.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit())
-                Text(unit).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
-            }
-            if let goal {
-                Label(goal, systemImage: met ? "checkmark.circle.fill" : "target")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(met ? Color.good : .secondary)
-            }
-            Text(line).font(.system(size: 13)).foregroundStyle(.secondary)
-        }
-    }
-
-    private func bigNumber(_ value: String, _ unit: String, _ line: String, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(value).font(.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(tint)
-                Text(unit).font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary)
-            }
-            Text(line).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
-        }
-    }
-
-    private func agreement(_ arcs: [Arc], _ guesses: [Arc]) -> Double? {
-        var total = 0.0, same = 0.0
-        for g in guesses {
-            for a in arcs {
-                let o = min(g.end, a.end).timeIntervalSince(max(g.start, a.start))
-                guard o > 0 else { continue }
-                total += o
-                if a.label == g.label { same += o }
-            }
-        }
-        return total >= 600 ? same / total : nil
-    }
-
-    private func angle(_ d: Date) -> Angle {
-        .degrees(d.timeIntervalSince(day) / 86400 * 360 - 90)
-    }
-
-    private func ring(_ arcs: [Arc], _ guesses: [Arc]) -> some View {
-        GeometryReader { g in
-            let size = min(g.size.width, g.size.height)
-            let c = CGPoint(x: g.size.width / 2, y: g.size.height / 2)
-            ZStack {
-                Canvas { ctx, _ in
-                    func band(_ list: [Arc], radius: CGFloat, width: CGFloat, alpha: Double) {
-                        var track = Path()
-                        track.addArc(center: c, radius: radius, startAngle: .zero, endAngle: .degrees(360), clockwise: false)
-                        ctx.stroke(track, with: .color(.primary.opacity(0.07)), lineWidth: width)
-                        for a in list {
-                            var p = Path()
-                            p.addArc(center: c, radius: radius, startAngle: angle(a.start), endAngle: angle(a.end), clockwise: false)
-                            let col = a.label == "Break" ? TimerView.breakBlue.opacity(0.5) : categoryColor(a.label)
-                            ctx.stroke(p, with: .color(col.opacity(alpha)), style: StrokeStyle(lineWidth: width, lineCap: .butt))
-                        }
-                    }
-                    band(arcs, radius: size / 2 - 26, width: 16, alpha: 1)
-                    band(guesses, radius: size / 2 - 46, width: 8, alpha: 0.8)
-                    for h in stride(from: 0, to: 24, by: 3) {
-                        let a = Angle.degrees(Double(h) / 24 * 360 - 90).radians
-                        let r1 = size / 2 - 15, r2 = size / 2 - (h % 6 == 0 ? 19 : 17)
-                        var t = Path()
-                        t.move(to: CGPoint(x: c.x + cos(a) * r1, y: c.y + sin(a) * r1))
-                        t.addLine(to: CGPoint(x: c.x + cos(a) * r2, y: c.y + sin(a) * r2))
-                        ctx.stroke(t, with: .color(.secondary.opacity(0.6)), lineWidth: 1)
-                    }
-                    if let hand = scrub ?? (isToday ? Date() : nil) {
-                        let a = angle(hand).radians
-                        var p = Path()
-                        p.move(to: CGPoint(x: c.x + cos(a) * (size / 2 - 54), y: c.y + sin(a) * (size / 2 - 54)))
-                        p.addLine(to: CGPoint(x: c.x + cos(a) * (size / 2 - 16), y: c.y + sin(a) * (size / 2 - 16)))
-                        ctx.stroke(p, with: .color(.primary), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    }
-                }
-                ForEach([(0, "12a"), (6, "6a"), (12, "12p"), (18, "6p")], id: \.0) { h, label in
-                    let a = Angle.degrees(Double(h) / 24 * 360 - 90).radians
-                    Text(label).font(.system(size: 11)).foregroundStyle(.secondary)
-                        .position(x: c.x + cos(a) * (size / 2 - 6), y: c.y + sin(a) * (size / 2 - 6))
-                }
-                center(arcs, guesses)
-            }
-            .contentShape(Circle())
-            .onContinuousHover { phase in
-                switch phase {
-                case .active(let p):
-                    var a = atan2(p.y - c.y, p.x - c.x) + .pi / 2
-                    if a < 0 { a += 2 * .pi }
-                    scrub = day.addingTimeInterval(a / (2 * .pi) * 86400)
-                case .ended: scrub = nil
-                }
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Day ring: tracked categories outside, screen guesses inside")
-    }
-
-    @ViewBuilder
-    private func center(_ arcs: [Arc], _ guesses: [Arc]) -> some View {
-        VStack(spacing: 2) {
-            if let t = scrub {
-                Text(t.formatted(date: .omitted, time: .shortened)).font(.system(size: 15, weight: .semibold).monospacedDigit())
-                let you = arcs.last { $0.start <= t && $0.end > t }?.label
-                let it = guesses.last { $0.start <= t && $0.end > t }?.label
-                Text("You: \(you ?? "nothing")").font(.system(size: 12)).foregroundStyle(.secondary)
-                Text("Screen: \(it ?? "nothing")").font(.system(size: 12))
-                    .foregroundStyle(it != nil && you != nil && it != you ? Color.orange : .secondary)
-            } else {
-                if isToday {
-                    Text(Date().formatted(date: .omitted, time: .shortened)).font(.system(size: 15, weight: .semibold).monospacedDigit())
-                    if let now = arcs.last(where: { $0.start <= Date() && $0.end >= Date().addingTimeInterval(-60) })?.label {
-                        Text(now).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
-                    }
-                } else {
-                    Text(day.formatted(.dateTime.weekday(.abbreviated).month().day())).font(.system(size: 15, weight: .semibold))
-                }
-            }
-        }
-    }
-
-    private func fmt(_ m: Double) -> String {
-        durationText(minutes: m)
-    }
-}
-
 
 // MARK: - Insights
 

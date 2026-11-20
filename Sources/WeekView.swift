@@ -111,11 +111,26 @@ struct WhereTimeWentSection: View {
     let onSelectDay: (Date) -> Void
 
     private let green = Color(red: 0.25, green: 0.72, blue: 0.53)
+    @State private var cachedLedgers: (week: WeekLedger, prev: WeekLedger)?
 
-    var body: some View {
+    private var ledgerKey: String {
+        "\(endDay.timeIntervalSince1970)|\(store.sessions.count)|\(store.sessions.last?.id.uuidString ?? "")|\(live.count)|\(presence.spans.count)"
+    }
+
+    private func recomputeLedgers() {
         let week = WeekLedger(store: store, live: live, endDay: endDay, presence: presence.spans)
         let prevEnd = Calendar.current.date(byAdding: .day, value: -7, to: endDay)!
         let prev = WeekLedger(store: store, live: [], endDay: prevEnd, presence: presence.spans)
+        cachedLedgers = (week, prev)
+    }
+
+    var body: some View {
+        let ledgers = cachedLedgers ?? (
+            WeekLedger(store: store, live: live, endDay: endDay, presence: presence.spans),
+            WeekLedger(store: store, live: [], endDay: Calendar.current.date(byAdding: .day, value: -7, to: endDay)!, presence: presence.spans)
+        )
+        let week = ledgers.week
+        let prev = ledgers.prev
         let coverage = week.elapsedMinutes > 0 ? 1 - week.untrackedMinutes / week.elapsedMinutes : 0
 
         VStack(alignment: .leading, spacing: 10) {
@@ -139,6 +154,8 @@ struct WhereTimeWentSection: View {
         .padding(16)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
         .id("week-where")
+        .onAppear { recomputeLedgers() }
+        .onChange(of: ledgerKey) { _, _ in recomputeLedgers() }
     }
 
     // MARK: - 7 × 24h strips

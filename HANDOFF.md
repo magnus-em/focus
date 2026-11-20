@@ -2,15 +2,36 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-11-20 (Interview Prep Hub rework for SWE/Quant/ML; removed expired `PrepSprint.anduril`, duplicate LeetCode trackers, and legacy `ProblemsView`).
+Last touched: 2026-11-20 (App-wide performance, architecture & UX overhaul: eliminated main-thread re-render storms/I/O/WindowServer IPC stalls, redesigned Settings into 4 tabs, integrated Interview Prep into Dashboard Day/Week & Ask Focus, pruned dead DashboardView code, and fixed window lifecycle timer leaks).
+
+## App-wide performance, architecture & UX overhaul — 11/20
+
+- **Re-render & main-thread stall elimination**:
+  - `FocusStreakStore`: added equality guard on `focusing = kind != nil` (was firing `objectWillChange` at 1 Hz unconditionally).
+  - `AIChatStore`: added equality guard on `trusted = AXIsProcessTrusted()` (was firing every 4s).
+  - `TimerManager`: guarded `mirror()` `@Published` mutations and deduplicated `clock.objectWillChange` ticks to 1 Hz on whole-second changes (was 2 Hz).
+  - `MenuBarTitle` (`LockInApp.swift`): memoized rendered `NSImage` + SF Symbol template keyed by `(title, symbol, text, pointSize)`.
+  - `ScreenWatcher` + `ScreenActivityView`: split high-churn diagnostics (`stage`, `lastSnapshot`, `coachStatus`) into `ScreenInspector`, guarded `status` mutations, moved `save()` / `pollDevices()` JSON encoding + disk writes onto serial `ioQueue` (sync flush only on quit), and added pure `ScreenWatcher.macScreen(...)` for off-main-thread slicing.
+  - `WindowTimelineRecorder`: moved 1 Hz `CGWindowListCopyWindowInfo` off `@MainActor` onto serial `windowQueue` and shared `latestRawTitle` with `ScreenWatcher.titleWatch` (eliminating duplicate WindowServer IPC).
+  - `TimerView`: removed `@ObservedObject ScreenWatcher.shared`, cached screen attention + yesterday's untracked holes out of `body`, gated the 60s `refreshDrift`/`refreshStory` loop on `isVisible && detent == .large`, ranked `todayFix` by impact (ignoring `<5m` calendar overlaps), wrapped `goalRing` in `TimelineView(.everyMinute)`, and fixed idle Start button tint.
+  - `DayStoryModel` + `WeekStoryModel` + `ClassCalendar` + `CoachDayWorker`: batched 28-day EventKit queries into one predicate (`ClassCalendar.classes(from:to:)`), cached missing `CoachDayWorker` files, and moved all 1-day/28-day span slicing, disk reads, and `DayStory.build` off `@MainActor`. Also offloaded `DashboardView.refreshWhy()` off `@MainActor`.
+  - `SessionStore`: moved disk-space check off `@MainActor` and guarded `overlaps`/`lowDiskGB` publishing.
+  - Window lifecycle leaks fixed: `DashboardWindowController` (`DashboardVisibility`) and `InsightsWindowController` (`windowWillClose`) now pause periodic timers & live subscriptions when their `isReleasedWhenClosed = false` windows close.
+  - View caches: cached computed state in `StatsView`, `HealthView` (`weeks` was scanning 12 weeks × all sessions 5× per render), and `WhereTimeWentSection` (`WeekLedger`s).
+- **Product & UX cohesion**:
+  - **Settings** (`SettingsView.swift`): redesigned 20-card scroll wall into 4 segmented tabs (`General`, `Tracking`, `Tools`, `Sync`), removed dead legacy cards (`Problem goals`, `Problem sources`, duplicate `Interview` date), tucked dormant modules (`Commitment`, `Recall`, `Stat 110`) and screen diagnostics into collapsible disclosures.
+  - **Dashboard** (`DashboardView.swift`, `DayCalendarView.swift`, `WeekPageView.swift`): deleted dead `DayRingSection`, `DashboardDeferredSection`, `DashboardFocusSummary`, and per-call `DateFormatter`s; removed temporary `Calendar | Classic` toggle from toolbar and added a 1-click `Today` jump button; added **Interview Prep** cards to Day side column and Week page (with SWE/Quant/ML breakdown + due redos + Open Prep Hub).
+  - **Ask Focus** (`CoachChatView.swift`): injected live Interview Prep Hub summary (today/7d minutes by track, readiness, due redos, failure modes, upcoming interview), added prep suggestion chip & New chat reset button.
+  - **Navigation** (`LockInApp.swift`, `QuickSwitch.swift`): grouped `More` menu cleanly (Core · Tools · System), added `Interview Prep`, `Insights`, `Reading list`, and `Math Sprint` to `⌃⌥⌘J` switcher, and fed PrepStore SWE reps into `InsightsStore.leetCodeProvider`.
+  - Silenced remaining Swift compiler warnings (`LogCorrection`, `StatsView`, `ScreenActivityView`, `InsightsStore`, `WindowTimelineRecorder`, `ScreenWatcher`) and fixed fractional weekly goal hours formatting in `PrepView.swift`.
+- Still open: declarative cleanup of `FocusCore/ScreenClassificationPolicy.swift`.
 
 ## Interview Prep Hub — 11/20
 
 - Reworked LeetCode tracking into a unified **Interview Prep Hub** (`FocusCore/PrepCore.swift`, `FocusCore/PrepCatalog.swift`, `Sources/PrepStore.swift`, `Sources/PrepView.swift`) for 1–2h/day across **SWE, Quant, and ML**.
 - Removed expired hardcoded `PrepSprint.anduril`, passive `LeetCodePracticeState`, duplicate `LeetCodeAttemptStore`, OCR `LeetCodeSolveDraftStore`, and legacy `ProblemsView`/`ProblemDetailView` (net -5,400+ lines of duplicate code).
 - Fixed stale `ReadingPolicyTests` HackerRank assertion (`LeetCode` per 11/19 policy).
-- Verified: 370 FocusCore tests pass, signed Mac deploy via `./deploy.sh`, hidden light/dark gallery screenshots (`prep-today`, `prep-bank`, `prep-readiness`, `prep-debrief`, `popover-2`).
-- Still open: broader cleanup of dead pre-DayStory code in `DashboardView.swift` and declarative refactor of `ScreenClassificationPolicy.swift`.
+- Verified: 370 FocusCore tests pass, signed Mac deploy via `./deploy.sh`.
 
 ## Wrong? and reading accuracy — 11/14 (Claude)
 

@@ -26,26 +26,31 @@ final class DayStoryModel: ObservableObject {
         let end = cal.date(byAdding: .day, value: 1, to: start)!
         let now = Date()
         let tracked = sessions.map { Self.tracked($0, running: false) } + live.map { Self.tracked($0, running: true) }
-        let (screen, notes) = Self.screen(from: start, to: min(end, now))
         let events = ClassCalendar.shared.classes(on: day).map {
             DayStory.CalendarEvent(start: $0.start, end: $0.end, title: $0.title)
         }
         let prefixes = ClassCalendar.shared.coursePrefixes
         let context = CoachDayWorker.courseContext(for: [day])
-        CoachDayWorker.shared.load(day)
-        let record = CoachDayWorker.shared.record(for: day)
-        let next = Lanes(tracked: tracked, screen: screen, events: events)
-        if next != lanes { lanes = next }
+        let cachedRecord = CoachDayWorker.shared.record(for: day)
+        let allSpans = ScreenWatcher.shared.spans
+        let allNotes = ScreenWatcher.shared.activityNotes
+        let ignored = Set(ScreenWatcher.userIgnored.keys)
+        let screenEnd = min(end, now)
         task?.cancel()
         task = Task { [weak self] in
-            let story = await Task.detached(priority: .userInitiated) {
+            let built = await Task.detached(priority: .userInitiated) {
+                let (screen, notes) = ScreenWatcher.macScreen(spans: allSpans, notes: allNotes, ignored: ignored,
+                                                              from: start, to: screenEnd)
+                let record = cachedRecord ?? CoachDayWorker.loadRecord(for: day)
                 let observations = Self.observations(for: day)
-                return DayStory.build(day: day, now: now, tracked: tracked, record: record, observations: observations,
-                                      events: events, screen: screen, notes: notes, focus: focus, coursePrefixes: prefixes,
-                                      categories: categories, course: CoachCourse.resolver(observations, context: context))
+                let story = DayStory.build(day: day, now: now, tracked: tracked, record: record, observations: observations,
+                                           events: events, screen: screen, notes: notes, focus: focus, coursePrefixes: prefixes,
+                                           categories: categories, course: CoachCourse.resolver(observations, context: context))
+                return (Lanes(tracked: tracked, screen: screen, events: events), story)
             }.value
             guard !Task.isCancelled, let self else { return }
-            if story != self.story { self.story = story }
+            if built.0 != self.lanes { self.lanes = built.0 }
+            if built.1 != self.story { self.story = built.1 }
             self.spent = cal.isDateInToday(day) ? await Coach.budget.spent(on: now) : nil
         }
     }

@@ -572,15 +572,44 @@ final class PrepStore: ObservableObject {
     // MARK: - Honest Prep Time Accounting (keeps coursework separate from interview prep)
 
     func todayTrackMinutes(now: Date = Date()) -> [ProblemDomain: Double] {
+        trackMinutes(on: now, now: now)
+    }
+
+    func trackMinutes(on day: Date, now: Date = Date()) -> [ProblemDomain: Double] {
+        let cal = Calendar.current
+        let isToday = cal.isDate(day, inSameDayAs: now)
+        let start = cal.startOfDay(for: day)
+        let through = isToday ? now : (cal.date(byAdding: .day, value: 1, to: start) ?? now)
         let saved = FocusStats.focusCategoryMinutes(
             sessionStore.sessions,
-            live: timer?.currentInProgressSession,
-            on: now,
-            through: now,
+            live: isToday ? timer?.currentInProgressSession : nil,
+            on: start,
+            through: through,
             lifeTags: []
         )
-        let todayReps = reps.filter { !$0.unrated && Calendar.current.isDate($0.date, inSameDayAs: now) }
-        return combineTrackMinutes(categoryMinutes: saved, reps: todayReps, includeLiveRunning: true, now: now)
+        let dayReps = reps.filter { !$0.unrated && cal.isDate($0.date, inSameDayAs: start) }
+        return combineTrackMinutes(categoryMinutes: saved, reps: dayReps, includeLiveRunning: isToday, now: now)
+    }
+
+    func trackMinutes(endingOn endDay: Date, now: Date = Date()) -> [ProblemDomain: Double] {
+        let cal = Calendar.current
+        let endStart = cal.startOfDay(for: endDay)
+        let start = cal.date(byAdding: .day, value: -6, to: endStart) ?? endStart
+        let endBound = cal.date(byAdding: .day, value: 1, to: endStart) ?? endStart
+        let includesToday = cal.isDate(endStart, inSameDayAs: now)
+
+        var catTotals: [String: Double] = [:]
+        for offset in 0..<7 {
+            guard let day = cal.date(byAdding: .day, value: -offset, to: endStart),
+                  let next = cal.date(byAdding: .day, value: 1, to: day) else { continue }
+            let isToday = cal.isDate(day, inSameDayAs: now)
+            let live = isToday ? timer?.currentInProgressSession : nil
+            let through = isToday ? now : next
+            let m = FocusStats.focusCategoryMinutes(sessionStore.sessions, live: live, on: day, through: through, lifeTags: [])
+            for (k, v) in m { catTotals[k, default: 0] += v }
+        }
+        let weekReps = reps.filter { !$0.unrated && $0.date >= start && $0.date < endBound }
+        return combineTrackMinutes(categoryMinutes: catTotals, reps: weekReps, includeLiveRunning: includesToday, now: now)
     }
 
     var todayPrepMinutes: Double {
@@ -592,20 +621,7 @@ final class PrepStore: ObservableObject {
     }
 
     func weeklyTrackMinutes(now: Date = Date()) -> [ProblemDomain: Double] {
-        let cal = Calendar.current
-        let todayStart = cal.startOfDay(for: now)
-        let start = cal.date(byAdding: .day, value: -6, to: todayStart) ?? todayStart
-
-        var catTotals: [String: Double] = [:]
-        for offset in 0..<7 {
-            guard let day = cal.date(byAdding: .day, value: -offset, to: todayStart) else { continue }
-            let live = offset == 0 ? timer?.currentInProgressSession : nil
-            let through = offset == 0 ? now : cal.date(byAdding: .day, value: 1, to: day)!
-            let m = FocusStats.focusCategoryMinutes(sessionStore.sessions, live: live, on: day, through: through, lifeTags: [])
-            for (k, v) in m { catTotals[k, default: 0] += v }
-        }
-        let weekReps = reps.filter { !$0.unrated && $0.date >= start }
-        return combineTrackMinutes(categoryMinutes: catTotals, reps: weekReps, includeLiveRunning: true, now: now)
+        trackMinutes(endingOn: now, now: now)
     }
 
     func priorWeekPrepMinutes(now: Date = Date()) -> Double {

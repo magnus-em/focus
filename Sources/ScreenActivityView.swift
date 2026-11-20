@@ -5,6 +5,7 @@ import FocusCore
 /// study notes per block, next to what was tracked so accuracy can be judged.
 struct ScreenActivitySection: View {
     @ObservedObject var watcher: ScreenWatcher
+    @ObservedObject private var inspectorState = ScreenWatcher.shared.inspector
     let day: Date
     let sessions: [WorkSession]
 
@@ -112,7 +113,7 @@ struct ScreenActivitySection: View {
                     Image(systemName: showInspector ? "chevron.down" : "chevron.right").font(.system(size: 8, weight: .bold))
                     Text("What it sees right now")
                     Spacer()
-                    if !watcher.coachStatus.isEmpty { Text(watcher.coachStatus).lineLimit(1).foregroundStyle(Color.secondaryText) }
+                    if !inspectorState.coachStatus.isEmpty { Text(inspectorState.coachStatus).lineLimit(1).foregroundStyle(Color.secondaryText) }
                 }
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(.secondary)
@@ -120,13 +121,13 @@ struct ScreenActivitySection: View {
             }
             .buttonStyle(.plainHit)
             if showInspector {
-                if let x = watcher.lastSnapshot {
+                if let x = inspectorState.lastSnapshot {
                     VStack(alignment: .leading, spacing: 4) {
                         row("When", "\(x.date.formatted(date: .omitted, time: .standard)) · took \(String(format: "%.1f", x.seconds))s · \(x.active ? "you were active" : "idle, doesn't count")")
                         row("Window", x.title.isEmpty ? x.app : "\(x.app): \(x.title)")
                         row("Label", "\(x.category ?? "none") · from \(x.source)")
                         row("Summary", x.summary)
-                        row("Card", watcher.coachStatus)
+                        row("Card", inspectorState.coachStatus)
                         HStack {
                             Text("Text read (\(x.text.count) chars)").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.secondary)
                             Spacer()
@@ -555,6 +556,7 @@ struct DistractionSection: View {
 /// blocks and what you tracked. Zoom to 15 min to see each 15s snapshot.
 struct ScreenTimelineSection: View {
     @ObservedObject var watcher: ScreenWatcher
+    @ObservedObject private var inspectorState = ScreenWatcher.shared.inspector
     let day: Date
     let sessions: [WorkSession]
 
@@ -630,24 +632,24 @@ struct ScreenTimelineSection: View {
     /// What the watcher is doing this second, then the last snapshot and why
     /// a card did or didn't fire, so testing a switch shows each stage.
     private func liveLine(_ now: Date) -> some View {
-        let stage = watcher.stage
+        let stage = inspectorState.stage
         let next = watcher.nextSnapshotAt.map { max(0, Int($0.timeIntervalSince(now).rounded(.up))) }
         let paused = !watcher.status.hasPrefix("Watching")
         let head: String = !stage.isEmpty ? "\(stage)…"
             : paused ? watcher.status
             : next.map { "Watching · next snapshot in \($0)s" } ?? "Watching"
         var detail: [String] = []
-        if let last = watcher.lastSnapshot {
+        if let last = inspectorState.lastSnapshot {
             detail.append("Last snapshot \(last.date.formatted(date: .omitted, time: .standard)): \(last.app)\(last.title.isEmpty ? "" : ", \(last.title)")")
             detail.append("Label \(last.category ?? "none"), from \(last.source), in \(String(format: "%.1f", last.seconds))s")
         }
-        if !watcher.coachStatus.isEmpty { detail.append(watcher.coachStatus) }
+        if !inspectorState.coachStatus.isEmpty { detail.append(inspectorState.coachStatus) }
         return HStack(spacing: 6) {
             Circle().fill(stage.isEmpty ? Color.secondaryText.opacity(paused ? 0.4 : 0.8) : Color.good).frame(width: 7, height: 7)
                 .opacity(stage.isEmpty || Int(now.timeIntervalSince1970 * 2) % 2 == 0 ? 1 : 0.35)
             Text(head).foregroundStyle(stage.isEmpty ? .secondary : .primary).lineLimit(1)
-            if !watcher.coachStatus.isEmpty {
-                Text("· \(watcher.coachStatus)").foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+            if !inspectorState.coachStatus.isEmpty {
+                Text("· \(inspectorState.coachStatus)").foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
             }
         }
         .font(.system(size: 12).monospacedDigit())
@@ -720,7 +722,6 @@ struct ScreenTimelineSection: View {
                 if t != c { disagree += d }
             }
         }
-        let total = max(minutes.values.reduce(0, +), 1)
         let cats = minutes.sorted { $0.value > $1.value }
         let missed = sw.filter { $0.lag == nil }.count
         return VStack(alignment: .leading, spacing: 10) {

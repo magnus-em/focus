@@ -243,17 +243,27 @@ struct FocusApp: App {
         QuickSwitch.shared = QuickSwitch(timer: timer, settings: appSettings, days: days)
         QuickSwitch.shared?.openDashboard = {
             dashboard.open(sessionStore: store, problemStore: problems, homeworkStore: homework,
-                           settings: appSettings, dayStore: days, timerManager: timer, browserStore: browser)
+                           settings: appSettings, dayStore: days, timerManager: timer,
+                           browserStore: browser, prepStore: prep, openPrep: prep.openPrepHub)
+        }
+        QuickSwitch.shared?.openZetamac = {
+            zetamacCtrl.open(store: zetamac)
         }
         if appSettings.needsCommitmentToday, let text = days.todayRecord?.commitmentText, !text.isEmpty {
             appSettings.markCommitmentDone(text: text)
         }
         AwayCoach.shared = AwayCoach(timer: timer, store: store, settings: appSettings, days: days)
         ScreenCoach.shared = ScreenCoach(timer: timer, settings: appSettings, days: days)
-        InsightsStore.shared.leetCodeProvider = { [weak problems] in
-            (problems?.problems ?? []).filter {
+        InsightsStore.shared.leetCodeProvider = { [weak problems, weak prep] in
+            let fromPrep = (prep?.reps ?? []).filter { $0.track == .swe }.map(\.date)
+            let legacy = (problems?.problems ?? []).filter {
                 $0.domain == .swe && ($0.url.contains("leetcode.com/problems") || $0.source.caseInsensitiveCompare("LeetCode") == .orderedSame)
             }.map(\.date)
+            var merged = fromPrep
+            for d in legacy where !fromPrep.contains(where: { abs($0.timeIntervalSince(d)) < 300 }) {
+                merged.append(d)
+            }
+            return merged
         }
         FocusModes.shared.start(timer: timer)
         CoachDayWorker.shared.start(store: store, days: days, settings: appSettings)
@@ -271,6 +281,7 @@ struct FocusApp: App {
                 DesignGallery.show(
                     DashboardView(sessionStore: store, problemStore: problems, homeworkStore: homework, settings: appSettings,
                                   dayStore: days, timerManager: timer, browserStore: browser,
+                                  prepStore: prep, openPrep: prep.openPrepHub,
                                   initialDestination: ["dashboard-trends", "dashboard-week"].contains(base) ? "Week"
                                       : base == "dashboard-insights" ? "Insights" : "Day",
                                   initialDay: galleryDay,
@@ -376,7 +387,7 @@ struct FocusApp: App {
             queue: .main
         ) { _ in
             timer.saveOnQuit()
-            MainActor.assumeIsolated { ScreenWatcher.shared.save() }
+            MainActor.assumeIsolated { ScreenWatcher.shared.save(sync: true) }
             if SiteBlocker.hasStaleEntries() { SiteBlocker.unblockAll() }
         }
     }
@@ -405,7 +416,9 @@ struct FocusApp: App {
                         settings: settings,
                         dayStore: dayStore,
                         timerManager: timerManager,
-                        browserStore: browserStore
+                        browserStore: browserStore,
+                        prepStore: prepStore,
+                        openPrep: prepStore.openPrepHub
                     )
                 },
                 openOnboarding: { [self] in
@@ -501,18 +514,35 @@ struct MenuBarTitle: View {
         return "\(head): \(d)"
     }
 
+    @MainActor private static var imageCacheKey = ""
+    @MainActor private static var imageCacheValue: NSImage?
+    @MainActor private static var symbolCache: [String: NSImage] = [:]
+
     /// The menu bar drops symbols inside a Text, so this line is drawn as one template image.
+    /// Memoized on its exact string + symbol inputs so redundant SwiftUI passes skip CoreText allocation.
+    @MainActor
     static func image(_ title: String, symbol: String?, _ text: String) -> NSImage {
-        let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular)
+        let pointSize = NSFont.menuBarFont(ofSize: 0).pointSize
+        let key = "\(title)|\(symbol ?? "")|\(text)|\(pointSize)"
+        if key == imageCacheKey, let cached = imageCacheValue { return cached }
+        let font = NSFont.monospacedDigitSystemFont(ofSize: pointSize, weight: .regular)
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.black]
         let line = NSMutableAttributedString(string: title + "   ", attributes: attrs)
-        if let symbol, let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: font.pointSize - 1, weight: .regular)) {
-            let a = NSTextAttachment()
-            a.image = img
-            a.bounds = NSRect(x: 0, y: (font.capHeight - img.size.height) / 2, width: img.size.width, height: img.size.height)
-            line.append(NSAttributedString(attachment: a))
-            line.append(NSAttributedString(string: " ", attributes: attrs))
+        if let symbol {
+            let symKey = "\(symbol)|\(pointSize)"
+            let img: NSImage? = symbolCache[symKey] ?? {
+                let created = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+                    .withSymbolConfiguration(.init(pointSize: font.pointSize - 1, weight: .regular))
+                if let created { symbolCache[symKey] = created }
+                return created
+            }()
+            if let img {
+                let a = NSTextAttachment()
+                a.image = img
+                a.bounds = NSRect(x: 0, y: (font.capHeight - img.size.height) / 2, width: img.size.width, height: img.size.height)
+                line.append(NSAttributedString(attachment: a))
+                line.append(NSAttributedString(string: " ", attributes: attrs))
+            }
         }
         line.append(NSAttributedString(string: text, attributes: attrs))
         let size = line.size()
@@ -521,6 +551,8 @@ struct MenuBarTitle: View {
             return true
         }
         img.isTemplate = true
+        imageCacheKey = key
+        imageCacheValue = img
         return img
     }
 
@@ -664,20 +696,22 @@ struct PopoverContent: View {
             ? PrepClock.format(prepStore.state.running?.elapsed(at: prepStore.now) ?? 0)
             : PrepClock.minutesLabel(prepStore.todayPrepMinutes)
         return [
-            .init(title: "Settings", icon: "gearshape") { selectedTab = 4 },
-            .init(title: "Interview Prep", icon: "chevron.left.forwardslash.chevron.right", badge: prepBadge, divider: true, action: openPrep),
-            .init(title: "Practice", icon: "scope",
-                  badge: practiceStore.isActive ? practiceElapsedShort : (dueReviewBadge > 0 ? "\(dueReviewBadge) due" : nil),
-                  action: openPractice),
-            .init(title: "Recall", icon: "brain.head.profile", badge: recallDue > 0 ? "\(recallDue) due" : nil, action: openRecall),
-            .init(title: "Reading list", icon: "book", badge: readerInbox > 0 ? "\(readerInbox)" : nil) {
+            .init(title: "Dashboard", icon: "rectangle.grid.2x2", action: openDashboard),
+            .init(title: "Interview Prep", icon: "chevron.left.forwardslash.chevron.right", badge: prepBadge, action: openPrep),
+            .init(title: "Insights", icon: "flag") { InsightsWindowController.shared.open() },
+            .init(title: "Ask Focus", icon: "bubble.left.and.text.bubble.right") { CoachChatWindow.shared.open() },
+            .init(title: "Reading list", icon: "book", badge: readerInbox > 0 ? "\(readerInbox)" : nil, divider: true) {
                 ReaderWindowController.shared.open()
             },
             .init(title: "Math Sprint", icon: "plus.forwardslash.minus",
                   badge: zetamacStore.isGameActive ? zetamacLiveTimeShort : (zetamacStore.bestScore > 0 ? "best \(zetamacStore.bestScore)" : nil),
                   action: openZetamac),
-            .init(title: "Dashboard", icon: "rectangle.grid.2x2", action: openDashboard),
-            .init(title: "End Day", icon: "moon", divider: true) {
+            .init(title: "Stat 110 Practice", icon: "scope",
+                  badge: practiceStore.isActive ? practiceElapsedShort : (dueReviewBadge > 0 ? "\(dueReviewBadge) due" : nil),
+                  action: openPractice),
+            .init(title: "Recall", icon: "brain.head.profile", badge: recallDue > 0 ? "\(recallDue) due" : nil, action: openRecall),
+            .init(title: "Settings", icon: "gearshape", divider: true) { selectedTab = 4 },
+            .init(title: "End Day", icon: "moon") {
                 withAnimation(.spring(response: 0.55, dampingFraction: 0.85)) { dayStore.endDay() }
                 if dayStore.todayCommitmentNeedsReview, let r = dayStore.todayRecord {
                     reviewTarget = r
@@ -905,7 +939,7 @@ struct PageBar: View {
             .menuStyle(.button)
             .buttonStyle(.plainHit)
             .menuIndicator(.hidden)
-            .help("Settings, LeetCode, Practice, Recall, Math Sprint, Dashboard, End Day")
+            .help("Dashboard, Interview Prep, Insights, Ask Focus, Reading list, Math Sprint, Settings, End Day")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)

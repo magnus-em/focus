@@ -30,10 +30,12 @@ struct TimerView: View {
     @Binding var detent: Detent
     var onOpenDose: () -> Void = {}
     @ObservedObject private var syncMonitor = CloudSyncMonitor.shared
-    @ObservedObject private var watcher = ScreenWatcher.shared
     @ObservedObject private var streak = FocusStreakStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isVisible = false
     @State private var savedCategoryTotals: [String: Double] = [:]
+    @State private var cachedScreenAttention: (category: String, since: Date)?
+    @State private var cachedYesterdayHoles: Double = 0
     @State private var whereWasI: WhereWasI.Line?
     /// Minutes today the screen showed a life category during focus blocks.
     @State private var possibleDrift: Double = 0
@@ -111,8 +113,21 @@ struct TimerView: View {
         .padding(.horizontal, 16)
         .padding(.top, 18)
         .padding(.bottom, 6)
-        .onReceive(store.$sessions) { refreshFocusTotals($0) }
-        .task {
+        .onAppear {
+            isVisible = true
+            refreshFocusTotals(store.sessions)
+            refreshAttention()
+        }
+        .onDisappear { isVisible = false }
+        .onReceive(store.$sessions) {
+            refreshFocusTotals($0)
+            if isVisible { refreshAttention() }
+        }
+        .onReceive(ScreenWatcher.shared.sampleDidRecord) {
+            if isVisible { refreshAttention() }
+        }
+        .task(id: "\(isVisible)|\(detent.rawValue)") {
+            guard isVisible, detent == .large else { return }
             while !Task.isCancelled {
                 refreshDrift()
                 refreshStory()
@@ -120,12 +135,31 @@ struct TimerView: View {
             }
         }
         .task(id: running) {
+            if isVisible { refreshAttention() }
             guard let running, running != "Break", !FocusCategories.isLife(running) else { whereWasI = nil; return }
             whereWasI = await CoachDayWorker.whereWasI(running: running)
         }
         .onChange(of: settings.lifeTags) { _, _ in refreshFocusTotals(store.sessions) }
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in refreshFocusTotals(store.sessions) }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            refreshFocusTotals(store.sessions)
+            if isVisible { refreshAttention() }
+        }
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: detent)
+    }
+
+    private func refreshAttention() {
+        let now = Date()
+        cachedYesterdayHoles = Calendar.current.component(.hour, from: now) < 12
+            ? store.untrackedMinutes(on: store.reviewWindow().from)
+            : 0
+        if let running, running != "Break", settings.screenWatch,
+           let block = ScreenWatcher.shared.activities(from: Calendar.current.startOfDay(for: now), to: now)
+               .last(where: { $0.device == nil && now.timeIntervalSince($0.end) < 90 }),
+           let c = block.category, c != running, now.timeIntervalSince(block.start) >= 60 {
+            cachedScreenAttention = (c, block.start)
+        } else {
+            cachedScreenAttention = nil
+        }
     }
 
     /// Shown next to focus, never subtracted: the screen can mislabel, and
@@ -138,7 +172,7 @@ struct TimerView: View {
             .map { WorkSession(startTime: $0.startTime, durationMinutes: now.timeIntervalSince($0.startTime) / 60,
                                type: $0.type, label: $0.label) }
         let today = store.sessions.filter { TimeIntegrity.end(of: $0) > day } + live
-        possibleDrift = watcher.drifts(sessions: today, from: day, to: now).reduce(0) { $0 + $1.minutes }
+        possibleDrift = ScreenWatcher.shared.drifts(sessions: today, from: day, to: now).reduce(0) { $0 + $1.minutes }
     }
 
     private func refreshStory() {
@@ -259,38 +293,40 @@ struct TimerView: View {
     /// Secondary to the timer: small, in the category's color, with a
     /// check once the day's goal is met.
     private var goalRing: some View {
-        let goal = Double(max(settings.dailyGoal, 1))
-        let hours = todayFocusMinutes / 60
-        let met = settings.dailyGoal > 0 && hours >= goal
-        return ZStack {
-            Circle().stroke(Color.primary.opacity(0.08), lineWidth: 7)
-            Circle()
-                .trim(from: 0, to: min(1, hours / goal))
-                .stroke(ringColor, style: StrokeStyle(lineWidth: 7, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .animation(reduceMotion ? nil : .smooth(duration: 0.4), value: hours)
-            // Past the goal, a second, lighter lap keeps the ring meaningful.
-            if met {
+        TimelineView(.everyMinute) { _ in
+            let goal = Double(max(settings.dailyGoal, 1))
+            let hours = todayFocusMinutes / 60
+            let met = settings.dailyGoal > 0 && hours >= goal
+            ZStack {
+                Circle().stroke(Color.primary.opacity(0.08), lineWidth: 7)
                 Circle()
-                    .trim(from: 0, to: min(1, hours / goal - 1))
-                    .stroke(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .trim(from: 0, to: min(1, hours / goal))
+                    .stroke(ringColor, style: StrokeStyle(lineWidth: 7, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-            }
-            VStack(spacing: 1) {
-                Text(hm(todayFocusMinutes))
-                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                    .contentTransition(.numericText())
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.4), value: hours)
+                // Past the goal, a second, lighter lap keeps the ring meaningful.
                 if met {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(Color.good)
-                } else if settings.dailyGoal > 0 {
-                    Text("of \(settings.dailyGoal)h goal").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Circle()
+                        .trim(from: 0, to: min(1, hours / goal - 1))
+                        .stroke(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                VStack(spacing: 1) {
+                    Text(hm(todayFocusMinutes))
+                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                        .contentTransition(.numericText())
+                    if met {
+                        Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(Color.good)
+                    } else if settings.dailyGoal > 0 {
+                        Text("of \(settings.dailyGoal)h goal").font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
                 }
             }
+            .frame(width: 72, height: 72)
+            .help(met ? "Today's \(settings.dailyGoal)h goal is met" : "Focus today toward your \(settings.dailyGoal)h goal")
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(hm(todayFocusMinutes)) focus today\(met ? ", goal met" : ", goal \(settings.dailyGoal) hours")")
         }
-        .frame(width: 72, height: 72)
-        .help(met ? "Today's \(settings.dailyGoal)h goal is met" : "Focus today toward your \(settings.dailyGoal)h goal")
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(hm(todayFocusMinutes)) focus today\(met ? ", goal met" : ", goal \(settings.dailyGoal) hours")")
     }
 
     /// Focus names what you're doing; this menu is for when it's wrong, or
@@ -449,7 +485,7 @@ struct TimerView: View {
             let from = timer.currentLabel
             timer.relabelRunning(tag)
             if let start = timer.sessionStartTime {
-                ReadingCorrection.logRename(from: from, to: tag, windows: watcher.correct(from: from, to: tag, since: start), since: start)
+                ReadingCorrection.logRename(from: from, to: tag, windows: ScreenWatcher.shared.correct(from: from, to: tag, since: start), since: start)
             }
         } else if timer.isActive || FocusCategories.isLife(tag) {
             if !(timer.isActive && !timer.isOnBreak && timer.currentLabel == tag) { timer.switchTo(tag) }
@@ -469,38 +505,34 @@ struct TimerView: View {
         case yesterday(Double)
     }
 
-    /// Today's most important fix from the day story: a class tracked as
-    /// something else, or a gap of 20 minutes or more. The running block's
+    /// Today's highest-impact fix from the day story: a class tracked as
+    /// something else (5m+), or a gap of 20 minutes or more. The running block's
     /// screen disagreement already has its own line.
     private var todayFix: DayStory.Fix? {
         let dismissed = Set(UserDefaults.standard.stringArray(forKey: DayStoryPage.dismissedKey) ?? [])
-        return story.story?.fixes.first { f in
+        return (story.story?.fixes ?? []).filter { f in
             guard !dismissed.contains(f.id), !f.running else { return false }
             switch f.kind {
-            case .calendar: return true
+            case .calendar: return f.minutes >= 5
             case .untracked: return f.minutes >= 20
             case .screenDiffers: return false
             }
         }
+        .max { $0.minutes < $1.minutes }
     }
 
     /// At most one, most urgent first. Yesterday's holes only in the morning:
     /// after noon they're in the End of Day review instead of nagging.
     private var currentAttention: Attention? {
-        let now = Date()
         if store.saveError != nil { return .storage("Couldn't save your log. Is the disk full?") }
         if let gb = store.lowDiskGB { return .storage(String(format: "Disk almost full: %.1f GB left", gb)) }
-        if let running, running != "Break", settings.screenWatch,
-           let block = watcher.activities(from: Calendar.current.startOfDay(for: now), to: now)
-               .last(where: { $0.device == nil && now.timeIntervalSince($0.end) < 90 }),
-           let c = block.category, c != running, now.timeIntervalSince(block.start) >= 60 {
-            return .screen(category: c, since: block.start)
+        if let screen = cachedScreenAttention {
+            return .screen(category: screen.category, since: screen.since)
         }
         if syncMonitor.health == .failing { return .sync("iCloud sync is failing. See Settings.") }
         if syncMonitor.health == .stale { return .sync("iCloud hasn't synced in 3 days.") }
         if let f = todayFix { return .fix(f) }
-        let holes = store.untrackedMinutes(on: store.reviewWindow().from)
-        if holes >= 15, Calendar.current.component(.hour, from: now) < 12 { return .yesterday(holes) }
+        if cachedYesterdayHoles >= 15 { return .yesterday(cachedYesterdayHoles) }
         return nil
     }
 
@@ -851,7 +883,11 @@ struct FocusTransportControls: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var returning: Bool { returnsFromBreak && timer.isActive && timer.isOnBreak && !timer.currentLabel.isEmpty }
-    private var tint: Color { timer.isActive && timer.isOnBreak && !returning ? TimerView.breakBlue : categoryColor(timer.currentLabel) }
+    private var tint: Color {
+        if timer.isActive && timer.isOnBreak && !returning { return TimerView.breakBlue }
+        if !timer.isActive && !timer.labelPickedByHand { return .accentColor }
+        return timer.currentLabel.isEmpty ? .accentColor : categoryColor(timer.currentLabel)
+    }
     private var title: String {
         if returning { return "Back to \(timer.currentLabel)" }
         if timer.isRunning { return "Pause" }

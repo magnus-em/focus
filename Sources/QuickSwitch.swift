@@ -25,6 +25,7 @@ final class QuickSwitch {
     var openRecall: (() -> Void)?
     var openReview: (() -> Void)?
     var openPrep: (() -> Void)?
+    var openZetamac: (() -> Void)?
     var openGallery: ((String, Bool) -> Void)?
     private static let testPanel = AwayPanel()
     var openDashboard: (() -> Void)?
@@ -365,10 +366,18 @@ private struct SwitcherView: View {
             out.append(Item(title: "Wrong?", detail: "what's in front is…", color: nil, icon: "questionmark.circle", hint: "⌃⌥⌘'") {})
         }
         out.append(Item(title: "Dashboard", color: nil, icon: "rectangle.grid.2x2") { quick.openDashboard?() })
-        out.append(Item(title: "Recall", color: nil, icon: "brain.head.profile", hint: "⌃⌥⌘;") { quick.openRecall?() })
+        out.append(Item(title: "Interview Prep", detail: "SWE · Quant · ML", color: nil, icon: "chevron.left.forwardslash.chevron.right") { quick.openPrep?() })
+        out.append(Item(title: "Insights", detail: "goals & focus stretches", color: nil, icon: "flag", hint: "⌃⌥⌘G") {
+            Task { @MainActor in InsightsWindowController.shared.open() }
+        })
         out.append(Item(title: "Ask Focus", color: nil, icon: "bubble.left.and.text.bubble.right") {
             Task { @MainActor in CoachChatWindow.shared.open() }
         })
+        out.append(Item(title: "Reading list", color: nil, icon: "book") {
+            Task { @MainActor in ReaderWindowController.shared.open() }
+        })
+        out.append(Item(title: "Math Sprint", detail: "mental arithmetic", color: nil, icon: "plus.forwardslash.minus") { quick.openZetamac?() })
+        out.append(Item(title: "Recall", color: nil, icon: "brain.head.profile", hint: "⌃⌥⌘;") { quick.openRecall?() })
         out.append(Item(title: "End day", detail: "review", color: nil, icon: "moon") { quick.openReview?() })
         return out
     }

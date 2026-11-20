@@ -1118,7 +1118,7 @@ struct PrepHubView: View {
                 HStack(alignment: .top, spacing: 16) {
                     readinessMetric(
                         PrepClock.minutesLabel(weekTotalMins),
-                        label: "prep time (goal \(store.state.config.dailyMinMinutes * 7 / 60)–\(store.state.config.dailyTargetMinutes * 7 / 60)h)",
+                        label: "prep time (goal \(formatWeeklyHours(store.state.config.dailyMinMinutes * 7))–\(formatWeeklyHours(store.state.config.dailyTargetMinutes * 7)))",
                         delta: priorMins > 0 ? minutesDelta(weekTotalMins, priorMins) : nil,
                         better: weekTotalMins >= priorMins
                     )
@@ -1366,6 +1366,11 @@ struct PrepHubView: View {
     }
 
     // MARK: Small helpers
+
+    private func formatWeeklyHours(_ minutes: Int) -> String {
+        if minutes % 60 == 0 { return "\(minutes / 60)h" }
+        return String(format: "%.1fh", Double(minutes) / 60.0)
+    }
 
     private func startAndOpen(_ item: PrepItem) {
         store.start(item: item)

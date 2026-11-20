@@ -7,22 +7,37 @@ struct StatsView: View {
     @ObservedObject var settings: AppSettings
     @AppStorage("statsSplitAllTime") private var splitAllTime = false
 
-    private let red = Color(red: 0.96, green: 0.36, blue: 0.36)
-
     private struct DayBar: Identifiable {
         let date: Date
         let hours: Double
         var id: Date { date }
     }
 
-    private var last7: [DayBar] {
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: Date())
-        return (0..<7).reversed().compactMap { back in
-            guard let d = cal.date(byAdding: .day, value: -back, to: today),
-                  let next = cal.date(byAdding: .day, value: 1, to: d) else { return nil }
-            return DayBar(date: d, hours: store.workMinutes(since: d, until: next) / 60)
-        }
+    private struct SplitGroup: Identifiable {
+        let group: CategoryGroup
+        let minutes: Double
+        let inside: String
+        var id: CategoryGroup { group }
+    }
+
+    private struct Snapshot {
+        var last7: [DayBar] = []
+        var last7Minutes = 0.0
+        var prior7Minutes = 0.0
+        var averageSessionMinutes = 0.0
+        var split: [SplitGroup] = []
+        var splitTotal = 0.0
+        var heatmap: [(date: Date, minutes: Double)] = []
+        var totalHours = 0.0
+        var bestWeekMinutes = 0.0
+        var bestDayMinutes = 0.0
+        var bestStreak = 0
+    }
+
+    @State private var snapshot = Snapshot()
+
+    private var refreshKey: String {
+        "\(store.sessions.count)|\(store.sessions.last?.id.uuidString ?? "")|\(settings.dailyGoal)|\(splitAllTime)"
     }
 
     var body: some View {
@@ -36,17 +51,51 @@ struct StatsView: View {
             .padding(.vertical, 14)
             .padding(.horizontal, 18)
         }
+        .onAppear { recompute() }
+        .onChange(of: refreshKey) { _, _ in recompute() }
+    }
+
+    private func recompute() {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let days: [DayBar] = (0..<7).reversed().compactMap { back in
+            guard let d = cal.date(byAdding: .day, value: -back, to: today),
+                  let next = cal.date(byAdding: .day, value: 1, to: d) else { return nil }
+            return DayBar(date: d, hours: store.workMinutes(since: d, until: next) / 60)
+        }
+        let start = cal.date(byAdding: .day, value: -6, to: today)!
+        let byTag = splitAllTime ? store.minutesByTag() : store.minutesByTag(since: start)
+        let total = byTag.reduce(0.0) { $0 + $1.minutes }
+        let split: [SplitGroup] = CategoryGroup.allCases.compactMap { g in
+            let parts = byTag.filter { CategoryGroup.of($0.tag, isLife: false) == g }.sorted { $0.minutes > $1.minutes }
+            let m = parts.reduce(0.0) { $0 + $1.minutes }
+            guard m > 0 else { return nil }
+            let inside = parts.count == 1 ? parts[0].tag : parts.map { "\($0.tag) \(formatMinutes($0.minutes))" }.joined(separator: " · ")
+            return SplitGroup(group: g, minutes: m, inside: inside)
+        }
+        snapshot = Snapshot(
+            last7: days,
+            last7Minutes: store.last7DaysMinutes,
+            prior7Minutes: store.prior7DaysMinutes,
+            averageSessionMinutes: store.averageSessionMinutes(last: 20),
+            split: split,
+            splitTotal: total,
+            heatmap: store.heatmapData(weeks: 18),
+            totalHours: store.totalWorkHours,
+            bestWeekMinutes: store.bestWeekMinutes,
+            bestDayMinutes: store.bestDayMinutes,
+            bestStreak: store.bestStreak
+        )
     }
 
     // MARK: - Week
 
     private var weekCard: some View {
-        let last = store.last7DaysMinutes
-        let prior = store.prior7DaysMinutes
+        let last = snapshot.last7Minutes
+        let prior = snapshot.prior7Minutes
         let delta = last - prior
         let goal = Double(settings.dailyGoal)
-        let days = last7
-        let consistency = store.consistencyScore(days: 14)
+        let days = snapshot.last7
 
         return VStack(alignment: .leading, spacing: 10) {
             sectionLabel("Focus, last 7 days")
@@ -92,7 +141,7 @@ struct StatsView: View {
 
             HStack(spacing: 0) {
                 metric(formatMinutes(last / 7), "a day")
-                metric(formatMinutes(store.averageSessionMinutes(last: 20)), "a block")
+                metric(formatMinutes(snapshot.averageSessionMinutes), "a block")
                 let active = days.filter { $0.hours > 0 }.count
                 metric("\(active) of 7", "days with focus", color: active == 7 ? Color.good : .primary)
             }
@@ -104,17 +153,8 @@ struct StatsView: View {
     // MARK: - Split
 
     private var splitCard: some View {
-        let start = Calendar.current.date(byAdding: .day, value: -6, to: Calendar.current.startOfDay(for: Date()))!
-        let byTag = splitAllTime ? store.minutesByTag() : store.minutesByTag(since: start)
-        let total = byTag.reduce(0.0) { $0 + $1.minutes }
-        // By group (CATEGORIES.md), with the categories inside on a second line.
-        let split = CategoryGroup.allCases.compactMap { g -> (group: CategoryGroup, minutes: Double, inside: String)? in
-            let parts = byTag.filter { CategoryGroup.of($0.tag, isLife: false) == g }.sorted { $0.minutes > $1.minutes }
-            let m = parts.reduce(0.0) { $0 + $1.minutes }
-            guard m > 0 else { return nil }
-            // One category: just its name, the total is already on the row.
-            return (g, m, parts.count == 1 ? parts[0].tag : parts.map { "\($0.tag) \(formatMinutes($0.minutes))" }.joined(separator: " · "))
-        }
+        let total = snapshot.splitTotal
+        let split = snapshot.split
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -137,7 +177,7 @@ struct StatsView: View {
             } else {
                 GeometryReader { geo in
                     HStack(spacing: 1.5) {
-                        ForEach(split, id: \.group) { e in
+                        ForEach(split) { e in
                             Rectangle()
                                 .fill(e.group.color)
                                 .frame(width: max(0, geo.size.width * CGFloat(e.minutes / total) - 1.5))
@@ -148,7 +188,7 @@ struct StatsView: View {
                 .frame(height: 8)
 
                 VStack(spacing: 5) {
-                    ForEach(split, id: \.group) { e in
+                    ForEach(split) { e in
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 6) {
                                 Circle().fill(e.group.color).frame(width: 6, height: 6)
@@ -190,7 +230,7 @@ struct StatsView: View {
                     Text("more").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             }
-            HeatmapView(data: store.heatmapData(weeks: 18))
+            HeatmapView(data: snapshot.heatmap)
         }
         .padding(14)
         .contentCard()
@@ -200,11 +240,11 @@ struct StatsView: View {
 
     private var recordsRow: some View {
         HStack(spacing: 0) {
-            MiniStat(value: formatHours(store.totalWorkHours), label: "Total")
-            MiniStat(value: formatHours(store.bestWeekMinutes / 60.0), label: "Best week",
+            MiniStat(value: formatHours(snapshot.totalHours), label: "Total")
+            MiniStat(value: formatHours(snapshot.bestWeekMinutes / 60.0), label: "Best week",
                      icon: "crown.fill", iconColor: Color(red: 1.0, green: 0.75, blue: 0.2))
-            MiniStat(value: formatMinutes(store.bestDayMinutes), label: "Best day")
-            MiniStat(value: "\(store.bestStreak)d", label: "Best streak",
+            MiniStat(value: formatMinutes(snapshot.bestDayMinutes), label: "Best day")
+            MiniStat(value: "\(snapshot.bestStreak)d", label: "Best streak",
                      icon: "flame.fill", iconColor: .orange)
         }
         .padding(.vertical, 12)

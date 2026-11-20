@@ -164,6 +164,8 @@ struct DayCalendarPage: View {
     let selectDay: (Date) -> Void
     let edit: ([DayEdit], String) -> Void
     let openCoach: () -> Void
+    var prep: PrepStore? = nil
+    var openPrep: (() -> Void)? = nil
 
     enum Selection: Equatable {
         case block(DayStory.Tracked)
@@ -1324,6 +1326,7 @@ struct DayCalendarPage: View {
                 }
             }
             timeBars
+            if let prep { prepSideCard(prep) }
             if let story = model.story {
                 ForEach(Array(story.courses.prefix(2).enumerated()), id: \.element.id) { i, c in
                     courseCard(c, first: i == 0, questions: i == 0 && isToday ? story.questions : 0)
@@ -1394,6 +1397,83 @@ struct DayCalendarPage: View {
                     }
                 }
                 .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func prepSideCard(_ prep: PrepStore) -> some View {
+        let dayReps = prep.reps.filter { calendar.isDate($0.date, inSameDayAs: day) }
+        let byTrack = prep.trackMinutes(on: day)
+        let minutes = byTrack.values.reduce(0, +)
+        let floor = Double(prep.state.config.dailyMinMinutes)
+        let target = Double(prep.state.config.dailyTargetMinutes)
+        if isToday || !dayReps.isEmpty || minutes >= 1 {
+            let trackMins: [(ProblemDomain, Double)] = ProblemDomain.allCases.compactMap { track in
+                let m = byTrack[track, default: 0]
+                return m >= 0.5 ? (track, m) : nil
+            }
+            let dueCount = isToday ? prep.dueQueue.count : 0
+            let inboxCount = isToday ? prep.state.pendingSync.count : 0
+            card {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Interview prep").font(.system(size: 14, weight: .semibold))
+                        Text(isToday
+                             ? "\(PrepClock.minutesLabel(minutes)) of \(Int(floor))–\(Int(target))m daily goal"
+                             : "\(dayReps.count) \(dayReps.count == 1 ? "rep" : "reps") · \(PrepClock.minutesLabel(minutes))")
+                            .font(.system(size: 12)).monospacedDigit().foregroundStyle(Color.secondaryText)
+                    }
+                    Spacer(minLength: 4)
+                    if let openPrep {
+                        Button("Open Hub", action: openPrep)
+                            .buttonStyle(.plainHit)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                }
+                if isToday, target > 0 {
+                    GeometryReader { geo in
+                        let fillW = geo.size.width * CGFloat(min(1, minutes / target))
+                        let floorX = geo.size.width * CGFloat(min(1, floor / target))
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.primary.opacity(0.08))
+                            Capsule().fill(minutes >= floor ? Color.good : Color.accentColor)
+                                .frame(width: minutes > 0 ? max(4, fillW) : 0)
+                            if floor < target {
+                                Rectangle().fill(Color.primary.opacity(0.35)).frame(width: 1.5, height: 10)
+                                    .offset(x: floorX)
+                            }
+                        }
+                    }
+                    .frame(height: 6)
+                }
+                if !trackMins.isEmpty {
+                    FlowLayout(spacing: 6) {
+                        ForEach(trackMins, id: \.0) { track, mins in
+                            HStack(spacing: 5) {
+                                Circle().fill(track.color).frame(width: 6, height: 6)
+                                Text(track.rawValue).font(.system(size: 12, weight: .medium))
+                                Text(PrepClock.minutesLabel(mins)).font(.system(size: 11)).monospacedDigit().foregroundStyle(Color.secondaryText)
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(Capsule().fill(Color.primary.opacity(0.06)))
+                        }
+                    }
+                }
+                if isToday && (dueCount > 0 || inboxCount > 0) {
+                    HStack(spacing: 10) {
+                        if dueCount > 0 {
+                            Label("\(dueCount) due redo\(dueCount == 1 ? "" : "s")", systemImage: "arrow.counterclockwise")
+                                .foregroundStyle(Color.attention)
+                        }
+                        if inboxCount > 0 {
+                            Label("\(inboxCount) to rate", systemImage: "tray.full")
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                }
             }
         }
     }

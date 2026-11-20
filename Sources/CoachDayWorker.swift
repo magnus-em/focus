@@ -12,7 +12,7 @@ import FocusCore
 final class CoachDayWorker: ObservableObject {
     static let shared = CoachDayWorker()
 
-    static let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    nonisolated static let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Focus/days", isDirectory: true)
     static let calibrationURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Focus/coach/calibration.jsonl")
@@ -31,6 +31,7 @@ final class CoachDayWorker: ObservableObject {
 
     @Published private(set) var records: [String: CoachDay.Record] = [:]
     @Published private(set) var status: [String: Status] = [:]
+    private var missingKeys: Set<String> = []
     private var lastAttempt: [String: Date] = [:]
     private weak var store: SessionStore?
     private weak var days: DayStore?
@@ -130,7 +131,13 @@ final class CoachDayWorker: ObservableObject {
 
     func load(_ day: Date) {
         let key = CoachDay.dayKey(day)
-        if records[key] == nil, let r = CoachDay.load(day, from: Self.directory) { records[key] = r }
+        guard records[key] == nil, !missingKeys.contains(key) else { return }
+        if let r = CoachDay.load(day, from: Self.directory) { records[key] = r }
+        else { missingKeys.insert(key) }
+    }
+
+    nonisolated static func loadRecord(for day: Date) -> CoachDay.Record? {
+        CoachDay.load(day, from: directory)
     }
 
     /// Written before the day was over (on demand), so the full day still needs one.
@@ -177,6 +184,7 @@ final class CoachDayWorker: ObservableObject {
                                          model: reply.model, costUSD: reply.usage.costUSD, images: images.count,
                                          promptVersion: CoachDay.promptVersion)
             try CoachDay.save(record, to: Self.directory)
+            missingKeys.remove(key)
             records[key] = record
             status[key] = nil
             if Calendar.current.isDateInToday(day) { countWrite(key) }
