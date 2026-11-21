@@ -1815,6 +1815,16 @@ final class ScreenCoach {
         running == "Break" && !FocusCategories.isLife(category) && category != "Class"
     }
     private static let afterStopQuiet: TimeInterval = 20 * 60
+    /// Undoing a start from nothing says "don't track this right now" (11/20: after
+    /// stopping LeetCode, Math, Recruiting, Math and AI were each started and undone
+    /// within the hour). Each undo in the last 3 h quiets starts from nothing 30 min, up to 1 h.
+    private var idleStartUndos: [Date] = []
+    private func idleStartQuietUntil(_ now: Date) -> Date? {
+        idleStartUndos.removeAll { now.timeIntervalSince($0) > 3 * 3600 }
+        guard let last = idleStartUndos.last else { return nil }
+        let until = last.addingTimeInterval(min(Double(idleStartUndos.count) * 30 * 60, 60 * 60))
+        return until > now ? until : nil
+    }
     /// The last switch made without asking: a switch straight back to what it
     /// left is two windows of one task disagreeing, not a change of task.
     private var lastAuto: (from: String, to: String, at: Date)?
@@ -1943,6 +1953,9 @@ final class ScreenCoach {
         // 10/25–11/8: "Looks like Leisure" with nothing running was declined or ignored 9 of 9 times.
         if running == nil, run.category == "Leisure", !settings.screenAutoAll {
             return say("Nothing running: Leisure doesn't get a card")
+        }
+        if running == nil, let until = idleStartQuietUntil(Date()) {
+            return say("You undid a start from nothing, so none until \(until.formatted(date: .omitted, time: .shortened))")
         }
         if let until = snoozed[run.category], until > Date() {
             return say("\(run.category) snoozed until \(until.formatted(date: .omitted, time: .shortened)) (you said Still)")
@@ -2180,7 +2193,9 @@ final class ScreenCoach {
             guard let self else { return }
             PromptLog.answer(logID, "undid, kept \(from ?? "nothing")")
             switch from {
-            case nil: self.timer.stop(at: run.start)
+            case nil:
+                self.timer.stop(at: run.start)
+                self.idleStartUndos.append(Date())
             case "Break": self.timer.startManualBreak(minutes: 0, at: run.start)
             case let label?: self.timer.relabelRunning(label)
             }
