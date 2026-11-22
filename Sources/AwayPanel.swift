@@ -135,6 +135,8 @@ final class AwayCoach {
     // MARK: - Overnight
 
     private static let sleptNightsKey = "overnightSleepNights"
+    /// When the last night was logged as Sleep: a stop soon after it means "not started yet".
+    static var nightLoggedAt: Date?
     private static let sleptSinceKey = "overnightSleepSince"
 
     /// Turns the night part of any non-Sleep block into Sleep (`OvernightSleep`),
@@ -194,6 +196,7 @@ final class AwayCoach {
             "applied": applied.count,
         ])
         guard let first = applied.min(by: { $0.start < $1.start }), let last = applied.max(by: { $0.end < $1.end }) else { return false }
+        Self.nightLoggedAt = now
         AwayPanel.dismissAll()
         showSlept(applied, from: first.start, to: last.end, undos: undos)
         return true

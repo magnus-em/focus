@@ -1815,6 +1815,7 @@ final class ScreenCoach {
         running == "Break" && !FocusCategories.isLife(category) && category != "Class"
     }
     private static let afterStopQuiet: TimeInterval = 20 * 60
+    private static let afterWakeStopQuiet: TimeInterval = 25 * 60
     /// Undoing a start from nothing says "don't track this right now" (11/20: after
     /// stopping LeetCode, Math, Recruiting, Math and AI were each started and undone
     /// within the hour). Each undo in the last 3 h quiets starts from nothing 30 min, up to 1 h.
@@ -1953,6 +1954,14 @@ final class ScreenCoach {
         // 10/25–11/8: "Looks like Leisure" with nothing running was declined or ignored 9 of 9 times.
         if running == nil, run.category == "Leisure", !settings.screenAutoAll {
             return say("Nothing running: Leisure doesn't get a card")
+        }
+        // Stopping what the night carried on, soon after waking, says the day hasn't
+        // started (11/21, 11/22: the next start from nothing, 6–11 min later, was undone
+        // both times; the same category 30–40 min later was kept).
+        if running == nil, let stopped = timer.stoppedAt, let night = AwayCoach.nightLoggedAt,
+           stopped >= night, stopped.timeIntervalSince(night) < 15 * 60,
+           Date().timeIntervalSince(stopped) < Self.afterWakeStopQuiet {
+            return say("You stopped the timer after waking, so no start from nothing until \(stopped.addingTimeInterval(Self.afterWakeStopQuiet).formatted(date: .omitted, time: .shortened))")
         }
         if running == nil, let until = idleStartQuietUntil(Date()) {
             return say("You undid a start from nothing, so none until \(until.formatted(date: .omitted, time: .shortened))")
