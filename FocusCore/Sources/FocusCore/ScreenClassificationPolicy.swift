@@ -110,6 +110,13 @@ public enum ScreenClassificationPolicy {
             if category == "SWE", isSlideEditor(app: app, title: title) {
                 return Decision(category: nil, reason: "Editing slides is not coding", uncertain: true)
             }
+            // 11/23: on a flight, reading a Hacker News link ("Programming in the Machine Code Space", a research
+            // write-up on LLMs reading binaries) was SWE and auto-switched Leisure → SWE (undone, kept Leisure);
+            // a New York Times Events talk on YouTube in between was SWE too, its summary copied from the article.
+            if category == "SWE", browsers.contains(normalized(app)),
+               isVideo(title: title) ? !showsProgrammingSubject(title) : showsResearchWriteup(title: title, text: text) {
+                return Decision(category: nil, reason: "Reading or watching something about programming is not coding", uncertain: true)
+            }
             // 10/22: VS Code with no folder open, then a review of in-context-learning papers
             // (von_oswald_review.md beside paper PDFs), was SWE: "Code editor interface visible."
             if category == "SWE", isCodeEditor(app: app), !editsSourceFile(title: title) {
@@ -277,6 +284,31 @@ public enum ScreenClassificationPolicy {
             || title.hasSuffix("instagram") || title.hasSuffix(" / x")
             // 11/4: the LinkedIn home feed was Admin for 4 min and drew a card over Leisure (kept).
             || title.range(of: #"(^|\) )feed \| linkedin$"#, options: .regularExpression) != nil
+            // 11/22: Hacker News and its threads were Math from a Riemann hypothesis headline.
+            || title == "hacker news" || title.hasSuffix("| hacker news")
+    }
+
+    /// A blog post or paper presenting someone's results, not course material.
+    static func showsResearchWriteup(title: String, text: String) -> Bool {
+        let content = normalized(String(title.prefix(240)) + "\n" + String(text.prefix(2400)))
+        let coursework = ["assignment", "homework", "problem set", "pset", "syllabus", "lecture", "due date", "gradescope",
+                          "canvas", "cpsc", "lab "]
+        guard !coursework.contains(where: content.contains) else { return false }
+        let marks = ["et al", "tl;dr", "authors", "we define", "we propose", "we show", "we test", "we find", "we ask",
+                     "in this paper", "in this post", "our results", "our experiments", "abstract", "limitations",
+                     "related work", "arxiv"]
+        return marks.filter(content.contains).count >= 2
+    }
+
+    private static func showsProgrammingSubject(_ title: String) -> Bool {
+        let title = normalized(String(title.prefix(240)))
+        if ["c++", "c#", "x86", "system design", "data structure", "web dev", "system call", "file system", "operating system"].contains(where: title.contains) { return true }
+        return ["program", "code", "coding", "coder", "software", "python", "java", "typescript", "rust", "golang", "swift",
+                "compiler", "assembly", "algorithm", "linux", "unix", "kernel", "git", "debug", "api",
+                "backend", "frontend", "computer", "cs50", "database", "sql", "leetcode", "pointer", "malloc", "thread",
+                "concurren", "memory", "cache", "descriptor", "syscall", "process", "shell", "socket", "ipc",
+                "filesystem", "bash", "terminal", "vim", "devops", "docker", "react", "tutorial", "engineer"]
+            .contains { containsWordBeginning($0, in: title) }
     }
 
     public static func isMailThread(app: String, title: String) -> Bool {

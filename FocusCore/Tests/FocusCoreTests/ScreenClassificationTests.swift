@@ -641,4 +641,24 @@ final class SocialFeedPolicyTests: XCTestCase {
                        summary: "CPSC 6810 Deep Learning course page", text: "prerequisites, credits, add to worksheet")
         XCTAssertEqual(context.promptContext(), "[]")
     }
+
+    func testReadingAboutProgrammingIsNotCoding() {
+        let article = ScreenClassificationPolicy.evaluate(category: "SWE", app: "Google Chrome",
+            title: "Programming in the Machine Cod…rite executables byte by byte",
+            text: "Programming in the Machine Code Space:\nLLMs can read & write executables byte by byte\nAUTHORS\nNovember 2026\nTL;DR\n• LLMs can now understand and write machine code.")
+        XCTAssertNil(article.category)
+        let talk = ScreenClassificationPolicy.evaluate(category: "SWE", app: "Google Chrome",
+            title: "(748) Christine Lagarde on the New Global Order - YouTube", text: "New York Times Events\n0:28 / 28:40")
+        XCTAssertNil(talk.category)
+        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "SWE", app: "Google Chrome",
+            title: "Pointers in C explained - YouTube", text: "").category, "SWE")
+        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "SWE", app: "Google Chrome",
+            title: "CPSC 3231 Lab 4: Shell", text: "Authors: course staff. In this lab we define a tiny shell. Due date Friday.").category, "SWE")
+        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "SWE", app: "Google Chrome",
+            title: "fork(2) - Linux manual page", text: "fork() creates a new process by duplicating the calling process.").category, "SWE")
+        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Math", app: "Google Chrome", title: "Hacker News",
+            text: "Lean verification of the Riemann Hypothesis").category, "Leisure")
+        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Math", app: "Google Chrome",
+            title: "Lean verification of the Riemann Hypothesis | Hacker News", text: "proof theorem").category, "Leisure")
+    }
 }
