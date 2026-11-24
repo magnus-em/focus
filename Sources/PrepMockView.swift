@@ -133,24 +133,7 @@ struct PrepActiveMockCard: View {
                 HStack(spacing: 8) {
                     Text(item.displayTitle).font(.system(size: 15, weight: .semibold))
                     Spacer()
-                    if item.format == .mlCoding || item.format == .practical {
-                        Button { store.openStarterInIDE(for: item) } label: {
-                            Label("Open starter in IDE", systemImage: "curlybraces")
-                                .font(.system(size: 12, weight: .medium))
-                                .padding(.horizontal, 10).frame(height: 28)
-                                .background(Capsule().fill(Color.primary.opacity(0.08)))
-                        }
-                        .buttonStyle(.plainHit)
-                    }
-                    if let url = URL(string: item.url), !item.url.isEmpty {
-                        Button { NSWorkspace.shared.open(url) } label: {
-                            Label("Open link", systemImage: "arrow.up.right.square")
-                                .font(.system(size: 12, weight: .medium))
-                                .padding(.horizontal, 10).frame(height: 28)
-                                .background(Capsule().fill(Color.primary.opacity(0.08)))
-                        }
-                        .buttonStyle(.plainHit)
-                    }
+                    PrepLaunchButtons(store: store, item: item, compact: true)
                 }
                 if !mock.preset.checkpoints.isEmpty {
                     let elapsedMins = mock.elapsedTotal(at: store.now) / 60.0

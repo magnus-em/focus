@@ -268,6 +268,9 @@ public enum ScreenClassificationPolicy {
         if let host = url.flatMap({ URL(string: $0)?.host?.lowercased() }),
            ["leetcode.com", "neetcode.io", "hackerrank.com", "codesignal.com"].contains(where: { host == $0 || host.hasSuffix("." + $0) }) { return true }
         let title = normalized(String(title.prefix(240)))
+        if title == "focus-prep" || title.contains("— focus-prep") || title.contains("- focus-prep") || title.contains("| focus-prep") {
+            return true
+        }
         return ["leetcode", "neetcode", "hackerrank", "codesignal"].contains { title == $0 || title.hasSuffix("- " + $0) || title.hasSuffix("| " + $0) }
     }
 

@@ -652,25 +652,115 @@ final class PrepStore: ObservableObject {
         finishedMockForDebrief = nil
     }
 
-    func openStarterInIDE(for item: PrepItem) {
-        let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Code/focus-prep", isDirectory: true)
+    func openStarterInIDE(for item: PrepItem, fresh: Bool = false) {
+        openInVSCode(for: item, fresh: fresh)
+    }
+
+    func starterDirectory(for item: PrepItem) -> URL {
+        let base = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Code/focus-prep", isDirectory: true)
+        return item.track == .ml ? base.appendingPathComponent("ml", isDirectory: true) : base
+    }
+
+    @discardableResult
+    func ensureStarterFile(for item: PrepItem, fresh: Bool = false) -> (root: URL, file: URL) {
+        let root = starterDirectory(for: item)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let fileURL = root.appendingPathComponent(PrepStarterGenerator.fileName(for: item))
-        if !FileManager.default.fileExists(atPath: fileURL.path) {
-            try? Data(PrepStarterGenerator.pythonStarter(for: item).utf8).write(to: fileURL, options: .atomic)
+        let existingNames = Set((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [])
+        let name = fresh
+            ? PrepStarterGenerator.freshFileName(for: item, existingNames: existingNames)
+            : PrepStarterGenerator.fileName(for: item)
+        let fileURL = root.appendingPathComponent(name)
+        if fresh || !FileManager.default.fileExists(atPath: fileURL.path) {
+            let targetMatch = targetItem(for: item.id)?.item
+            let followUpPrompts = targetMatch?.followUps.filter { $0.status != .coded }.map(\.prompt) ?? []
+            let starter = PrepStarterGenerator.pythonStarter(
+                for: item,
+                targetNotes: targetMatch?.notes,
+                followUps: followUpPrompts
+            )
+            try? Data(starter.utf8).write(to: fileURL, options: .atomic)
         }
-        let preferredApps = [
-            "/Applications/Cursor.app",
+        return (root, fileURL)
+    }
+
+    func openInVSCode(for item: PrepItem, fresh: Bool = false) {
+        let (root, fileURL) = ensureStarterFile(for: item, fresh: fresh)
+        let homeApps = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true).path
+        let vsCodeApps = [
             "/Applications/Visual Studio Code.app",
+            "\(homeApps)/Visual Studio Code.app",
+            "/Applications/Visual Studio Code - Insiders.app",
+        ]
+        if let appPath = vsCodeApps.first(where: { FileManager.default.fileExists(atPath: $0) }) {
+            let cliPath = "\(appPath)/Contents/Resources/app/bin/code"
+            let appURL = URL(fileURLWithPath: appPath)
+            if FileManager.default.isExecutableFile(atPath: cliPath) {
+                let targetLine = Self.firstBlankCodingLine(in: fileURL)
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let proc = Process()
+                    proc.executableURL = URL(fileURLWithPath: cliPath)
+                    var args = [root.path]
+                    if let line = targetLine {
+                        args.append(contentsOf: ["--goto", "\(fileURL.path):\(line)"])
+                    } else {
+                        args.append(fileURL.path)
+                    }
+                    proc.arguments = args
+                    proc.standardOutput = FileHandle.nullDevice
+                    proc.standardError = FileHandle.nullDevice
+                    do {
+                        try proc.run()
+                        proc.waitUntilExit()
+                        if proc.terminationStatus != 0 {
+                            DispatchQueue.main.async {
+                                NSWorkspace.shared.open([fileURL], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
+                            }
+                        }
+                    } catch {
+                        DispatchQueue.main.async {
+                            NSWorkspace.shared.open([fileURL], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
+                        }
+                    }
+                }
+            } else {
+                NSWorkspace.shared.open([fileURL], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
+            }
+            ideLaunchStatus = "Opened \(fileURL.lastPathComponent) in VS Code"
+            return
+        }
+
+        let fallbackApps = [
+            "/Applications/Cursor.app",
             "/Applications/Zed.app",
         ]
-        if let appPath = preferredApps.first(where: { FileManager.default.fileExists(atPath: $0) }) {
-            let cfg = NSWorkspace.OpenConfiguration()
-            NSWorkspace.shared.open([fileURL], withApplicationAt: URL(fileURLWithPath: appPath), configuration: cfg)
+        if let appPath = fallbackApps.first(where: { FileManager.default.fileExists(atPath: $0) }) {
+            NSWorkspace.shared.open([fileURL], withApplicationAt: URL(fileURLWithPath: appPath), configuration: NSWorkspace.OpenConfiguration())
         } else {
             NSWorkspace.shared.open(fileURL)
         }
-        ideLaunchStatus = "Opened ~/Code/focus-prep/\(fileURL.lastPathComponent)"
+        ideLaunchStatus = "Opened \(fileURL.lastPathComponent)"
+    }
+
+    func revealStarterInFinder(for item: PrepItem) {
+        let (_, fileURL) = ensureStarterFile(for: item, fresh: false)
+        NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+    }
+
+    private static func firstBlankCodingLine(in fileURL: URL) -> Int? {
+        guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { return nil }
+        let lines = text.components(separatedBy: .newlines)
+        var inDocstring = false
+        for (idx, line) in lines.enumerated() {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed == "\"\"\"" {
+                inDocstring.toggle()
+                continue
+            }
+            if !inDocstring && trimmed.isEmpty && idx > 0 {
+                return idx + 1
+            }
+        }
+        return nil
     }
 
     func publishMobileSummary() {

@@ -311,18 +311,6 @@ struct PrepTargetsTabView: View {
                 if let item = catalogItem {
                     HStack(spacing: 6) {
                         Button {
-                            store.openStarterInIDE(for: item)
-                        } label: {
-                            Image(systemName: "curlybraces")
-                                .font(.system(size: 12))
-                                .foregroundStyle(Color.secondaryText)
-                                .iconTarget(30)
-                                .background(Circle().fill(Color.primary.opacity(0.05)))
-                        }
-                        .buttonStyle(.plainHit)
-                        .help("Open Python starter in IDE")
-
-                        Button {
                             onLogItem(item)
                         } label: {
                             Text("Log")
@@ -345,6 +333,11 @@ struct PrepTargetsTabView: View {
                         .buttonStyle(.plainHit)
                     }
                 }
+            }
+
+            if let item = catalogItem, item.supportsVSCode || !item.url.isEmpty {
+                PrepLaunchButtons(store: store, item: item, compact: true)
+                    .padding(.leading, 38)
             }
 
             // First-class follow-ups row

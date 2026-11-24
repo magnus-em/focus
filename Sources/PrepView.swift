@@ -72,6 +72,88 @@ private func openExternal(_ urlString: String) {
     if let url = URL(string: urlString), !urlString.isEmpty { NSWorkspace.shared.open(url) }
 }
 
+/// Shared launch bar giving every coding problem one-click access to a blank VS Code scratch file
+/// alongside its LeetCode / NeetCode / external problem link.
+struct PrepLaunchButtons: View {
+    @ObservedObject var store: PrepStore
+    let item: PrepItem
+    var compact: Bool = true
+
+    private var fontSize: CGFloat { compact ? 11.5 : 13 }
+    private var height: CGFloat { compact ? 26 : 34 }
+    private var hPad: CGFloat { compact ? 9 : 12 }
+    private var cornerRadius: CGFloat { compact ? 8 : 10 }
+
+    var body: some View {
+        HStack(spacing: compact ? 6 : 8) {
+            if item.supportsVSCode {
+                Button {
+                    let fresh = NSEvent.modifierFlags.contains(.option)
+                    store.openInVSCode(for: item, fresh: fresh)
+                } label: {
+                    Label("VS Code", systemImage: "chevron.left.forwardslash.chevron.right")
+                        .font(.system(size: fontSize, weight: .medium))
+                        .foregroundStyle(Color.primary)
+                        .padding(.horizontal, hPad)
+                        .frame(height: height)
+                        .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(Color.primary.opacity(0.06)))
+                }
+                .buttonStyle(.plainHit)
+                .help("Open blank Python file in VS Code (⌥-click for a fresh blank redo)")
+                .contextMenu {
+                    Button("Open in VS Code") { store.openInVSCode(for: item, fresh: false) }
+                    Button("New blank redo in VS Code") { store.openInVSCode(for: item, fresh: true) }
+                    Divider()
+                    Button("Reveal file in Finder") { store.revealStarterInFinder(for: item) }
+                }
+            }
+
+            if let lcURL = item.leetCodeURL {
+                Button {
+                    openExternal(lcURL)
+                } label: {
+                    Label("LeetCode", systemImage: "arrow.up.right.square")
+                        .font(.system(size: fontSize, weight: .medium))
+                        .foregroundStyle(Color.secondaryText)
+                        .padding(.horizontal, hPad)
+                        .frame(height: height)
+                        .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(Color.primary.opacity(0.05)))
+                }
+                .buttonStyle(.plainHit)
+                .help("Open problem on LeetCode")
+
+                if let ncURL = item.neetCodeURL {
+                    Button {
+                        openExternal(ncURL)
+                    } label: {
+                        Label("NeetCode", systemImage: "arrow.up.right.square")
+                            .font(.system(size: fontSize, weight: .medium))
+                            .foregroundStyle(Color.secondaryText)
+                            .padding(.horizontal, hPad)
+                            .frame(height: height)
+                            .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(Color.primary.opacity(0.05)))
+                    }
+                    .buttonStyle(.plainHit)
+                    .help("Open problem on NeetCode")
+                }
+            } else if !item.url.isEmpty {
+                Button {
+                    openExternal(item.url)
+                } label: {
+                    Label(item.externalLinkLabel, systemImage: "arrow.up.right.square")
+                        .font(.system(size: fontSize, weight: .medium))
+                        .foregroundStyle(Color.secondaryText)
+                        .padding(.horizontal, hPad)
+                        .frame(height: height)
+                        .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(Color.primary.opacity(0.05)))
+                }
+                .buttonStyle(.plainHit)
+                .help("Open problem link")
+            }
+        }
+    }
+}
+
 private struct PrepRichText: View {
     let text: String
     var fontSize: CGFloat = 13
@@ -416,33 +498,14 @@ struct PrepHubView: View {
                 .frame(height: 6)
 
                 HStack(spacing: 10) {
-                    if let item, !item.url.isEmpty {
-                        Button {
-                            openExternal(item.url)
-                        } label: {
-                            Label("Open problem", systemImage: "arrow.up.right.square")
-                                .font(.system(size: 13, weight: .medium))
-                                .padding(.horizontal, 12).frame(height: 34)
-                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
-                        }
-                        .buttonStyle(.plainHit)
+                    if let item {
+                        PrepLaunchButtons(store: store, item: item, compact: false)
                     }
                     if let item, item.hasInlinePrompt {
                         Button {
                             showInlinePrompt.toggle()
                         } label: {
                             Label(showInlinePrompt ? "Hide prompt" : "Show prompt", systemImage: "doc.text")
-                                .font(.system(size: 13, weight: .medium))
-                                .padding(.horizontal, 12).frame(height: 34)
-                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
-                        }
-                        .buttonStyle(.plainHit)
-                    }
-                    if let item, item.format == .mlCoding || item.format == .practical {
-                        Button {
-                            store.openStarterInIDE(for: item)
-                        } label: {
-                            Label("Starter in IDE", systemImage: "curlybraces")
                                 .font(.system(size: 13, weight: .medium))
                                 .padding(.horizontal, 12).frame(height: 34)
                                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
@@ -589,79 +652,100 @@ struct PrepHubView: View {
 
     private func planSlotRow(_ slot: PrepPlanner.Slot) -> some View {
         let item = slot.item
-        return HStack(alignment: .center, spacing: 12) {
-            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .fill(item.track.color)
-                .frame(width: 4, height: 46)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 12) {
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(item.track.color)
+                    .frame(width: 4, height: 46)
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(slot.kind.rawValue)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(slot.kind == .companyTarget ? item.track.color : (slot.kind == .coldRedo ? Color.orange : Color.secondaryText))
-                    prepPill(item.track.rawValue, color: item.track.color)
-                    prepPill(item.difficulty.rawValue, color: item.difficulty.color)
-                    Text("\(slot.estimatedMinutes)m")
-                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(slot.kind.rawValue)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(slot.kind == .companyTarget ? item.track.color : (slot.kind == .coldRedo ? Color.orange : Color.secondaryText))
+                        prepPill(item.track.rawValue, color: item.track.color)
+                        prepPill(item.difficulty.rawValue, color: item.difficulty.color)
+                        Text("\(slot.estimatedMinutes)m")
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .foregroundStyle(Color.secondaryText)
+                    }
+                    Text(item.displayTitle)
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
+                    Text(slot.reason)
+                        .font(.system(size: 12))
                         .foregroundStyle(Color.secondaryText)
+                        .lineLimit(1)
                 }
-                Text(item.displayTitle)
-                    .font(.system(size: 14, weight: .semibold))
-                    .lineLimit(1)
-                Text(slot.reason)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color.secondaryText)
-                    .lineLimit(1)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                selectedItemID = item.id
-                tab = .bank
-            }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    selectedItemID = item.id
+                    tab = .bank
+                }
 
-            Spacer(minLength: 8)
+                Spacer(minLength: 8)
 
-            HStack(spacing: 6) {
-                if slot.candidateCount > 1 {
+                HStack(spacing: 6) {
+                    if slot.candidateCount > 1 {
+                        Button {
+                            store.swapSlot(slot.id)
+                        } label: {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Color.secondaryText)
+                                .iconTarget(32)
+                                .background(Circle().fill(Color.primary.opacity(0.05)))
+                        }
+                        .buttonStyle(.plainHit)
+                        .help("Swap for the next best candidate")
+                        .accessibilityLabel("Swap problem")
+                    }
+
                     Button {
-                        store.swapSlot(slot.id)
+                        logTarget = item
                     } label: {
-                        Image(systemName: "arrow.triangle.2.circlepath")
+                        Text("Log")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Color.secondaryText)
-                            .iconTarget(32)
-                            .background(Circle().fill(Color.primary.opacity(0.05)))
+                            .padding(.horizontal, 10).frame(height: 32)
+                            .background(Capsule().fill(Color.primary.opacity(0.05)))
                     }
                     .buttonStyle(.plainHit)
-                    .help("Swap for the next best candidate")
-                    .accessibilityLabel("Swap problem")
-                }
 
-                Button {
-                    logTarget = item
-                } label: {
-                    Text("Log")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color.secondaryText)
-                        .padding(.horizontal, 10).frame(height: 32)
-                        .background(Capsule().fill(Color.primary.opacity(0.05)))
+                    Button {
+                        startAndOpen(item)
+                    } label: {
+                        Label("Start", systemImage: "play.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .padding(.horizontal, 12).frame(height: 32)
+                            .foregroundStyle(.white)
+                            .background(Capsule().fill(item.track.color))
+                    }
+                    .buttonStyle(.plainHit)
                 }
-                .buttonStyle(.plainHit)
+            }
 
-                Button {
-                    startAndOpen(item)
-                } label: {
-                    Label("Start", systemImage: "play.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 12).frame(height: 32)
-                        .foregroundStyle(.white)
-                        .background(Capsule().fill(item.track.color))
-                }
-                .buttonStyle(.plainHit)
+            if item.supportsVSCode || !item.url.isEmpty {
+                PrepLaunchButtons(store: store, item: item, compact: true)
+                    .padding(.leading, 16)
             }
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.035)))
+        .contextMenu {
+            Button("Start timed rep") { startAndOpen(item) }
+            if item.supportsVSCode {
+                Button("Start timer + open in VS Code") {
+                    store.start(item: item)
+                    store.openInVSCode(for: item, fresh: false)
+                }
+                Button("Open in VS Code") { store.openInVSCode(for: item, fresh: false) }
+                Button("New blank redo in VS Code") { store.openInVSCode(for: item, fresh: true) }
+            }
+            if let lcURL = item.leetCodeURL { Button("Open on LeetCode") { openExternal(lcURL) } }
+            if let ncURL = item.neetCodeURL { Button("Open on NeetCode") { openExternal(ncURL) } }
+            Button("Log rep…") { logTarget = item }
+        }
     }
 
     private var mentalMathStrip: some View {
@@ -710,6 +794,18 @@ struct PrepHubView: View {
                             Spacer()
                             Text("last \(relativeDay(state.lastDate))")
                                 .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                            if item.supportsVSCode {
+                                Button {
+                                    store.openInVSCode(for: item, fresh: NSEvent.modifierFlags.contains(.option))
+                                } label: {
+                                    Label("VS Code", systemImage: "chevron.left.forwardslash.chevron.right")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .padding(.horizontal, 8).frame(height: 28)
+                                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                                }
+                                .buttonStyle(.plainHit)
+                                .help("Open blank Python file in VS Code (⌥-click for a fresh blank redo)")
+                            }
                             Button {
                                 startAndOpen(item)
                             } label: {
@@ -880,7 +976,20 @@ struct PrepHubView: View {
                         .tag(item.id)
                         .contextMenu {
                             Button("Start timed rep") { startAndOpen(item) }
-                            if !item.url.isEmpty { Button("Open link") { openExternal(item.url) } }
+                            if item.supportsVSCode {
+                                Button("Start timer + open in VS Code") {
+                                    store.start(item: item)
+                                    store.openInVSCode(for: item, fresh: false)
+                                }
+                                Button("Open in VS Code") { store.openInVSCode(for: item, fresh: false) }
+                                Button("New blank redo in VS Code") { store.openInVSCode(for: item, fresh: true) }
+                            }
+                            if let lcURL = item.leetCodeURL {
+                                Button("Open on LeetCode") { openExternal(lcURL) }
+                                if let ncURL = item.neetCodeURL { Button("Open on NeetCode") { openExternal(ncURL) } }
+                            } else if !item.url.isEmpty {
+                                Button("Open \(item.externalLinkLabel)") { openExternal(item.url) }
+                            }
                             Button("Log rep…") { logTarget = item }
                             if item.isCustom {
                                 Divider()
@@ -977,17 +1086,7 @@ struct PrepHubView: View {
                             .buttonStyle(.plainHit)
                         }
 
-                        if !item.url.isEmpty {
-                            Button {
-                                openExternal(item.url)
-                            } label: {
-                                Text("Open link")
-                                    .font(.system(size: 13, weight: .medium))
-                                    .padding(.horizontal, 12).frame(height: 36)
-                                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.06)))
-                            }
-                            .buttonStyle(.plainHit)
-                        }
+                        PrepLaunchButtons(store: store, item: item, compact: false)
 
                         Button {
                             logTarget = item
@@ -2102,6 +2201,20 @@ struct PrepPopoverTab: View {
                                     .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
                             }
                             Spacer()
+                            if slot.item.supportsVSCode {
+                                Button {
+                                    store.openInVSCode(for: slot.item, fresh: NSEvent.modifierFlags.contains(.option))
+                                } label: {
+                                    Image(systemName: "chevron.left.forwardslash.chevron.right")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(Color.secondaryText)
+                                        .iconTarget(30)
+                                        .background(Circle().fill(Color.primary.opacity(0.06)))
+                                }
+                                .buttonStyle(.plainHit)
+                                .help("Open \(slot.item.title) in VS Code")
+                                .accessibilityLabel("Open \(slot.item.title) in VS Code")
+                            }
                             Button {
                                 store.start(item: slot.item)
                                 if !slot.item.url.isEmpty { openExternal(slot.item.url) } else { openPrepHub() }
@@ -2187,6 +2300,20 @@ struct PrepPopoverCard: View {
                         .frame(width: 116, height: 4)
                     }
                     Spacer(minLength: 4)
+                    if let runItem = r.itemID.flatMap({ store.item(for: $0) }), runItem.supportsVSCode {
+                        Button {
+                            store.openInVSCode(for: runItem, fresh: NSEvent.modifierFlags.contains(.option))
+                        } label: {
+                            Image(systemName: "chevron.left.forwardslash.chevron.right")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Color.secondaryText)
+                                .iconTarget(32)
+                                .background(Circle().fill(Color.primary.opacity(0.06)))
+                        }
+                        .buttonStyle(.plainHit)
+                        .help("Open in VS Code")
+                        .accessibilityLabel("Open in VS Code")
+                    }
                     Button { store.discardStopwatch() } label: {
                         Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
                             .foregroundStyle(Color.secondaryText).iconTarget(32)
@@ -2237,6 +2364,20 @@ struct PrepPopoverCard: View {
                             Text(next.displayTitle).font(.system(size: 13, weight: .medium)).lineLimit(1)
                         }
                         Spacer()
+                        if next.supportsVSCode {
+                            Button {
+                                store.openInVSCode(for: next, fresh: NSEvent.modifierFlags.contains(.option))
+                            } label: {
+                                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(Color.secondaryText)
+                                    .iconTarget(30)
+                                    .background(Circle().fill(Color.primary.opacity(0.06)))
+                            }
+                            .buttonStyle(.plainHit)
+                            .help("Open \(next.title) in VS Code")
+                            .accessibilityLabel("Open \(next.title) in VS Code")
+                        }
                         Button {
                             store.start(item: next)
                             if !next.url.isEmpty { openExternal(next.url) } else { openPrepHub() }

@@ -2,7 +2,7 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-11-23 (Full Next-Wave Roadmap + "Shoulder Observer" Autonomous Tracking & Live Synthesis across FocusCore, Mac app, and FocusPad).
+Last touched: 2026-11-24 (Company Final Mode + VS Code from-blank launcher + LeetCode / NeetCode launch bar across all Interview Prep surfaces).
 
 ## Next-Wave Roadmap & "Shoulder Observer" Autonomous Tracking — 11/23
 
@@ -22,7 +22,8 @@ Last touched: 2026-11-23 (Full Next-Wave Roadmap + "Shoulder Observer" Autonomou
   - When a target list is active (or within 21d of interview), `PrepPlanner` enters **Company Final Mode** (ranks strictly by frequency × need, honors premium problems explicitly on the list, bypasses broad-coverage balancing).
   - **First-class Follow-ups** (`Unreviewed → Can explain → Coded`) surfaced on the new **Targets** tab, inside active mocks, and right on `PrepDebriefSheet` after logging a rep.
   - **Interview Habits telemetry** on `PrepDebriefSheet` (Asserts first, Hint level 0–3, Self-caught vs External bugs, Clean O(__) complexity) + 28-day & weekly `PrepHabitsCard` on **Readiness** + different-day clean redo verification (`hasDistinctDayCleanRedo`) for `.mastered`.
-  - **Timed Mock Interviews** (`PrepMockView.swift`: `SWE 60m Final` with 5m/20m/45m pacing checkpoints in both the UI ribbon, calm toast, and live `MenuBarTitle`, plus Quant 45m, SWE 45m, ML 45m, Mixed 60m); 1-click "Open in IDE" starter files (`~/Code/focus-prep/*.py` in Cursor/VS Code/Zed); AI follow-up interrogation button; HackerRank/CodeSignal URL detection; +26 unique canonical-topic Quant/ML/SWE problems (Quant 30, ML Coding 20, ML Theory 20, Practical SWE 14); mobile summary sync (`prep.mobileSummary.v1`).
+  - **VS Code + LeetCode / NeetCode launch bar** (`PrepLaunchButtons` across Today, Targets, Bank, Active Stopwatch, Active Mock, Popover): prioritizes `/Applications/Visual Studio Code.app` (using bundled `code` CLI with cursor positioned on the blank coding line), generates minimal from-blank assert-first Python files (`~/Code/focus-prep/<slug>.py`, `⌥`-click or right-click for fresh dated redo, embedding active target notes & uncoded follow-ups), opens exact NeetCode URLs via `PrepURL.neetCodeURL`, and classifies `— focus-prep` VS Code windows deterministically as `LeetCode`.
+  - **Timed Mock Interviews** (`PrepMockView.swift`: `SWE 60m Final` with 5m/20m/45m pacing checkpoints in both the UI ribbon, calm toast, and live `MenuBarTitle`, plus Quant 45m, SWE 45m, ML 45m, Mixed 60m); AI follow-up interrogation button; HackerRank/CodeSignal URL detection; +26 unique canonical-topic Quant/ML/SWE problems (Quant 30, ML Coding 20, ML Theory 20, Practical SWE 14); mobile summary sync (`prep.mobileSummary.v1`).
 - **Surgical Comms Gate & YouTube Filter Compiler**:
   - `CommsGate` / `CommsGateManager`: non-stealing corner card when alt-tabbing to Messages (or configured comms apps) mid-focus — bounce back, bounded 1/2/5m quick check, 20m snooze, optional scheduled comms window, 7-day deflection metrics in Settings → Tracking.
   - `YouTubeFilterTrainer` / `YouTubeFilterCompiler`: compiles `feed-log.jsonl` hides/opens into a held-out-backtested `YouTubeTasteProfile` (`Focus/youtube/profile.json`) with opened-channel safety guard in Settings → Tools.

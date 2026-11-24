@@ -392,4 +392,50 @@ final class NextWaveCoreTests: XCTestCase {
         XCTAssertEqual(mock.activeCheckpointAlert(at: d2.addingTimeInterval(5 * 60 + 15))?.minute, 5)
         XCTAssertEqual(mock.activeCheckpointAlert(at: d2.addingTimeInterval(20 * 60 + 10))?.minute, 20)
     }
+
+    func testVSCodeBlankStarterNeetCodeLinksAndFocusPrepClassification() {
+        let islands = PrepItem(
+            id: "lc:number-of-islands", track: .swe, format: .algorithm, title: "Number of Islands",
+            topic: "Graphs", difficulty: .medium, url: "https://leetcode.com/problems/number-of-islands/",
+            lcNumber: 200, lcSlug: "number-of-islands", lcListMask: 31
+        )
+        let course2 = PrepItem(
+            id: "lc:course-schedule-ii", track: .swe, format: .algorithm, title: "Course Schedule II",
+            topic: "Graphs", difficulty: .medium, url: "https://leetcode.com/problems/course-schedule-ii/",
+            lcNumber: 210, lcSlug: "course-schedule-ii", lcListMask: 22
+        )
+        let video = PrepItem(
+            id: "lc:video-stitching", track: .swe, format: .algorithm, title: "Video Stitching",
+            topic: "Greedy", difficulty: .medium, url: "https://leetcode.com/problems/video-stitching/",
+            lcNumber: 1024, lcSlug: "video-stitching", lcListMask: 0
+        )
+
+        XCTAssertTrue(islands.supportsVSCode)
+        XCTAssertEqual(islands.leetCodeURL, "https://leetcode.com/problems/number-of-islands/")
+        XCTAssertEqual(islands.neetCodeURL, "https://neetcode.io/problems/count-number-of-islands")
+        XCTAssertEqual(course2.neetCodeURL, "https://neetcode.io/problems/course-schedule-ii")
+        XCTAssertNil(video.neetCodeURL)
+
+        let starter = PrepStarterGenerator.pythonStarter(
+            for: islands,
+            targetNotes: "Union-find crashed on tuple unpack",
+            followUps: ["Land appears one cell at a time"]
+        )
+        XCTAssertTrue(starter.contains("200. Number of Islands"))
+        XCTAssertTrue(starter.contains("Union-find crashed on tuple unpack"))
+        XCTAssertTrue(starter.contains("Land appears one cell at a time"))
+        XCTAssertTrue(starter.contains("if __name__ == \"__main__\":"))
+        XCTAssertFalse(starter.contains("class Solution"))
+        XCTAssertFalse(starter.contains("def solve"))
+
+        let cal = Calendar(identifier: .gregorian)
+        let day = cal.date(from: DateComponents(year: 2026, month: 11, day: 24))!
+        XCTAssertEqual(PrepStarterGenerator.freshFileName(for: islands, existingNames: [], date: day, calendar: cal), "number_of_islands.py")
+        XCTAssertEqual(PrepStarterGenerator.freshFileName(for: islands, existingNames: ["number_of_islands.py"], date: day, calendar: cal), "number_of_islands_2026-11-24.py")
+        XCTAssertEqual(PrepStarterGenerator.freshFileName(for: islands, existingNames: ["number_of_islands.py", "number_of_islands_2026-11-24.py"], date: day, calendar: cal), "number_of_islands_2026-11-24_2.py")
+
+        XCTAssertTrue(ScreenClassificationPolicy.isLeetCodePractice(title: "number_of_islands.py — focus-prep"))
+        XCTAssertTrue(ScreenClassificationPolicy.isLeetCodePractice(title: "video_stitching.py — focus-prep — Visual Studio Code"))
+        XCTAssertFalse(ScreenClassificationPolicy.isFocusProjectWork(title: "number_of_islands.py — focus-prep", text: "~/Code/focus-prep/number_of_islands.py"))
+    }
 }

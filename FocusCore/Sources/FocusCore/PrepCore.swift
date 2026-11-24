@@ -39,6 +39,73 @@ public enum PrepURL {
               url.scheme == "https", url.user == nil, url.password == nil, url.port == nil else { return nil }
         return slug(fromURL: value)
     }
+
+    /// LeetCode slug -> NeetCode problem slug for problems whose NeetCode URL differs from LeetCode's.
+    private static let neetCodeSlugOverrides: [String: String] = [
+        "number-of-islands": "count-number-of-islands",
+        "contains-duplicate": "duplicate-integer",
+        "valid-anagram": "is-anagram",
+        "group-anagrams": "anagram-groups",
+        "top-k-frequent-elements": "top-k-elements-in-list",
+        "encode-and-decode-strings": "string-encode-and-decode",
+        "product-of-array-except-self": "products-of-array-discluding-self",
+        "valid-palindrome": "is-palindrome",
+        "two-sum-ii-input-array-is-sorted": "two-integer-sum-ii",
+        "3sum": "three-integer-sum",
+        "container-with-most-water": "max-water-container",
+        "best-time-to-buy-and-sell-stock": "buy-and-sell-crypto",
+        "longest-substring-without-repeating-characters": "longest-substring-without-duplicates",
+        "minimum-window-substring": "minimum-window-with-characters",
+        "valid-parentheses": "validate-parentheses",
+        "reverse-linked-list": "reverse-a-linked-list",
+        "merge-two-sorted-lists": "merge-two-sorted-linked-lists",
+        "reorder-list": "reorder-linked-list",
+        "remove-nth-node-from-end-of-list": "remove-node-from-end-of-linked-list",
+        "linked-list-cycle": "linked-list-cycle-detection",
+        "invert-binary-tree": "invert-a-binary-tree",
+        "maximum-depth-of-binary-tree": "depth-of-binary-tree",
+        "diameter-of-binary-tree": "binary-tree-diameter",
+        "same-tree": "same-binary-tree",
+        "subtree-of-another-tree": "subtree-of-a-binary-tree",
+        "lowest-common-ancestor-of-a-binary-search-tree": "lowest-common-ancestor-in-binary-search-tree",
+        "binary-tree-level-order-traversal": "level-order-traversal-of-binary-tree",
+        "validate-binary-search-tree": "valid-binary-search-tree",
+        "kth-smallest-element-in-a-bst": "kth-smallest-integer-in-bst",
+        "construct-binary-tree-from-preorder-and-inorder-traversal": "binary-tree-from-preorder-and-inorder-traversal",
+        "implement-trie-prefix-tree": "implement-prefix-tree",
+        "design-add-and-search-words-data-structure": "design-word-search-data-structure",
+        "word-search-ii": "search-for-word-ii",
+        "find-median-from-data-stream": "find-median-in-a-data-stream",
+        "word-search": "search-for-word",
+        "rotting-oranges": "rotting-fruit",
+        "walls-and-gates": "islands-and-treasure",
+        "number-of-connected-components-in-an-undirected-graph": "count-connected-components",
+        "graph-valid-tree": "valid-tree",
+        "alien-dictionary": "foreign-dictionary",
+        "meeting-rooms": "meeting-schedule",
+        "meeting-rooms-ii": "meeting-schedule-ii",
+        "insert-interval": "insert-new-interval",
+    ]
+
+    public static func neetCodeURL(for item: PrepItem) -> String? {
+        guard let slug = item.lcSlug, !slug.isEmpty else { return nil }
+        if let mapped = neetCodeSlugOverrides[slug] {
+            return "https://neetcode.io/problems/\(mapped)"
+        }
+        // Bit 2 = NeetCode 150, bit 4 = NeetCode 250.
+        guard (item.lcListMask & 6) != 0 else { return nil }
+        return "https://neetcode.io/problems/\(slug)"
+    }
+
+    public static func siteLabel(for urlString: String) -> String {
+        guard let host = URL(string: urlString)?.host?.lowercased() else { return "Open link" }
+        if host == "leetcode.com" || host.hasSuffix(".leetcode.com") { return "LeetCode" }
+        if host == "neetcode.io" || host.hasSuffix(".neetcode.io") { return "NeetCode" }
+        if host == "hackerrank.com" || host.hasSuffix(".hackerrank.com") { return "HackerRank" }
+        if host == "codesignal.com" || host.hasSuffix(".codesignal.com") { return "CodeSignal" }
+        if host == "codeforces.com" || host.hasSuffix(".codeforces.com") { return "Codeforces" }
+        return "Open link"
+    }
 }
 
 public enum PrepFormat: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -191,6 +258,18 @@ public struct PrepItem: Identifiable, Codable, Hashable, Sendable {
     public var isCuratedLC: Bool { lcListMask != 0 }
     public var hasInlinePrompt: Bool { !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     public var displayTitle: String { lcNumber.map { "\($0). \(title)" } ?? title }
+    public var supportsVSCode: Bool { format == .algorithm || format == .practical || format == .mlCoding }
+    public var leetCodeURL: String? {
+        if let slug = lcSlug, !slug.isEmpty {
+            return url.isEmpty ? "https://leetcode.com/problems/\(slug)/" : url
+        }
+        return nil
+    }
+    public var neetCodeURL: String? { PrepURL.neetCodeURL(for: self) }
+    public var externalLinkLabel: String {
+        if lcSlug != nil { return "LeetCode" }
+        return PrepURL.siteLabel(for: url)
+    }
 }
 
 public struct PrepRep: Identifiable, Equatable, Sendable {
@@ -1360,23 +1439,57 @@ public enum PrepMockPlanner {
 }
 
 public enum PrepStarterGenerator {
-    public static func fileName(for item: PrepItem) -> String {
-        let slug = item.title.lowercased()
+    public static func fileStem(for item: PrepItem) -> String {
+        let base = item.lcSlug ?? item.title
+        let slug = base.lowercased()
             .replacingOccurrences(of: #"[^a-z0-9]+"#, with: "_", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
-        return "\(slug.isEmpty ? "prep_problem" : String(slug.prefix(48))).py"
+        return slug.isEmpty ? "prep_problem" : String(slug.prefix(48))
     }
 
-    public static func pythonStarter(for item: PrepItem) -> String {
-        let header = """
-        \"\"\"
-        \(item.title) [\(item.track.rawValue) · \(item.format.shortLabel) · \(item.difficulty.rawValue)]
-        Target: \(item.targetMinutes) min
+    public static func fileName(for item: PrepItem) -> String {
+        "\(fileStem(for: item)).py"
+    }
 
-        \(item.prompt)
-        \"\"\"
-        """
-        if item.format == .mlCoding {
+    public static func freshFileName(for item: PrepItem, existingNames: Set<String>, date: Date = Date(),
+                                     calendar: Calendar = .current) -> String {
+        let stem = fileStem(for: item)
+        let base = "\(stem).py"
+        if !existingNames.contains(base) { return base }
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        let stamp = String(format: "%04d-%02d-%02d", c.year ?? 2026, c.month ?? 1, c.day ?? 1)
+        let dated = "\(stem)_\(stamp).py"
+        if !existingNames.contains(dated) { return dated }
+        var n = 2
+        while existingNames.contains("\(stem)_\(stamp)_\(n).py") { n += 1 }
+        return "\(stem)_\(stamp)_\(n).py"
+    }
+
+    public static func pythonStarter(for item: PrepItem, targetNotes: String? = nil, followUps: [String] = []) -> String {
+        var metaLines: [String] = [
+            "\(item.displayTitle) [\(item.difficulty.rawValue) · \(item.topic) · Target: \(item.targetMinutes)m]"
+        ]
+        if let lc = item.leetCodeURL { metaLines.append("LeetCode: \(lc)") }
+        else if !item.url.isEmpty { metaLines.append("Link: \(item.url)") }
+        if let nc = item.neetCodeURL { metaLines.append("NeetCode: \(nc)") }
+        if let targetNotes, !targetNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            metaLines.append("Notes: \(targetNotes.trimmingCharacters(in: .whitespacesAndNewlines))")
+        }
+        if !followUps.isEmpty {
+            metaLines.append("Follow-ups:")
+            for fu in followUps {
+                metaLines.append("  - \(fu)")
+            }
+        }
+        let cleanPrompt = item.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanPrompt.isEmpty {
+            metaLines.append("")
+            metaLines.append(cleanPrompt)
+        }
+        let header = "\"\"\"\n" + metaLines.joined(separator: "\n") + "\n\"\"\"\n"
+
+        switch item.format {
+        case .mlCoding:
             return header + """
 
             import math
@@ -1390,33 +1503,19 @@ public enum PrepStarterGenerator {
                 torch = None
 
 
-            def solve():
-                # Implement your solution from scratch here.
-                raise NotImplementedError
+            if __name__ == "__main__":
+                # Write shape, gradient, and numerical edge-case asserts before coding.
+                pass
+            """
+        case .algorithm, .practical, .probability, .mlTheory:
+            return header + """
 
 
             if __name__ == "__main__":
-                # Write quick shape, gradient, and numerical edge-case assertions here.
-                print("Ready to test:", __file__)
+                # Write example, edge-case, and hard-path asserts before coding.
+                pass
             """
         }
-        return header + """
-
-        from collections import deque, defaultdict
-        import heapq
-        import threading
-        import time
-
-
-        def solve():
-            # Implement your solution cleanly and verify edge cases below.
-            raise NotImplementedError
-
-
-        if __name__ == "__main__":
-            # Add unit tests covering empty inputs, boundary conditions, and concurrency/TTL edges.
-            print("Ready to test:", __file__)
-        """
     }
 }
 
