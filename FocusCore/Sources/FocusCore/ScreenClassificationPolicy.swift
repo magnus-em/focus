@@ -233,18 +233,29 @@ public enum ScreenClassificationPolicy {
 
     public static func isFocusProjectWork(title: String, text: String) -> Bool {
         let title = normalized(String(title.prefix(240)))
-        let body = normalized(String(text.prefix(2400)))
+        // ~/Code/focus-prep holds LeetCode starter files, not the app.
+        let body = normalized(String(text.prefix(2400))).replacingOccurrences(of: "code/focus-prep", with: " ")
         // 10/18: "Logo ideas for Focus" / "Focus Logo Round 1" chats were SWE and drew six cards.
         let markers = ["focus app", "focus project", "focuscore", "screenwatcher.swift", "dashboardview.swift", "code/focus",
+                       "focus.app", "focus-project", "magnus-em/focus",
                        "focus logo", "focus icon", "focus-logo", "logo ideas for focus", "logo for focus", "icon for focus"]
         if title == "focus" || markers.contains(where: { title.contains($0) }) { return true }
+        // 11/23: an agent window building Focus ("SessionContinuity.swift", "AwayPanel.swift",
+        // "ScreenClassificationPolicy.swift" in its summary) was SWE and switched LeetCode → SWE.
+        let identifiers = ["screenwatcher", "screenclassificationpolicy", "screencoach", "screenlabeler", "timermanager",
+                           "sessionstore", "livetimercore", "dashboardview", "awaypanel", "focusstreak", "sessioncontinuity",
+                           "focusactivitytracker", "livebriefing", "prepplanner", "prepstore", "promptlog", "daystory"]
+        if identifiers.filter(body.contains).count >= 2 { return true }
         let development = ["improve", "build", "implement", "redesign", "refactor", "debug", "develop", "review the codebase",
                            "install", "settings", "configure", "roadmap", "category", "work on", "working on",
-                           "logo", "icon", "menu bar"]
+                           "logo", "icon", "menu bar", "deploy", "commit"]
         // Marker and development word on one line: 10/23 a chat named "find focus app vision"
         // in ChatGPT's recents plus "What should we work on?" made three unrelated chats Admin.
-        return body.components(separatedBy: "\n").contains { line in
-            markers.contains(where: line.contains) && development.contains(where: line.contains)
+        // A wrapped sentence counts as one line ("installing to" / "/Applications/Focus.app.").
+        let lines = body.components(separatedBy: "\n")
+        return lines.indices.contains { i in
+            let line = i + 1 < lines.count ? lines[i] + " " + lines[i + 1] : lines[i]
+            return markers.contains(where: line.contains) && development.contains(where: line.contains)
         }
     }
 

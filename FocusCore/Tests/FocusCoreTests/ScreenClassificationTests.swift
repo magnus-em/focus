@@ -528,6 +528,17 @@ final class SocialFeedPolicyTests: XCTestCase {
         XCTAssertTrue(ScreenClassificationPolicy.isFocusProjectWork(title: "App planning", text: "Notes\nImprove the Focus app dashboard"))
     }
 
+    func testNovember23AgentBuildingFocusIsFocusProjectWork() {
+        XCTAssertTrue(ScreenClassificationPolicy.isFocusProjectWork(title: "", text:
+            "Exit Antigravity\nfocus / Bnext Product Strategy And Details\nRelease binary built cleanly; finishing signing, and installing to\n/Applications/Focus.app."))
+        XCTAssertTrue(ScreenClassificationPolicy.isFocusProjectWork(title: "", text:
+            "• Active Work Thread ( SessionContinuity.swift): Focus tracks a rolling 15-minute work\n• In-App Study Telemetry ( FocusActivityTracker.swift,\nAwayPanel.swift): Studying inside Focus itself"))
+        XCTAssertFalse(ScreenClassificationPolicy.isFocusProjectWork(title: "heaters.py — focus-prep", text:
+            "~/Code/focus-prep/heaters.py\nbuild a min heap\nimport heapq"))
+        XCTAssertFalse(ScreenClassificationPolicy.isFocusProjectWork(title: "Deep work", text:
+            "How to focus when studying\nBuild a routine and commit to it"))
+    }
+
     func testArticleAboutAnAssistantIsNotAdmin() {
         XCTAssertNil(ScreenClassificationPolicy.evaluate(category: "Admin", app: "Google Chrome",
             title: "Dreaming: Better memory for a more helpful ChatGPT | OpenAI", text: "Memory in ChatGPT").category)
