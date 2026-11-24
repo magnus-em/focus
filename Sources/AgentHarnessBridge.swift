@@ -182,7 +182,9 @@ final class AgentHarnessBridge {
                 aiAssisted: r.isAIAssisted,
                 hintLevel: r.effectiveHintLevel,
                 failureMode: r.failureMode?.rawValue,
-                notes: r.notes
+                notes: r.notes,
+                mode: r.mode.rawValue,
+                approaches: r.approaches.isEmpty ? nil : r.approaches
             )
         }
         let activeTarget = prepStore.activeTargetList

@@ -377,7 +377,10 @@ final class PrepStore: ObservableObject {
                 statedComplexity: meta?.statedComplexity,
                 fromBlank: meta?.fromBlank,
                 aiAssisted: meta?.aiAssisted,
-                aiWindowSeconds: meta?.aiWindowSeconds
+                aiWindowSeconds: meta?.aiWindowSeconds,
+                mode: meta?.mode ?? .timed,
+                approaches: meta?.approaches ?? [],
+                takeaway: meta?.takeaway
             ))
             solved.insert(itemID)
         }
@@ -843,7 +846,9 @@ final class PrepStore: ObservableObject {
                 assertsFirst: Bool? = nil, hintLevel: Int? = nil,
                 selfCaughtBugs: Int? = nil, externalBugs: Int? = nil,
                 statedComplexity: Bool? = nil, fromBlank: Bool? = nil,
-                aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil) -> Bool {
+                aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil,
+                mode: PrepRepMode = .timed, approaches: [String] = [],
+                takeaway: String? = nil) -> Bool {
         let effectiveAI = aiAssisted ?? ((aiWindowSeconds ?? 0) >= 10)
         let effectiveUsedHelp = usedHelp || ((hintLevel ?? 0) > 0) || effectiveAI
         let entryID = UUID()
@@ -865,6 +870,10 @@ final class PrepStore: ObservableObject {
         )
         guard problemStore.add(entry) else { return false }
 
+        let cleanApproaches = approaches
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let cleanTakeaway = takeaway?.trimmingCharacters(in: .whitespacesAndNewlines)
         state.metaByID[entryID.uuidString] = PrepRepMeta(
             itemID: item.id,
             seconds: seconds,
@@ -878,7 +887,10 @@ final class PrepStore: ObservableObject {
             statedComplexity: statedComplexity,
             fromBlank: fromBlank,
             aiAssisted: effectiveAI,
-            aiWindowSeconds: aiWindowSeconds
+            aiWindowSeconds: aiWindowSeconds,
+            mode: mode,
+            approaches: cleanApproaches.isEmpty ? nil : cleanApproaches,
+            takeaway: (cleanTakeaway?.isEmpty ?? true) ? nil : cleanTakeaway
         )
         if let stopwatchID {
             state.unloggedStopwatches.removeAll { $0.id == stopwatchID }
@@ -1317,18 +1329,70 @@ final class PrepStore: ObservableObject {
         return (queued, importedUnrated)
     }
 
-    func ratePendingSync(_ pending: PendingSyncRep, rating: Confidence, usedHelp: Bool) {
-        let item = bySlug[pending.slug] ?? PrepItem(
+    func item(for pending: PendingSyncRep) -> PrepItem {
+        bySlug[pending.slug] ?? PrepItem(
             id: "lc:\(pending.slug)", track: .swe, format: .algorithm, title: pending.title,
             topic: "Arrays & Hashing", difficulty: .medium,
             url: "https://leetcode.com/problems/\(pending.slug)/", sourceLabel: "LeetCode", lcSlug: pending.slug
         )
+    }
+
+    func ratePendingSync(_ pending: PendingSyncRep, rating: Confidence, usedHelp: Bool) {
+        let item = item(for: pending)
         let saved = logRep(item: item, rating: rating, seconds: nil, usedHelp: usedHelp,
                            failureMode: nil, notes: "", at: pending.acceptedAt)
         if saved {
             state.pendingSync.removeAll { $0.id == pending.id }
             saveState()
         }
+    }
+
+    // MARK: - AI Reflection Parsing
+
+    func parseDebrief(text: String, item: PrepItem?, stopwatch: CompletedStopwatch?) async -> PrepNoteParser.ParsedRep {
+        let activeFollowUp = item.flatMap { nextFollowUp(for: $0.id)?.followUp.prompt }
+        let cloud: (@Sendable (String, String) async -> Data?)? = Coach.client.map { client in
+            { @Sendable system, prompt in
+                let model = XAIClient.Model.fast
+                let schema = PrepNoteParser.singleCloudSchema
+                let estimate = XAIClient.estimateUSD(model: model, text: system + prompt, images: 0, maxOutputTokens: 700)
+                return try? await Coach.budget.run(estimateUSD: estimate, model: model, purpose: "prep-log") {
+                    try await client.complete(model: model, system: system, text: prompt, schema: schema,
+                                              maxOutputTokens: 700, timeout: 25)
+                }.json
+            }
+        }
+        return await PrepNoteParser.parseSingle(
+            text: text,
+            item: item,
+            stopwatchSeconds: stopwatch?.seconds,
+            detectedAI: stopwatch?.detectedAIAssist ?? false,
+            activeFollowUp: activeFollowUp,
+            cloud: cloud
+        )
+    }
+
+    func parseSessionJournal(text: String) async -> PrepNoteParser.SessionParseResult {
+        let priority = dailyPlan.slots.map(\.item)
+            + (activeTargetList?.items.compactMap { byID[$0.itemID] } ?? [])
+            + reps.suffix(8).compactMap { byID[$0.itemID] }
+        let cloud: (@Sendable (String, String) async -> Data?)? = Coach.client.map { client in
+            { @Sendable system, prompt in
+                let model = XAIClient.Model.fast
+                let schema = PrepNoteParser.sessionCloudSchema
+                let estimate = XAIClient.estimateUSD(model: model, text: system + prompt, images: 0, maxOutputTokens: 1200)
+                return try? await Coach.budget.run(estimateUSD: estimate, model: model, purpose: "prep-journal") {
+                    try await client.complete(model: model, system: system, text: prompt, schema: schema,
+                                              maxOutputTokens: 1200, timeout: 30)
+                }.json
+            }
+        }
+        return await PrepNoteParser.parseSession(
+            text: text,
+            catalog: catalog,
+            priorityItems: priority,
+            cloud: cloud
+        )
     }
 
     func dismissPendingSync(_ pending: PendingSyncRep) {

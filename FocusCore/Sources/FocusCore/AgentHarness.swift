@@ -92,14 +92,18 @@ public enum AgentHarness {
                 public var hintLevel: Int
                 public var failureMode: String?
                 public var notes: String
+                public var mode: String?
+                public var approaches: [String]?
 
                 public init(date: Date, itemID: String, title: String, track: String, topic: String,
                             rating: String, minutes: Double?, coldUnassisted: Bool, aiAssisted: Bool,
-                            hintLevel: Int, failureMode: String?, notes: String) {
+                            hintLevel: Int, failureMode: String?, notes: String,
+                            mode: String? = nil, approaches: [String]? = nil) {
                     self.date = date; self.itemID = itemID; self.title = title; self.track = track
                     self.topic = topic; self.rating = rating; self.minutes = minutes
                     self.coldUnassisted = coldUnassisted; self.aiAssisted = aiAssisted
                     self.hintLevel = hintLevel; self.failureMode = failureMode; self.notes = notes
+                    self.mode = mode; self.approaches = approaches
                 }
             }
 

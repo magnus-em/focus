@@ -2,7 +2,19 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-11-24 (Executive Strategist, Calm Wake-Up Card, Cold-Unassisted Guardrail, CS/Math/Quant Fundamentals Bank + 90% Calibration Arena, and Focus Superintelligence MCP Harness + `focus-coach` Antigravity plugin).
+Last touched: 2026-11-24 (Flexible AI-parsed Interview Prep logging: journal-first `PrepDebriefSheet`, multi-problem `PrepJournalLogSheet`, `PrepRepMode.explore` Deep Dive mode, and hybrid `PrepNoteParser`).
+
+## Flexible AI-Parsed Prep Logging & Deep-Dive Mode — 11/24
+
+- **Deep-Dive Exploration Mode & Approach Tracking** (`FocusCore/PrepCore.swift`, `Sources/PrepStore.swift`, `FocusCore/AgentHarness.swift`):
+  - Added `PrepRepMode` (`.timed` vs `.explore` "Deep dive"), `approaches: [String]`, and `takeaway: String?` on `PrepRepMeta` / `PrepRep` (backward-compatible JSON, zero SwiftData migration) and exposed `mode`/`approaches` in `AgentHarness` `RecentRep` snapshots.
+  - Deep-dive reps log full minutes toward daily/weekly prep totals and schedule a 3-day cold timed check-in (without demoting an already-mastered interval), while `onPace` returns `nil` and `PrepAnalytics` excludes `.explore` from `medianSWEMediumSeconds` and `onPaceShare` so exploration sessions don't corrupt interview-pace metrics.
+- **Hybrid Freeform Reflection Parser** (`FocusCore/PrepNoteParser.swift`, `FocusCore/Tests/FocusCoreTests/PrepNoteParserTests.swift`):
+  - Two-stage candidate shortlisting over the 3,600+ catalog + strict JSON schema Grok 4.3 fast extraction (`Coach.client`/`Coach.budget`, purposes `prep-log` & `prep-journal`) → macOS 26 `FoundationModels` fallback → deterministic local rules (splitting shared multi-problem durations cleanly, detecting exploration cues, approaches like 3-state DFS / Kahn's / visual diagramming, and leaving unmentioned habits `nil`).
+- **Journal-First Debrief & Multi-Problem Session Logger** (`Sources/PrepView.swift`, `Sources/PrepJournalLogSheet.swift`):
+  - Redesigned `PrepDebriefSheet`: easy top buttons (`Got it / Shaky / Struggled`, `Timed / Deep dive`, time pill popover, `Cold / Nudge / Approach / Solution`, `AI`), centerpiece freeform reflection box with `Parse with AI (⌘⇧P)` + `Undo` (never overwrites manually tapped buttons), dynamic removable chips for extracted approaches/takeaway/slowdown/habits, and collapsed `Details` drawer; unmentioned habits stay `nil` instead of silently saving fake `false`/`0`.
+  - Added `PrepJournalLogSheet` ("Log thoughts" in header + inline quick-capture bar on Today) to dump multi-problem sessions in one box and save confirmed catalog-matched cards in one click; added `"Notes…"` button on synced LeetCode inbox rows; rendered `Deep dive` badges, approach pills, and takeaways in Bank history and Readiness log.
+- **Verified**: 399/399 `FocusCore` tests pass (including 5 new `PrepNoteParserTests`), full macOS build clean with zero warnings in edited files, signed deploy via `./deploy.sh`.
 
 ## Executive Strategist, Cold-Unassisted & Superintelligence MCP Harness — 11/24
 

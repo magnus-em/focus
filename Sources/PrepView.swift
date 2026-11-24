@@ -201,6 +201,10 @@ struct PrepHubView: View {
     @State private var selectedItemID: String? = nil
 
     @State private var logTarget: PrepItem? = nil
+    @State private var logSyncTarget: PendingSyncRep? = nil
+    @State private var showJournalLog = false
+    @State private var quickJournalText = ""
+    @State private var quickJournalAutoParse = false
     @State private var showAddCustom = false
     @State private var showPlanSettings = false
     @State private var readinessTrack: ProblemDomain = .swe
@@ -251,8 +255,19 @@ struct PrepHubView: View {
         .sheet(item: $logTarget) { item in
             PrepDebriefSheet(store: store, item: item, stopwatch: nil, openAsk: openAsk)
         }
+        .sheet(item: $logSyncTarget) { pending in
+            PrepDebriefSheet(store: store, item: store.item(for: pending), stopwatch: nil,
+                             pendingSync: pending, openAsk: openAsk)
+        }
         .sheet(item: $store.pendingDebrief) { sw in
             PrepDebriefSheet(store: store, item: sw.itemID.flatMap { store.item(for: $0) }, stopwatch: sw, openAsk: openAsk)
+        }
+        .sheet(isPresented: $showJournalLog) {
+            PrepJournalLogSheet(store: store, initialText: quickJournalText, autoParseOnAppear: quickJournalAutoParse)
+                .onDisappear {
+                    quickJournalText = ""
+                    quickJournalAutoParse = false
+                }
         }
         .sheet(item: $store.finishedMockForDebrief) { mock in
             PrepMockDebriefSheet(store: store, mock: mock, onFollowUp: openAsk)
@@ -284,6 +299,20 @@ struct PrepHubView: View {
             .labelsHidden()
             .frame(width: 340)
             Spacer()
+            Button {
+                quickJournalAutoParse = false
+                showJournalLog = true
+            } label: {
+                Label("Log thoughts", systemImage: "square.and.pencil")
+                    .font(.system(size: 12, weight: .semibold))
+                    .padding(.horizontal, 11)
+                    .frame(height: 32)
+                    .foregroundStyle(Color.accentColor)
+                    .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+            }
+            .buttonStyle(.plainHit)
+            .help("Type freely about one or multiple problems — AI parses into structured logs")
+
             Button {
                 showAddCustom = true
             } label: {
@@ -320,6 +349,7 @@ struct PrepHubView: View {
     @ViewBuilder
     private var todayTab: some View {
         todayBudgetHero
+        quickJournalStrip
         if let activeList = store.activeTargetList {
             CompanyFinalBanner(store: store, list: activeList, openTargetsTab: { tab = .targets })
         }
@@ -451,6 +481,39 @@ struct PrepHubView: View {
                 }
             }
         )
+    }
+
+    private var quickJournalStrip: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+            TextField("Worked off-timer or explored new approaches? Dump how it went (e.g. \"~3h on Heaters & Course Schedule, figured out 3-state DFS…\")",
+                      text: $quickJournalText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .onSubmit {
+                    guard !quickJournalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                    quickJournalAutoParse = true
+                    showJournalLog = true
+                }
+            Button {
+                quickJournalAutoParse = !quickJournalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                showJournalLog = true
+            } label: {
+                Text(quickJournalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Log thoughts" : "Parse & log")
+                    .font(.system(size: 12, weight: .semibold))
+                    .padding(.horizontal, 11)
+                    .frame(height: 28)
+                    .foregroundStyle(quickJournalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.primary : Color.white)
+                    .background(Capsule().fill(quickJournalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.primary.opacity(0.07) : Color.accentColor))
+            }
+            .buttonStyle(.plainHit)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.04)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75))
     }
 
     private func activeStopwatchCard(_ running: RunningPrepAttempt) -> some View {
@@ -611,6 +674,17 @@ struct PrepHubView: View {
                                 .foregroundStyle(Color.secondaryText)
                         }
                         .buttonStyle(.plainHit)
+                        Button {
+                            logSyncTarget = pending
+                        } label: {
+                            Text("Notes…")
+                                .font(.system(size: 11, weight: .semibold))
+                                .padding(.horizontal, 9).frame(height: 28)
+                                .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                        .buttonStyle(.plainHit)
+                        .help("Write how it went and let AI fill structured fields")
                         Button {
                             store.dismissPendingSync(pending)
                         } label: {
@@ -1114,29 +1188,53 @@ struct PrepHubView: View {
                                     ? "No reps logged for this problem yet."
                                     : "\(history.count) rep\(history.count == 1 ? "" : "s") logged · right-click any row to delete")
                     ForEach(history) { rep in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Circle().fill(rep.unrated ? Color.secondary : rep.rating.color).frame(width: 7, height: 7)
-                            Text(rep.date.formatted(date: .abbreviated, time: .shortened))
-                                .font(.system(size: 12).monospacedDigit())
-                                .foregroundStyle(Color.secondaryText)
-                            Text(rep.unrated ? "Imported (unrated)" : rep.rating.rawValue)
-                                .font(.system(size: 12, weight: .semibold))
-                            if let s = rep.seconds {
-                                Text(PrepClock.format(s))
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Circle().fill(rep.unrated ? Color.secondary : rep.rating.color).frame(width: 7, height: 7)
+                                Text(rep.date.formatted(date: .abbreviated, time: .shortened))
                                     .font(.system(size: 12).monospacedDigit())
-                                    .foregroundStyle(rep.onPace == true ? Color.primary : Color.orange)
+                                    .foregroundStyle(Color.secondaryText)
+                                Text(rep.unrated ? "Imported (unrated)" : rep.rating.rawValue)
+                                    .font(.system(size: 12, weight: .semibold))
+                                if rep.mode == .explore {
+                                    prepPill("Deep dive", color: .indigo)
+                                }
+                                if let s = rep.seconds {
+                                    Text(PrepClock.format(s))
+                                        .font(.system(size: 12).monospacedDigit())
+                                        .foregroundStyle(rep.mode == .explore ? Color.secondaryText : (rep.onPace == true ? Color.primary : Color.orange))
+                                }
+                                if rep.usedHelp {
+                                    prepPill("help", color: .orange)
+                                }
+                                if let fm = rep.failureMode {
+                                    prepPill(fm.rawValue, color: .secondary)
+                                }
+                                Spacer()
                             }
-                            if rep.usedHelp {
-                                prepPill("help", color: .orange)
+                            if !rep.approaches.isEmpty {
+                                FlowLayout(spacing: 5) {
+                                    ForEach(rep.approaches, id: \.self) { app in
+                                        prepPill(app, color: item.track.color)
+                                    }
+                                }
+                                .padding(.leading, 15)
                             }
-                            if let fm = rep.failureMode {
-                                prepPill(fm.rawValue, color: .secondary)
+                            if let takeaway = rep.takeaway, !takeaway.isEmpty {
+                                Text(takeaway)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .padding(.leading, 15)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                             if !rep.notes.isEmpty {
-                                Text("— \(rep.notes)").font(.system(size: 12)).foregroundStyle(Color.secondaryText).lineLimit(2)
+                                Text(rep.notes)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Color.secondaryText)
+                                    .lineLimit(3)
+                                    .padding(.leading, 15)
                             }
-                            Spacer()
                         }
+                        .padding(.vertical, 3)
                         .contextMenu {
                             Button("Delete rep", role: .destructive) { store.deleteRep(id: rep.id) }
                         }
@@ -1460,8 +1558,15 @@ struct PrepHubView: View {
                                     Circle().fill(rep.track.color).frame(width: 7, height: 7)
                                     Text(rep.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
                                     repBadge(rep)
-                                    if !rep.notes.isEmpty {
-                                        Text(rep.notes).font(.system(size: 12)).foregroundStyle(Color.secondaryText).lineLimit(1)
+                                    if !rep.approaches.isEmpty {
+                                        Text(rep.approaches.prefix(2).joined(separator: " · "))
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(rep.track.color)
+                                            .lineLimit(1)
+                                    }
+                                    let blurb = (rep.takeaway?.isEmpty == false) ? rep.takeaway! : rep.notes
+                                    if !blurb.isEmpty {
+                                        Text(blurb).font(.system(size: 12)).foregroundStyle(Color.secondaryText).lineLimit(1)
                                     }
                                     Spacer()
                                 }
@@ -1543,9 +1648,12 @@ struct PrepHubView: View {
         HStack(spacing: 4) {
             Circle().fill(r.unrated ? Color.secondary : r.rating.color).frame(width: 6, height: 6)
             Text(r.unrated ? "unrated" : r.rating.rawValue).font(.system(size: 11, weight: .medium))
+            if r.mode == .explore {
+                Text("deep dive").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.indigo)
+            }
             if let s = r.seconds {
                 Text(PrepClock.format(s)).font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(r.onPace == true ? Color.primary : Color.orange)
+                    .foregroundStyle(r.mode == .explore ? Color.secondaryText : (r.onPace == true ? Color.primary : Color.orange))
             }
             if r.usedHelp { Text("help").font(.system(size: 11)).foregroundStyle(.orange) }
         }
@@ -1621,47 +1729,83 @@ private struct BankItemRow: View {
     }
 }
 
-// MARK: - Debrief Sheet
+// MARK: - Debrief Sheet (Journal-first + Easy Buttons + AI Auto-Fill)
 
 struct PrepDebriefSheet: View {
     @ObservedObject var store: PrepStore
     let initialItem: PrepItem?
     let stopwatch: CompletedStopwatch?
+    let pendingSync: PendingSyncRep?
     let openAsk: (String, String?) -> Void
+
+    private enum ManualField: Hashable {
+        case rating, mode, time, hint, ai, failureMode
+    }
+
+    private struct Snapshot {
+        let mode: PrepRepMode
+        let rating: Confidence?
+        let minutes: Int
+        let timed: Bool
+        let hintLevel: Int
+        let aiAssisted: Bool
+        let failureMode: PrepFailureMode?
+        let assertsFirst: Bool?
+        let statedComplexity: Bool?
+        let selfCaughtBugs: Int?
+        let externalBugs: Int?
+        let approaches: [String]
+        let takeaway: String
+    }
 
     @Environment(\.dismiss) private var dismiss
     @State private var chosenItem: PrepItem?
     @State private var search = ""
     @State private var rating: Confidence? = nil
-    @State private var usedHelp: Bool
-    @State private var failureMode: PrepFailureMode? = nil
+    @State private var mode: PrepRepMode
     @State private var minutes: Int
     @State private var timed: Bool
-    @State private var notes = ""
-    @State private var error: String? = nil
-    @State private var assertsFirst: Bool = false
     @State private var hintLevel: Int
-    @State private var selfCaughtBugs: Int = 0
-    @State private var externalBugs: Int = 0
-    @State private var statedComplexity: Bool = false
     @State private var aiAssisted: Bool
+    @State private var failureMode: PrepFailureMode? = nil
+    @State private var assertsFirst: Bool? = nil
+    @State private var statedComplexity: Bool? = nil
+    @State private var selfCaughtBugs: Int? = nil
+    @State private var externalBugs: Int? = nil
+    @State private var approaches: [String] = []
+    @State private var takeaway: String = ""
+    @State private var notes = ""
+
+    @State private var touched: Set<ManualField> = []
+    @State private var isParsing = false
+    @State private var parseStatus: String? = nil
+    @State private var preParseSnapshot: Snapshot? = nil
+    @State private var showDetails = false
+    @State private var showTimeEditor = false
+    @State private var newApproach = ""
+    @State private var error: String? = nil
 
     init(store: PrepStore, item: PrepItem?, stopwatch: CompletedStopwatch?, previewRating: Confidence? = nil,
+         pendingSync: PendingSyncRep? = nil,
          openAsk: @escaping (String, String?) -> Void = { _, _ in }) {
         self.store = store
         self.initialItem = item
         self.stopwatch = stopwatch
+        self.pendingSync = pendingSync
         self.openAsk = openAsk
         _chosenItem = State(initialValue: item)
         _rating = State(initialValue: previewRating)
         let peeked = stopwatch?.peekedHelp ?? false
         let detectedAI = stopwatch?.detectedAIAssist ?? false
-        _usedHelp = State(initialValue: peeked || detectedAI)
         _hintLevel = State(initialValue: peeked ? 1 : 0)
         _aiAssisted = State(initialValue: detectedAI)
         let exactMin = stopwatch.map { max(1, Int(($0.seconds / 60).rounded())) }
-        _minutes = State(initialValue: exactMin ?? item?.targetMinutes ?? 20)
+        let target = item?.targetMinutes ?? 25
+        _minutes = State(initialValue: exactMin ?? target)
         _timed = State(initialValue: stopwatch != nil)
+        // If a single stopwatch ran well past 2× target, default to Deep dive (user can flip back in 1 tap).
+        let longExplore = (exactMin ?? 0) >= max(60, target * 2)
+        _mode = State(initialValue: longExplore ? .explore : .timed)
     }
 
     private var activeItem: PrepItem? { chosenItem ?? initialItem }
@@ -1671,151 +1815,280 @@ struct PrepDebriefSheet: View {
         return Double(minutes * 60)
     }
 
+    private var hasStructuredChips: Bool {
+        !approaches.isEmpty || failureMode != nil || assertsFirst != nil
+            || statedComplexity != nil || (selfCaughtBugs ?? 0) > 0 || (externalBugs ?? 0) > 0
+    }
+
     private static let ratings: [(Confidence, String, String)] = [
-        (.solid, "Got it", "Could do it cold"),
-        (.shaky, "Shaky", "Got there, not fluent"),
-        (.struggled, "Struggled", "Stuck or needed solution"),
+        (.solid, "Got it", "Solid / figured it out"),
+        (.shaky, "Shaky", "Got there, still rough"),
+        (.struggled, "Struggled", "Stuck or needed sol"),
+    ]
+
+    private static let hintChoices: [(Int, String)] = [
+        (0, "Cold"),
+        (1, "Nudge"),
+        (2, "Approach"),
+        (3, "Solution"),
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if let item = activeItem {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        prepPill(item.track.rawValue, color: item.track.color)
-                        prepPill(item.difficulty.rawValue, color: item.difficulty.color)
-                        Text(item.topic).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
-                        Spacer()
-                        if initialItem == nil {
-                            Button("Change") { chosenItem = nil }
-                                .buttonStyle(.plainHit).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
-                        }
-                    }
-                    Text(item.displayTitle).font(.system(size: 18, weight: .semibold)).lineLimit(2)
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Which problem was this \(stopwatch.map { PrepClock.format($0.seconds) } ?? "") attempt?")
-                        .font(.system(size: 16, weight: .semibold))
-                    TextField("Search catalog by title or #", text: $search)
-                        .textFieldStyle(.roundedBorder)
-                    let hits = matchingItems
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(hits) { candidate in
-                                Button {
-                                    chosenItem = candidate
-                                } label: {
-                                    HStack {
-                                        Circle().fill(candidate.track.color).frame(width: 7, height: 7)
-                                        Text(candidate.displayTitle).font(.system(size: 13)).lineLimit(1)
-                                        Spacer()
-                                        Text(candidate.topic).font(.system(size: 11)).foregroundStyle(Color.secondaryText)
-                                    }
-                                    .padding(.horizontal, 8).padding(.vertical, 6)
-                                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
-                                }
-                                .buttonStyle(.plainHit)
-                            }
-                        }
-                    }
-                    .frame(height: 110)
-                }
-            }
+        VStack(alignment: .leading, spacing: 14) {
+            problemHeader
 
+            // 1. Easy structured buttons (1 tap, never overwritten by AI once tapped)
             VStack(alignment: .leading, spacing: 8) {
-                Text("How did it go?").font(.system(size: 13, weight: .semibold))
                 HStack(spacing: 8) {
                     ForEach(Array(Self.ratings.enumerated()), id: \.offset) { idx, r in
-                        Button { rating = r.0 } label: {
-                            VStack(spacing: 3) {
-                                Text(r.1).font(.system(size: 14, weight: .semibold))
-                                Text(r.2).font(.system(size: 11)).foregroundStyle(Color.secondaryText)
-                                    .multilineTextAlignment(.center)
+                        Button {
+                            rating = r.0
+                            touched.insert(.rating)
+                        } label: {
+                            VStack(spacing: 2) {
+                                Text(r.1).font(.system(size: 13.5, weight: .semibold))
+                                Text(r.2).font(.system(size: 10.5)).foregroundStyle(Color.secondaryText)
+                                    .lineLimit(1)
                             }
                             .padding(.horizontal, 6)
-                            .frame(maxWidth: .infinity, minHeight: 62)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                            .background(RoundedRectangle(cornerRadius: 11, style: .continuous)
                                 .fill(rating == r.0 ? r.0.color.opacity(0.20) : Color.primary.opacity(0.05)))
-                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
                                 .strokeBorder(rating == r.0 ? r.0.color : .clear, lineWidth: 1.5))
                         }
                         .buttonStyle(.plainHit)
                         .keyboardShortcut(KeyEquivalent(Character("\(idx + 1)")), modifiers: .command)
                     }
                 }
-            }
 
-            HStack(spacing: 12) {
-                Text("Time").font(.system(size: 13, weight: .semibold)).frame(width: 42, alignment: .leading)
-                if timed {
-                    Stepper("\(minutes) min", value: $minutes, in: 1...300).fixedSize()
-                    if let sw = stopwatch, max(1, Int((sw.seconds / 60).rounded())) == minutes {
-                        Text("stopwatch \(PrepClock.format(sw.seconds))")
-                            .font(.system(size: 12).monospacedDigit()).foregroundStyle(Color.secondaryText)
+                // Single compact control bar: Mode · Time · Hint · AI
+                HStack(spacing: 6) {
+                    Button {
+                        mode = mode == .timed ? .explore : .timed
+                        touched.insert(.mode)
+                        if mode == .explore && failureMode == .speed { failureMode = nil }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: mode == .explore ? "lightbulb.fill" : "stopwatch")
+                                .font(.system(size: 11))
+                            Text(mode.rawValue)
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .foregroundStyle(mode == .explore ? Color.indigo : Color.primary)
+                        .background(Capsule().fill(mode == .explore ? Color.indigo.opacity(0.15) : Color.primary.opacity(0.06)))
                     }
-                    Spacer()
-                    Button("Untimed") { timed = false }
-                        .buttonStyle(.plainHit).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
-                } else {
-                    Button("Add time") { timed = true }
-                    Spacer()
-                }
-            }
+                    .buttonStyle(.plainHit)
+                    .help("Timed = interview pace · Deep dive = exploring approaches without pace penalty")
 
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("Hint level")
-                        .font(.system(size: 12.5, weight: .semibold))
-                    Spacer()
-                    Picker("", selection: $hintLevel) {
-                        Text("0 None").tag(0)
-                        Text("1 Nudge").tag(1)
-                        Text("2 Approach").tag(2)
-                        Text("3 Solution").tag(3)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .frame(width: 280)
-                    .onChange(of: hintLevel) { _, lvl in usedHelp = lvl > 0 }
-                }
-
-                HStack(spacing: 14) {
-                    Toggle("Asserts before coding", isOn: $assertsFirst)
-                        .font(.system(size: 12))
-                    Toggle("Complexity O(__) clean", isOn: $statedComplexity)
-                        .font(.system(size: 12))
-                }
-
-                HStack(spacing: 10) {
-                    Toggle(isOn: $aiAssisted) {
-                        HStack(spacing: 6) {
-                            Image(systemName: aiAssisted ? "sparkles.rectangle.stack.fill" : "checkmark.shield.fill")
-                                .foregroundStyle(aiAssisted ? Color.orange : Color.good)
-                            if let sw = stopwatch, sw.aiWindowSeconds >= 5 {
-                                Text("AI-assisted (\(PrepClock.format(sw.aiWindowSeconds)) detected · blocks Mastered)")
-                                    .font(.system(size: 11.5, weight: .medium))
+                    Button { showTimeEditor.toggle() } label: {
+                        HStack(spacing: 4) {
+                            if let sw = stopwatch, timed, max(1, Int((sw.seconds / 60).rounded())) == minutes {
+                                Text(PrepClock.format(sw.seconds))
                             } else {
-                                Text(aiAssisted ? "AI-assisted (won't count as cold Mastered)" : "Cold unassisted (zero AI)")
-                                    .font(.system(size: 11.5, weight: .medium))
+                                Text(timed ? PrepClock.minutesLabel(Double(minutes)) : "Untimed")
+                            }
+                        }
+                        .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .foregroundStyle(timed ? Color.primary : Color.secondaryText)
+                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                    }
+                    .buttonStyle(.plainHit)
+                    .popover(isPresented: $showTimeEditor, arrowEdge: .bottom) { timePopover }
+
+                    Menu {
+                        ForEach(Self.hintChoices, id: \.0) { lvl, label in
+                            Button(lvl == hintLevel ? "✓ \(label)" : label) {
+                                hintLevel = lvl
+                                touched.insert(.hint)
+                            }
+                        }
+                    } label: {
+                        let lbl = Self.hintChoices.first { $0.0 == hintLevel }?.1 ?? "Cold"
+                        HStack(spacing: 4) {
+                            Text(lbl).font(.system(size: 11.5, weight: .medium))
+                            Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold))
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .foregroundStyle(hintLevel > 0 ? Color.orange : Color.secondaryText)
+                        .background(Capsule().fill(hintLevel > 0 ? Color.orange.opacity(0.15) : Color.primary.opacity(0.05)))
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plainHit)
+                    .menuIndicator(.hidden)
+                    .help("Hint level: Cold (0), Nudge (1), Approach (2), Solution (3)")
+
+                    Button {
+                        aiAssisted.toggle()
+                        touched.insert(.ai)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: aiAssisted ? "sparkles" : "checkmark.shield")
+                                .font(.system(size: 10.5))
+                            if let sw = stopwatch, sw.aiWindowSeconds >= 5, aiAssisted {
+                                Text("AI (\(PrepClock.format(sw.aiWindowSeconds)))")
+                            } else {
+                                Text(aiAssisted ? "AI used" : "No AI")
+                            }
+                        }
+                        .font(.system(size: 11.5, weight: .medium))
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .foregroundStyle(aiAssisted ? Color.orange : Color.secondaryText)
+                        .background(Capsule().fill(aiAssisted ? Color.orange.opacity(0.16) : Color.primary.opacity(0.05)))
+                    }
+                    .buttonStyle(.plainHit)
+                    .help("Toggle whether an AI chat helped during this attempt")
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) { showDetails.toggle() }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("Details").font(.system(size: 11.5, weight: .medium))
+                            Image(systemName: showDetails ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        .foregroundStyle(Color.secondaryText)
+                        .padding(.horizontal, 8)
+                        .frame(height: 28)
+                    }
+                    .buttonStyle(.plainHit)
+                    .help("Manually edit approaches, slowdown, or interview habits")
+                }
+            }
+
+            // 2. Centerpiece freeform reflection box + AI parser trigger
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $notes)
+                        .font(.system(size: 13.5))
+                        .scrollContentBackground(.hidden)
+                        .frame(minHeight: 110, maxHeight: 175)
+                        .padding(10)
+                    if notes.isEmpty {
+                        Text("How did it go? Type freely — approaches you tried, visual thoughts, what clicked, bugs you caught… AI auto-fills the structured tracking fields.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color.secondaryText.opacity(0.65))
+                            .padding(.horizontal, 15)
+                            .padding(.vertical, 10)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.045)))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 1))
+
+                HStack(spacing: 8) {
+                    if let parseStatus {
+                        Text(parseStatus)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.secondaryText)
+                            .lineLimit(1)
+                        if preParseSnapshot != nil {
+                            Button("Undo") { undoParse() }
+                                .buttonStyle(.plainHit)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    } else {
+                        Text("⌘⇧P to parse reflection into structured fields")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.secondaryText)
+                    }
+                    Spacer()
+                    Button {
+                        parseWithAI()
+                    } label: {
+                        HStack(spacing: 5) {
+                            if isParsing {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "sparkles").font(.system(size: 11, weight: .semibold))
+                            }
+                            Text(isParsing ? "Parsing…" : "Parse with AI")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .padding(.horizontal, 11)
+                        .frame(height: 27)
+                        .foregroundStyle(notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.secondaryText : Color.accentColor)
+                        .background(Capsule().fill(Color.accentColor.opacity(notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.05 : 0.14)))
+                    }
+                    .buttonStyle(.plainHit)
+                    .disabled(isParsing || notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
+                }
+            }
+
+            // 3. Extracted structured summary chips (only populated fields appear)
+            if hasStructuredChips || !takeaway.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    if hasStructuredChips {
+                        FlowLayout(spacing: 6) {
+                            ForEach(approaches, id: \.self) { app in
+                                removablePill(app, color: activeItem?.track.color ?? ProblemDomain.swe.color) {
+                                    approaches.removeAll { $0 == app }
+                                }
+                            }
+                            if let fm = failureMode {
+                                removablePill("Slowdown: \(fm.rawValue)", color: .orange) {
+                                    failureMode = nil
+                                    touched.insert(.failureMode)
+                                }
+                            }
+                            if let a = assertsFirst {
+                                removablePill(a ? "Asserts first ✓" : "Skipped asserts", color: a ? Color.good : .orange) {
+                                    assertsFirst = nil
+                                }
+                            }
+                            if let c = statedComplexity {
+                                removablePill(c ? "Complexity O(__) ✓" : "Complexity rough", color: c ? Color.good : .orange) {
+                                    statedComplexity = nil
+                                }
+                            }
+                            if let b = selfCaughtBugs, b > 0 {
+                                removablePill("\(b) self-caught bug\(b == 1 ? "" : "s")", color: Color.good) {
+                                    selfCaughtBugs = nil
+                                }
+                            }
+                            if let b = externalBugs, b > 0 {
+                                removablePill("\(b) external bug\(b == 1 ? "" : "s")", color: .orange) {
+                                    externalBugs = nil
+                                }
                             }
                         }
                     }
-                    .toggleStyle(.checkbox)
-                    Spacer()
-                }
-
-                HStack(spacing: 14) {
-                    Stepper("Self-caught bugs: \(selfCaughtBugs)", value: $selfCaughtBugs, in: 0...20)
-                        .font(.system(size: 11.5)).controlSize(.small)
-                    Stepper("External bugs: \(externalBugs)", value: $externalBugs, in: 0...20)
-                        .font(.system(size: 11.5)).controlSize(.small)
+                    if !takeaway.isEmpty {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: "lightbulb.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color.accentColor)
+                            TextField("Takeaway", text: $takeaway)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12, weight: .medium))
+                            Button { takeaway = "" } label: {
+                                Image(systemName: "xmark").font(.system(size: 9)).foregroundStyle(Color.secondaryText)
+                            }
+                            .buttonStyle(.plainHit)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.04)))
+                    }
                 }
             }
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
 
+            // 4. Optional manual details drawer (collapsed by default)
+            if showDetails {
+                manualDetailsDrawer
+            }
+
+            // 5. Active company target follow-up (only if relevant)
             if let item = activeItem, let next = store.nextFollowUp(for: item.id) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
@@ -1849,41 +2122,28 @@ struct PrepDebriefSheet: View {
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.accentColor.opacity(0.08)))
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("What slowed you down? (optional)")
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondaryText)
-                FlowLayout(spacing: 6) {
-                    ForEach(PrepFailureMode.allCases) { fm in
-                        Button {
-                            failureMode = failureMode == fm ? nil : fm
-                        } label: {
-                            Text(fm.rawValue)
-                                .font(.system(size: 12, weight: .medium))
-                                .padding(.horizontal, 10).frame(height: 28)
-                                .foregroundStyle(failureMode == fm ? Color.orange : Color.secondaryText)
-                                .background(Capsule().fill(failureMode == fm ? Color.orange.opacity(0.18) : Color.primary.opacity(0.05)))
-                        }
-                        .buttonStyle(.plainHit)
-                    }
-                }
-            }
-
-            TextField("Key insight, trick, or mistake to remember (optional)", text: $notes, axis: .vertical)
-                .lineLimit(1...3)
-                .textFieldStyle(.roundedBorder)
-
+            // 6. Schedule preview
             if let item = activeItem, let rating {
                 let nextDays = PrepScheduler.previewNextDays(
                     existingReps: store.history(of: item.id),
                     rating: rating,
-                    usedHelp: usedHelp || aiAssisted,
+                    usedHelp: hintLevel > 0 || aiAssisted,
                     seconds: effectiveSeconds,
-                    targetMinutes: item.targetMinutes
+                    targetMinutes: item.targetMinutes,
+                    mode: mode
                 )
                 HStack(spacing: 6) {
-                    Image(systemName: "calendar.badge.clock").foregroundStyle(Color.secondaryText)
-                    Text(nextDays == 1 ? "Next cold redo: tomorrow" : "Next cold redo: in \(nextDays) days")
-                        .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                    Image(systemName: mode == .explore ? "lightbulb" : "calendar.badge.clock")
+                        .foregroundStyle(mode == .explore ? Color.indigo : Color.secondaryText)
+                    if mode == .explore {
+                        Text(nextDays == 1 ? "Deep dive · cold timed check-in tomorrow" : "Deep dive · cold timed check-in in \(nextDays) days (no pace penalty)")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.secondaryText)
+                    } else {
+                        Text(nextDays == 1 ? "Next cold redo: tomorrow" : "Next cold redo: in \(nextDays) days")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.secondaryText)
+                    }
                 }
             }
 
@@ -1891,6 +2151,7 @@ struct PrepDebriefSheet: View {
                 Text(error).font(.system(size: 12)).foregroundStyle(.orange)
             }
 
+            // 7. Action footer
             HStack {
                 Button(stopwatch != nil ? "Later" : "Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
@@ -1909,16 +2170,300 @@ struct PrepDebriefSheet: View {
                     .buttonStyle(.bordered)
                 }
                 Spacer()
-                Button("Save rep") { save() }
-                    .disabled(activeItem == nil || rating == nil)
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
-                    .tint(activeItem?.track.color ?? ProblemDomain.swe.color)
+                if rating == nil && !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button(isParsing ? "Parsing…" : "Parse with AI") { parseWithAI() }
+                        .disabled(isParsing)
+                        .keyboardShortcut(.defaultAction)
+                        .buttonStyle(.borderedProminent)
+                } else {
+                    Button("Save rep") { save() }
+                        .disabled(activeItem == nil || rating == nil || isParsing)
+                        .keyboardShortcut(.defaultAction)
+                        .buttonStyle(.borderedProminent)
+                        .tint(activeItem?.track.color ?? ProblemDomain.swe.color)
+                }
             }
             .controlSize(.large)
         }
         .padding(22)
-        .frame(width: 490)
+        .frame(width: 530)
+    }
+
+    // MARK: Subviews
+
+    @ViewBuilder
+    private var problemHeader: some View {
+        if let item = activeItem {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    prepPill(item.track.rawValue, color: item.track.color)
+                    prepPill(item.difficulty.rawValue, color: item.difficulty.color)
+                    Text(item.topic).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                    Spacer()
+                    if initialItem == nil {
+                        Button("Change") { chosenItem = nil }
+                            .buttonStyle(.plainHit).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                    }
+                }
+                Text(item.displayTitle).font(.system(size: 18, weight: .semibold)).lineLimit(2)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Which problem was this \(stopwatch.map { PrepClock.format($0.seconds) } ?? "") attempt?")
+                    .font(.system(size: 16, weight: .semibold))
+                TextField("Search catalog by title or #", text: $search)
+                    .textFieldStyle(.roundedBorder)
+                let hits = matchingItems
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(hits) { candidate in
+                            Button {
+                                chosenItem = candidate
+                            } label: {
+                                HStack {
+                                    Circle().fill(candidate.track.color).frame(width: 7, height: 7)
+                                    Text(candidate.displayTitle).font(.system(size: 13)).lineLimit(1)
+                                    Spacer()
+                                    Text(candidate.topic).font(.system(size: 11)).foregroundStyle(Color.secondaryText)
+                                }
+                                .padding(.horizontal, 8).padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
+                            }
+                            .buttonStyle(.plainHit)
+                        }
+                    }
+                }
+                .frame(height: 110)
+            }
+        }
+    }
+
+    private func removablePill(_ text: String, color: Color, onRemove: @escaping () -> Void) -> some View {
+        HStack(spacing: 4) {
+            Text(text).font(.system(size: 11.5, weight: .medium))
+            Button(action: onRemove) {
+                Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold))
+            }
+            .buttonStyle(.plainHit)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .foregroundStyle(color)
+        .background(Capsule().fill(color.opacity(0.14)))
+    }
+
+    private var timePopover: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Stepper("\(minutes) min", value: $minutes, in: 1...480, step: 5)
+                    .fixedSize()
+                    .onChange(of: minutes) { _, _ in
+                        timed = true
+                        touched.insert(.time)
+                    }
+                Spacer()
+                Button(timed ? "Untimed" : "Add time") {
+                    timed.toggle()
+                    touched.insert(.time)
+                }
+                .controlSize(.small)
+            }
+            HStack(spacing: 5) {
+                ForEach([15, 25, 45, 60, 90, 120], id: \.self) { preset in
+                    Button(PrepClock.minutesLabel(Double(preset))) {
+                        minutes = preset
+                        timed = true
+                        touched.insert(.time)
+                    }
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(12)
+        .frame(width: 300)
+    }
+
+    private var manualDetailsDrawer: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                TextField("Add approach (e.g. 3-state DFS, iPad graph sketch)", text: $newApproach)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12))
+                    .onSubmit { addApproach() }
+                Button("Add") { addApproach() }
+                    .controlSize(.small)
+                    .disabled(newApproach.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("What slowed you down?")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color.secondaryText)
+                FlowLayout(spacing: 5) {
+                    ForEach(PrepFailureMode.allCases) { fm in
+                        Button {
+                            failureMode = failureMode == fm ? nil : fm
+                            touched.insert(.failureMode)
+                        } label: {
+                            Text(fm.rawValue)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .padding(.horizontal, 9).frame(height: 26)
+                                .foregroundStyle(failureMode == fm ? Color.orange : Color.secondaryText)
+                                .background(Capsule().fill(failureMode == fm ? Color.orange.opacity(0.18) : Color.primary.opacity(0.05)))
+                        }
+                        .buttonStyle(.plainHit)
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                triHabitPill("Asserts first", value: $assertsFirst)
+                triHabitPill("Complexity O(__)", value: $statedComplexity)
+                Spacer()
+            }
+
+            HStack(spacing: 14) {
+                Stepper("Self-caught bugs: \(selfCaughtBugs ?? 0)", value: Binding(
+                    get: { selfCaughtBugs ?? 0 },
+                    set: { selfCaughtBugs = $0 == 0 ? nil : $0 }
+                ), in: 0...20)
+                .font(.system(size: 11.5)).controlSize(.small)
+
+                Stepper("External bugs: \(externalBugs ?? 0)", value: Binding(
+                    get: { externalBugs ?? 0 },
+                    set: { externalBugs = $0 == 0 ? nil : $0 }
+                ), in: 0...20)
+                .font(.system(size: 11.5)).controlSize(.small)
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.035)))
+    }
+
+    private func triHabitPill(_ label: String, value: Binding<Bool?>) -> some View {
+        let state = value.wrappedValue
+        return Button {
+            switch state {
+            case nil: value.wrappedValue = true
+            case true: value.wrappedValue = false
+            case false: value.wrappedValue = nil
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: state == true ? "checkmark.circle.fill" : (state == false ? "xmark.circle.fill" : "circle"))
+                    .font(.system(size: 11.5))
+                Text(label).font(.system(size: 11.5, weight: .medium))
+            }
+            .foregroundStyle(state == true ? Color.good : (state == false ? Color.orange : Color.secondaryText))
+            .padding(.horizontal, 9).frame(height: 26)
+            .background(Capsule().fill(Color.primary.opacity(0.05)))
+        }
+        .buttonStyle(.plainHit)
+        .help("Click to cycle: Unlogged → Yes → No")
+    }
+
+    private func addApproach() {
+        let clean = newApproach.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        if !approaches.contains(where: { $0.caseInsensitiveCompare(clean) == .orderedSame }) {
+            approaches.append(clean)
+        }
+        newApproach = ""
+    }
+
+    // MARK: AI Parse & Apply
+
+    private func parseWithAI() {
+        let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isParsing else { return }
+        isParsing = true
+        error = nil
+        let before = Snapshot(
+            mode: mode, rating: rating, minutes: minutes, timed: timed,
+            hintLevel: hintLevel, aiAssisted: aiAssisted, failureMode: failureMode,
+            assertsFirst: assertsFirst, statedComplexity: statedComplexity,
+            selfCaughtBugs: selfCaughtBugs, externalBugs: externalBugs,
+            approaches: approaches, takeaway: takeaway
+        )
+        Task { @MainActor in
+            let parsed = await store.parseDebrief(text: trimmed, item: activeItem, stopwatch: stopwatch)
+            isParsing = false
+            preParseSnapshot = before
+            let applied = applyParsed(parsed)
+            if applied > 0 {
+                parseStatus = "Filled \(applied) \(applied == 1 ? "field" : "fields") via \(parsed.source.rawValue)"
+            } else {
+                parseStatus = "Checked via \(parsed.source.rawValue) — nothing new to fill"
+            }
+        }
+    }
+
+    private func applyParsed(_ p: PrepNoteParser.ParsedRep) -> Int {
+        var count = 0
+        if !touched.contains(.mode), let m = p.mode {
+            mode = m
+            count += 1
+        }
+        if !touched.contains(.rating), let r = p.rating {
+            rating = r
+            count += 1
+        }
+        if !touched.contains(.time), stopwatch == nil, let m = p.minutes {
+            minutes = m
+            timed = true
+            count += 1
+        }
+        if !touched.contains(.hint), let h = p.hintLevel {
+            hintLevel = h
+            count += 1
+        }
+        if !touched.contains(.ai), !(stopwatch?.detectedAIAssist ?? false), let ai = p.aiAssisted {
+            aiAssisted = ai
+            count += 1
+        }
+        if !touched.contains(.failureMode), let fm = p.failureMode {
+            failureMode = fm
+            count += 1
+        }
+        if let a = p.assertsFirst { assertsFirst = a; count += 1 }
+        if let c = p.statedComplexity { statedComplexity = c; count += 1 }
+        if let b = p.selfCaughtBugs { selfCaughtBugs = b == 0 ? nil : b; count += 1 }
+        if let b = p.externalBugs { externalBugs = b == 0 ? nil : b; count += 1 }
+        if !p.approaches.isEmpty {
+            for app in p.approaches where !approaches.contains(where: { $0.caseInsensitiveCompare(app) == .orderedSame }) {
+                approaches.append(app)
+            }
+            count += 1
+        }
+        if let t = p.takeaway, !t.isEmpty {
+            takeaway = t
+            count += 1
+        }
+        if let fuStatus = p.followUpStatus, let item = activeItem, let next = store.nextFollowUp(for: item.id) {
+            store.setFollowUpStatus(listID: next.list.id, itemID: next.item.itemID,
+                                    followUpID: next.followUp.id, status: fuStatus)
+            count += 1
+        }
+        return count
+    }
+
+    private func undoParse() {
+        guard let snap = preParseSnapshot else { return }
+        mode = snap.mode
+        rating = snap.rating
+        minutes = snap.minutes
+        timed = snap.timed
+        hintLevel = snap.hintLevel
+        aiAssisted = snap.aiAssisted
+        failureMode = snap.failureMode
+        assertsFirst = snap.assertsFirst
+        statedComplexity = snap.statedComplexity
+        selfCaughtBugs = snap.selfCaughtBugs
+        externalBugs = snap.externalBugs
+        approaches = snap.approaches
+        takeaway = snap.takeaway
+        preParseSnapshot = nil
+        parseStatus = nil
     }
 
     private var matchingItems: [PrepItem] {
@@ -1931,23 +2476,31 @@ struct PrepDebriefSheet: View {
 
     private func save() {
         guard let item = activeItem, let rating else { return }
+        let cleanNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        // If the user typed notes without hitting Parse with AI, still pick up obvious approaches cheaply.
+        let finalApproaches = approaches.isEmpty && !cleanNotes.isEmpty
+            ? PrepNoteParser.extractApproaches(from: cleanNotes)
+            : approaches
         let ok = store.logRep(
             item: item,
             rating: rating,
             seconds: effectiveSeconds,
-            usedHelp: usedHelp || hintLevel > 0,
+            usedHelp: hintLevel > 0,
             failureMode: failureMode,
-            notes: notes,
-            at: stopwatch?.endedAt ?? Date(),
+            notes: cleanNotes,
+            at: stopwatch?.endedAt ?? pendingSync?.acceptedAt ?? Date(),
             stopwatchID: stopwatch?.id,
             assertsFirst: assertsFirst,
             hintLevel: hintLevel,
             selfCaughtBugs: selfCaughtBugs,
             externalBugs: externalBugs,
             statedComplexity: statedComplexity,
-            fromBlank: true,
+            fromBlank: mode == .timed,
             aiAssisted: aiAssisted,
-            aiWindowSeconds: stopwatch?.aiWindowSeconds ?? (aiAssisted ? 60 : 0)
+            aiWindowSeconds: stopwatch?.aiWindowSeconds ?? (aiAssisted ? 60 : 0),
+            mode: mode,
+            approaches: finalApproaches,
+            takeaway: takeaway.isEmpty ? nil : takeaway
         )
         if ok { dismiss() } else { error = "Couldn't save right now — try again." }
     }

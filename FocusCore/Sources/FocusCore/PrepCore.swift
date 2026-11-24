@@ -159,6 +159,13 @@ public enum PrepFailureMode: String, Codable, CaseIterable, Identifiable, Sendab
     public var id: String { rawValue }
 }
 
+public enum PrepRepMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case timed   = "Timed"
+    case explore = "Deep dive"
+
+    public var id: String { rawValue }
+}
+
 public enum PrepTargets {
     public static func minutes(track: ProblemDomain, format: PrepFormat, difficulty: ProblemDifficulty) -> Int {
         switch format {
@@ -330,6 +337,12 @@ public struct PrepRep: Identifiable, Equatable, Sendable {
     /// True if an AI chat tool was used during this rep (blocks `isClean` and `.mastered`).
     public var aiAssisted: Bool?
     public var aiWindowSeconds: Double?
+    /// `.timed` = strict interview pace; `.explore` = deep dive learning/new approaches (excluded from pace penalties).
+    public var mode: PrepRepMode
+    /// Concrete techniques / approaches explored (e.g., "3-state DFS", "Kahn's BFS", "iPad graph sketch").
+    public var approaches: [String]
+    /// Crisp 1-line insight extracted from freeform reflection while `notes` keeps the raw journal text.
+    public var takeaway: String?
 
     public init(id: UUID = UUID(), itemID: String, title: String, track: ProblemDomain, topic: String,
                 difficulty: ProblemDifficulty, date: Date, rating: Confidence, seconds: Double?,
@@ -338,7 +351,8 @@ public struct PrepRep: Identifiable, Equatable, Sendable {
                 assertsFirst: Bool? = nil, hintLevel: Int? = nil,
                 selfCaughtBugs: Int? = nil, externalBugs: Int? = nil,
                 statedComplexity: Bool? = nil, fromBlank: Bool? = nil,
-                aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil) {
+                aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil,
+                mode: PrepRepMode = .timed, approaches: [String] = [], takeaway: String? = nil) {
         self.id = id
         self.itemID = itemID
         self.title = title
@@ -361,6 +375,9 @@ public struct PrepRep: Identifiable, Equatable, Sendable {
         self.fromBlank = fromBlank
         self.aiAssisted = aiAssisted
         self.aiWindowSeconds = aiWindowSeconds
+        self.mode = mode
+        self.approaches = approaches
+        self.takeaway = takeaway
     }
 
     public var targetSeconds: Double { Double(targetMinutes * 60) }
@@ -368,8 +385,8 @@ public struct PrepRep: Identifiable, Equatable, Sendable {
     public var isAIAssisted: Bool { aiAssisted ?? ((aiWindowSeconds ?? 0) >= 10) }
     public var isColdUnassisted: Bool { !isAIAssisted && !usedHelp && effectiveHintLevel == 0 }
     public var isClean: Bool { !unrated && rating == .solid && !usedHelp && effectiveHintLevel == 0 && !isAIAssisted }
-    public var onPace: Bool? { seconds.map { $0 <= targetSeconds } }
-    public var isInterviewReady: Bool { isClean && (onPace ?? true) }
+    public var onPace: Bool? { mode == .explore ? nil : seconds.map { $0 <= targetSeconds } }
+    public var isInterviewReady: Bool { mode == .timed && isClean && (onPace ?? true) }
     var score: Int { rating == .solid ? 2 : rating == .shaky ? 1 : 0 }
 }
 
@@ -387,13 +404,17 @@ public struct PrepRepMeta: Codable, Equatable, Sendable {
     public var fromBlank: Bool?
     public var aiAssisted: Bool?
     public var aiWindowSeconds: Double?
+    public var mode: PrepRepMode?
+    public var approaches: [String]?
+    public var takeaway: String?
 
     public init(itemID: String, seconds: Double? = nil, targetMinutes: Int? = nil,
                 failureMode: PrepFailureMode? = nil, unrated: Bool = false,
                 assertsFirst: Bool? = nil, hintLevel: Int? = nil,
                 selfCaughtBugs: Int? = nil, externalBugs: Int? = nil,
                 statedComplexity: Bool? = nil, fromBlank: Bool? = nil,
-                aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil) {
+                aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil,
+                mode: PrepRepMode? = nil, approaches: [String]? = nil, takeaway: String? = nil) {
         self.itemID = itemID
         self.seconds = seconds
         self.targetMinutes = targetMinutes
@@ -407,6 +428,9 @@ public struct PrepRepMeta: Codable, Equatable, Sendable {
         self.fromBlank = fromBlank
         self.aiAssisted = aiAssisted
         self.aiWindowSeconds = aiWindowSeconds
+        self.mode = mode
+        self.approaches = approaches
+        self.takeaway = takeaway
     }
 }
 
@@ -646,14 +670,14 @@ public enum PrepScheduler {
         var interval: Double = 0
         for rep in rated {
             interval = nextInterval(current: interval, rating: rep.rating, usedHelp: rep.usedHelp || rep.isAIAssisted,
-                                    seconds: rep.seconds, targetSeconds: rep.targetSeconds)
+                                    seconds: rep.seconds, targetSeconds: rep.targetSeconds, mode: rep.mode)
         }
         let due = calendar.date(byAdding: .day, value: max(1, Int(interval.rounded())),
                                 to: calendar.startOfDay(for: latest.date)) ?? latest.date
         let mastery: PrepMastery
         if latest.rating == .struggled || (latest.rating == .shaky && latest.usedHelp) {
             mastery = .shaky
-        } else if interval >= 30 && latest.isInterviewReady && distinctCleanDays >= 2 {
+        } else if interval >= 30 && distinctCleanDays >= 2 && (latest.isInterviewReady || (latest.mode == .explore && latest.isClean)) {
             mastery = .mastered
         } else if interval >= 7 && latest.isClean {
             mastery = .solid
@@ -669,13 +693,19 @@ public enum PrepScheduler {
     }
 
     public static func nextInterval(current: Double, rating: Confidence, usedHelp: Bool,
-                                    seconds: Double?, targetSeconds: Double) -> Double {
+                                    seconds: Double?, targetSeconds: Double,
+                                    mode: PrepRepMode = .timed) -> Double {
         if rating == .struggled { return 1 }
         if usedHelp {
             return current <= 3 ? 1 : previousRung(below: current)
         }
         if rating == .shaky {
             return current <= 1 ? 2 : min(3, previousRung(below: current))
+        }
+        if mode == .explore {
+            // Deep-dive exploration never punishes an existing mastery interval; if brand new,
+            // schedules a cold timed verification redo in 3 days.
+            return max(current, 3)
         }
         if let seconds, seconds > targetSeconds {
             return min(3, max(2, current))
@@ -688,15 +718,16 @@ public enum PrepScheduler {
     }
 
     public static func previewNextDays(existingReps: [PrepRep], rating: Confidence, usedHelp: Bool,
-                                       seconds: Double?, targetMinutes: Int) -> Int {
+                                       seconds: Double?, targetMinutes: Int,
+                                       mode: PrepRepMode = .timed) -> Int {
         let rated = existingReps.filter { !$0.unrated }.sorted { $0.date < $1.date }
         var interval: Double = 0
         for rep in rated {
             interval = nextInterval(current: interval, rating: rep.rating, usedHelp: rep.usedHelp || rep.isAIAssisted,
-                                    seconds: rep.seconds, targetSeconds: rep.targetSeconds)
+                                    seconds: rep.seconds, targetSeconds: rep.targetSeconds, mode: rep.mode)
         }
         let next = nextInterval(current: interval, rating: rating, usedHelp: usedHelp,
-                                seconds: seconds, targetSeconds: Double(max(1, targetMinutes) * 60))
+                                seconds: seconds, targetSeconds: Double(max(1, targetMinutes) * 60), mode: mode)
         return max(1, Int(next.rounded()))
     }
 
@@ -1125,7 +1156,7 @@ public enum PrepAnalytics {
 
     public static func window(_ reps: [PrepRep]) -> Window {
         let rated = reps.filter { !$0.unrated }
-        let timed = rated.filter { $0.seconds != nil }
+        let timed = rated.filter { $0.mode == .timed && $0.seconds != nil }
         let sweMedium = timed.filter { $0.track == .swe && $0.difficulty == .medium }.compactMap(\.seconds)
         return Window(
             reps: reps.count,
@@ -1190,7 +1221,7 @@ public enum PrepAnalytics {
                      uniqueItems: Set(list.map(\.itemID)).count,
                      ratedReps: list.count,
                      readyReps: list.filter(\.isInterviewReady).count,
-                     medianSeconds: median(list.compactMap(\.seconds)),
+                     medianSeconds: median(list.filter { $0.mode == .timed }.compactMap(\.seconds)),
                      lastDate: list.map(\.date).max()!)
         }
         .sorted { ($0.readyShare, $0.ratedReps, $0.topic) < ($1.readyShare, $1.ratedReps, $1.topic) }
