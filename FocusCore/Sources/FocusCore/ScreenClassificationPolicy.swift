@@ -236,7 +236,8 @@ public enum ScreenClassificationPolicy {
         // ~/Code/focus-prep holds LeetCode starter files, not the app.
         let body = normalized(String(text.prefix(2400))).replacingOccurrences(of: "code/focus-prep", with: " ")
         // 10/18: "Logo ideas for Focus" / "Focus Logo Round 1" chats were SWE and drew six cards.
-        let markers = ["focus app", "focus project", "focuscore", "screenwatcher.swift", "dashboardview.swift", "code/focus",
+        let markers = ["focus app", "focus project", "focus tracker", "focus coach", "focus-coach", "focus-harness", "focuspad",
+                       "focuscore", "screenwatcher.swift", "dashboardview.swift", "code/focus",
                        "focus.app", "focus-project", "magnus-em/focus",
                        "focus logo", "focus icon", "focus-logo", "logo ideas for focus", "logo for focus", "icon for focus"]
         if title == "focus" || markers.contains(where: { title.contains($0) }) { return true }
@@ -244,10 +245,12 @@ public enum ScreenClassificationPolicy {
         // "ScreenClassificationPolicy.swift" in its summary) was SWE and switched LeetCode → SWE.
         let identifiers = ["screenwatcher", "screenclassificationpolicy", "screencoach", "screenlabeler", "timermanager",
                            "sessionstore", "livetimercore", "dashboardview", "awaypanel", "focusstreak", "sessioncontinuity",
-                           "focusactivitytracker", "livebriefing", "prepplanner", "prepstore", "promptlog", "daystory"]
+                           "focusactivitytracker", "livebriefing", "prepplanner", "prepstore", "promptlog", "daystory",
+                           "prepnoteparser", "prepjournallogsheet", "autopilottoast"]
         if identifiers.filter(body.contains).count >= 2 { return true }
         let development = ["improve", "build", "implement", "redesign", "refactor", "debug", "develop", "review the codebase",
                            "install", "settings", "configure", "roadmap", "category", "work on", "working on",
+                           "plan", "planning", "plugin", "feature", "tracker", "mcp",
                            "logo", "icon", "menu bar", "deploy", "commit"]
         // Marker and development word on one line: 10/23 a chat named "find focus app vision"
         // in ChatGPT's recents plus "What should we work on?" made three unrelated chats Admin.

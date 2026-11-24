@@ -2,7 +2,15 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-11-24 (Flexible AI-parsed Interview Prep logging: journal-first `PrepDebriefSheet`, multi-problem `PrepJournalLogSheet`, `PrepRepMode.explore` Deep Dive mode, and hybrid `PrepNoteParser`).
+Last touched: 2026-11-24 (Auto-switch responsiveness fixes from live logs + Flexible AI-parsed Interview Prep logging).
+
+## Auto-switch responsiveness fixes — 11/24
+
+- Diagnosed from `sync.log`, `insights/nudges.jsonl`, `prompt-log.jsonl`, and `screen.json` why Magnus had to manually click the popover `"Switch"` button after leaving `LeetCode` for Gemini (`Admin`):
+  1. Passive `"Back to X?"` `distractionNudge` cards held `ScreenCoach.panel.isBusy == true`, freezing `ScreenCoach.consider()` from auto-switching until `"Not now"` was clicked (`20:49:36`–`20:51:40`). Fixed so `consider()` proceeds when only `distractionCardShowing` is active, and autonomous switches dismiss the stale nudge cleanly.
+  2. `followsYourRule` gated `allProjectAdmin` with `!(leavesFocus && FocusCategories.isLife(c))` — always false for `Admin` when leaving focus, forcing the Focus-project → Admin rule to wait 8 minutes instead of 45s; also broadened `isFocusProjectWork` markers (`focus tracker`, `focus coach`, `focus-harness`, `focuspad`) and tagged deterministic hard rules (`LeetCode practice site`, `coding practice site`, `journal app`, `visible ML study rule`) as `source = "hard-rule"` (45s / trusted).
+  3. Lowered `autoLeaveFocusSeconds` from `8 * 60` → `3 * 60` (matching real switches out of focus instead of making the popover's 60s `"Screen shows X [Switch]"` button sit unswitched for 6–10 min) and widened `trailingRun` gap tolerance from `60s` → `90s` so OCR reuse and brief Private/Messages glances don't reset active runs.
+- Verified: 399/399 `FocusCore` tests pass, full macOS build clean, signed deploy via `./deploy.sh`.
 
 ## Flexible AI-Parsed Prep Logging & Deep-Dive Mode — 11/24
 

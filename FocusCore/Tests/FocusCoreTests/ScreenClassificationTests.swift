@@ -533,6 +533,10 @@ final class SocialFeedPolicyTests: XCTestCase {
             "Exit Antigravity\nfocus / Bnext Product Strategy And Details\nRelease binary built cleanly; finishing signing, and installing to\n/Applications/Focus.app."))
         XCTAssertTrue(ScreenClassificationPolicy.isFocusProjectWork(title: "", text:
             "• Active Work Thread ( SessionContinuity.swift): Focus tracks a rolling 15-minute work\n• In-App Study Telemetry ( FocusActivityTracker.swift,\nAwayPanel.swift): Studying inside Focus itself"))
+        XCTAssertTrue(ScreenClassificationPolicy.isFocusProjectWork(title: "", text:
+            "Gemini is planning the Focus tracker app, including calendar integration and AI usage tracking."))
+        XCTAssertTrue(ScreenClassificationPolicy.isFocusProjectWork(title: "", text:
+            "Focus Coach Antigravity plugin running with MCP harness."))
         XCTAssertFalse(ScreenClassificationPolicy.isFocusProjectWork(title: "heaters.py — focus-prep", text:
             "~/Code/focus-prep/heaters.py\nbuild a min heap\nimport heapq"))
         XCTAssertFalse(ScreenClassificationPolicy.isFocusProjectWork(title: "Deep work", text:

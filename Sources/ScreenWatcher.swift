@@ -601,6 +601,7 @@ final class ScreenWatcher: ObservableObject {
         }
         let source: String? = labelSource.hasPrefix("your earlier answer") ? "you"
             : labelSource == "your Focus project rule" ? "rule"
+            : ["LeetCode practice site", "coding practice site", "journal app", "visible ML study rule"].contains(labelSource) ? "hard-rule"
             : labelSource.hasPrefix("active work thread") ? "thread"
             : labelSource.hasPrefix("learned classifier") ? "knn"
             : labelSource.hasPrefix("kept") ? "held"
@@ -2035,10 +2036,12 @@ final class ScreenCoach {
     /// Switching without asking, leaving focus for a life category waits this
     /// long (the switch is backdated, so the log loses nothing); shorter side
     /// trips stay in the focus block and are counted as distractions.
-    private static let autoLeaveFocusSeconds: TimeInterval = 8 * 60
+    /// Lowered from 8 min to 3 min (11/24): 8 min left the popover showing a
+    /// manual "Switch" button for 5–10 min on real switches out of focus.
+    private static let autoLeaveFocusSeconds: TimeInterval = 3 * 60
 
     /// Trailing stretch where ≥ 80% of active samples say the same category.
-    /// Two misses in a row, a 60s hole (sleep, away, paused) or the moment you
+    /// Two misses in a row, a 90s hole (sleep, away, paused) or the moment you
     /// picked the current category ends it: what was on screen before your
     /// own choice isn't evidence against it.
     private func trailingRun(notBefore floor: Date?, running: String?) -> Run? {
@@ -2047,12 +2050,15 @@ final class ScreenCoach {
         var start = last.date, hits = 0, total = 0, missStreak = 0
         var keyCounts: [String: Int] = [:]
         var allLearned = true
+        var allHardRule = true
         var allProjectAdmin = c == "Admin"
         var allChat = true
         var allProblem = true
         var newer = last.date
         for s in samples.reversed() {
-            if newer.timeIntervalSince(s.date) > 60 { break }
+            // 90s gap tolerance (was 60s): OCR reuse holds steady windows up to 60s,
+            // and brief glances at Private apps (Messages) shouldn't reset a genuine run.
+            if newer.timeIntervalSince(s.date) > 90 { break }
             if let floor, s.date < floor { break }
             newer = s.date
             guard s.active else { continue }
@@ -2060,7 +2066,9 @@ final class ScreenCoach {
             if s.category == c && !s.uncertain {
                 hits += 1; missStreak = 0; start = s.date
                 if !ScreenWatcher.isGeneric(title: s.title, app: s.app) && s.source != "in-app" { keyCounts[s.memoryKey, default: 0] += 1 }
-                allLearned = allLearned && (s.learned || s.source == "in-app")
+                let isHardRule = s.source == "hard-rule"
+                allHardRule = allHardRule && isHardRule
+                allLearned = allLearned && (s.learned || s.source == "in-app" || isHardRule)
                 allProjectAdmin = allProjectAdmin && s.source == "rule"
                 allChat = allChat && ScreenWatcher.chatApps.contains(s.bundleID)
                 allProblem = allProblem && watcher.codingProblemWindows[s.memoryKey].map { s.date.timeIntervalSince($0) < 30 * 60 } == true
@@ -2071,9 +2079,10 @@ final class ScreenCoach {
         }
         // A learned life label during focus is a side trip until it lasts
         // (10/15: three Admin cards for glances at agent chats mid-Math, all
-        // kept; learned focus→life cards had never been taken).
+        // kept). The explicit Focus-project → Admin rule (`allProjectAdmin`)
+        // and deterministic hard rules (`allHardRule`) always switch in 45s.
         let leavesFocus = running.map { $0 != "Break" && !FocusCategories.isLife($0) } ?? false
-        let followsYourRule = (allLearned || allProjectAdmin) && !(leavesFocus && FocusCategories.isLife(c))
+        let followsYourRule = allProjectAdmin || allHardRule || (allLearned && !(leavesFocus && FocusCategories.isLife(c)))
         let endsBreak = Self.endsBreak(running: running, category: c)
         let needed = settings.screenEverySwitch ? 25 : followsYourRule || endsBreak ? Self.learnedRunSeconds
             : settings.screenAutoAll && leavesFocus && FocusCategories.isLife(c) ? Self.autoLeaveFocusSeconds
@@ -2107,8 +2116,12 @@ final class ScreenCoach {
         }
         let have = Int(last.date.timeIntervalSince(start))
         let sideTrip = running.map { $0 != "Break" && !FocusCategories.isLife($0) } ?? false && FocusCategories.isLife(c)
-        let need = settings.screenEverySwitch ? 25 : last.learned && !sideTrip ? Int(Self.learnedRunSeconds) : settings.screenSuggestMinutes * 60
-        return "Screen says \(c) for \(have)s; a card needs \(need)s of mostly \(c)"
+        let fastRule = last.source == "rule" || last.source == "hard-rule" || (last.learned && !sideTrip)
+        let need = settings.screenEverySwitch ? 25
+            : fastRule ? Int(Self.learnedRunSeconds)
+            : settings.screenAutoAll && sideTrip ? Int(Self.autoLeaveFocusSeconds)
+            : settings.screenSuggestMinutes * 60
+        return "Screen says \(c) for \(have)s; a switch needs \(need)s of mostly \(c)"
     }
 
     private func consider() {
@@ -2121,7 +2134,11 @@ final class ScreenCoach {
             SyncLog.event("autoStartDay", ["category": run.category])
         }
         guard days.isDayStarted else { return say("Day not started") }
-        guard !panel.isBusy, !(AwayCoach.shared?.isBusy ?? false) else { return say("A card is already showing") }
+        // A passive "Back to X?" distraction nudge must NOT block autonomous task switching
+        // (11/24: the distraction card froze ScreenCoach.consider() until "Not now" was clicked).
+        guard (!panel.isBusy || distractionCardShowing), !(AwayCoach.shared?.isBusy ?? false) else {
+            return say("A card is already showing")
+        }
         // In class you're in Class, whatever the screen shows, until the
         // calendar class is over (10/14: Class ran 1.5 h past the exam).
         if timer.isActive, !timer.isOnBreak, timer.currentLabel == "Class" {
@@ -2131,6 +2148,10 @@ final class ScreenCoach {
                 if settings.screenAutoAlways,
                    let postRun = trailingRun(notBefore: ended.endDate, running: "Class"),
                    !FocusCategories.isLife(postRun.category) {
+                    if distractionCardShowing {
+                        distractionCardShowing = false
+                        panel.dismiss()
+                    }
                     let key = Self.classKey(ended)
                     classExitAsked.insert(key)
                     timer.switchTo(postRun.category, at: ended.endDate)
@@ -2144,6 +2165,7 @@ final class ScreenCoach {
                     }
                     return
                 }
+                guard !panel.isBusy else { return say("A card is already showing") }
                 suggestClassExit(ended)
                 return
             }
@@ -2155,6 +2177,10 @@ final class ScreenCoach {
             say("In class on your calendar: \(lecture.title ?? "")")
             let key = Self.classKey(lecture)
             if settings.screenAutoAlways, !classPrompted.contains(key), settings.tags.contains("Class") {
+                if distractionCardShowing {
+                    distractionCardShowing = false
+                    panel.dismiss()
+                }
                 classPrompted.insert(key)
                 let prev: String? = timer.isActive ? (timer.isOnBreak ? "Break" : timer.currentLabel) : nil
                 guard let startAt = lecture.startDate else { return }
@@ -2175,6 +2201,7 @@ final class ScreenCoach {
                 }
                 return
             }
+            guard !panel.isBusy else { return say("A card is already showing") }
             suggestClass(lecture)
             return
         }
@@ -2215,9 +2242,7 @@ final class ScreenCoach {
         }
         if run.projectAdmin {
             say("Switched to Admin: your Focus project rule")
-            if let from = running { return autoSwitch(from: from, to: run) }
-            timer.switchTo("Admin", at: run.start)
-            return
+            return autoSwitch(from: running, to: run)
         }
         // Browsing in bed with Sleep running isn't a switch (10/14: four
         // Reading/Admin cards after midnight, none taken). Work still asks.
@@ -2269,6 +2294,7 @@ final class ScreenCoach {
             say("Switched to \(run.category): \(settings.screenAutoAlways ? "switching without asking" : "switching without asking until 4 AM")")
             return autoSwitch(from: running, to: run)
         }
+        guard !panel.isBusy else { return say("A card is already showing") }
         say("Showing a card: \(run.category) since \(run.start.formatted(date: .omitted, time: .shortened))")
 
         let minutes = Date().timeIntervalSince(run.start) / 60
@@ -2422,6 +2448,10 @@ final class ScreenCoach {
 
     /// `from` nil: nothing was running, so Undo stops it again.
     private func autoSwitch(from: String?, to run: Run) {
+        if distractionCardShowing {
+            distractionCardShowing = false
+            panel.dismiss()
+        }
         timer.switchTo(run.category, at: run.start)
         lastAuto = from.map { ($0, run.category, run.start) }
         let why = from == "Break" && Self.endsBreak(running: from, category: run.category) ? "back from your break"
