@@ -60,9 +60,17 @@ final class FocusStreakStore: ObservableObject {
         var seen: Reading?
         if let front, let block = ScreenCoach.shared?.focusBlock, !PresenceMonitor.shared.isAway {
             if front.bundle == ScreenWatcher.ownBundle {
-                kind = .neutral
-                // Opening the popover puts Focus in front; keep what you were on.
-                seen = reading
+                if let inApp = FocusActivityTracker.shared.active {
+                    let life = Set(ScreenCoach.shared?.appSettings.lifeTags ?? []).union(["Leisure", "Admin", "Social", "Meals"])
+                    let isStudy = !life.subtracting([block]).contains(inApp.category)
+                    kind = isStudy ? .study : .neutral
+                    seen = Reading(category: inApp.category, detail: inApp.title, state: .labeled,
+                                   app: "Focus", bundle: front.bundle, title: inApp.title, course: inApp.course)
+                } else {
+                    kind = .neutral
+                    // Opening the popover puts Focus in front; keep what you were on.
+                    seen = reading
+                }
             } else {
                 let (category, source, sample) = label(for: front, now: now)
                 seen = Self.reading(front, category: category, sample: sample)
@@ -75,6 +83,14 @@ final class FocusStreakStore: ObservableObject {
             }
         }
         let event = live.tick(now, kind: kind, day: day)
+        CommsGateManager.shared.tick(
+            front: front,
+            isFocusing: kind != nil,
+            focusCategory: ScreenCoach.shared?.focusBlock,
+            streakSeconds: live.current(at: now),
+            studyApp: studyApp,
+            now: now
+        )
         if seen != reading { reading = seen }
         let isFocusing = kind != nil
         if isFocusing != focusing { focusing = isFocusing }

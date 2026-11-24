@@ -95,6 +95,7 @@ struct PrepHubView: View {
     @ObservedObject var store: PrepStore
     @ObservedObject var settings: AppSettings
     var openZetamac: () -> Void = {}
+    var openAsk: (String, String?) -> Void = { _, _ in }
     var initialTab: Tab = .today
 
     enum Tab: String, CaseIterable, Identifiable {
@@ -159,10 +160,13 @@ struct PrepHubView: View {
             if selectedItemID == nil { selectedItemID = store.dailyPlan.slots.first?.item.id ?? store.catalog.first?.id }
         }
         .sheet(item: $logTarget) { item in
-            PrepDebriefSheet(store: store, item: item, stopwatch: nil)
+            PrepDebriefSheet(store: store, item: item, stopwatch: nil, openAsk: openAsk)
         }
         .sheet(item: $store.pendingDebrief) { sw in
-            PrepDebriefSheet(store: store, item: sw.itemID.flatMap { store.item(for: $0) }, stopwatch: sw)
+            PrepDebriefSheet(store: store, item: sw.itemID.flatMap { store.item(for: $0) }, stopwatch: sw, openAsk: openAsk)
+        }
+        .sheet(item: $store.finishedMockForDebrief) { mock in
+            PrepMockDebriefSheet(store: store, mock: mock, onFollowUp: openAsk)
         }
         .sheet(isPresented: $showAddCustom) {
             AddCustomPrepSheet(store: store) { created in
@@ -227,6 +231,9 @@ struct PrepHubView: View {
     @ViewBuilder
     private var todayTab: some View {
         todayBudgetHero
+        if let mock = store.activeMock {
+            PrepActiveMockCard(store: store, mock: mock)
+        }
         if let running = store.state.running {
             activeStopwatchCard(running)
         }
@@ -237,6 +244,9 @@ struct PrepHubView: View {
             pendingSyncInboxCard
         }
         dailyQueueCard
+        if store.activeMock == nil {
+            PrepMockLauncherCard(store: store)
+        }
         mentalMathStrip
         if store.dueQueue.count > store.dailyPlan.slots.filter({ $0.kind == .coldRedo }).count {
             moreDueRedosCard
@@ -412,6 +422,17 @@ struct PrepHubView: View {
                             showInlinePrompt.toggle()
                         } label: {
                             Label(showInlinePrompt ? "Hide prompt" : "Show prompt", systemImage: "doc.text")
+                                .font(.system(size: 13, weight: .medium))
+                                .padding(.horizontal, 12).frame(height: 34)
+                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
+                        }
+                        .buttonStyle(.plainHit)
+                    }
+                    if let item, item.format == .mlCoding || item.format == .practical {
+                        Button {
+                            store.openStarterInIDE(for: item)
+                        } label: {
+                            Label("Starter in IDE", systemImage: "curlybraces")
                                 .font(.system(size: 13, weight: .medium))
                                 .padding(.horizontal, 12).frame(height: 34)
                                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
@@ -1494,6 +1515,7 @@ struct PrepDebriefSheet: View {
     @ObservedObject var store: PrepStore
     let initialItem: PrepItem?
     let stopwatch: CompletedStopwatch?
+    let openAsk: (String, String?) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var chosenItem: PrepItem?
@@ -1506,10 +1528,12 @@ struct PrepDebriefSheet: View {
     @State private var notes = ""
     @State private var error: String? = nil
 
-    init(store: PrepStore, item: PrepItem?, stopwatch: CompletedStopwatch?, previewRating: Confidence? = nil) {
+    init(store: PrepStore, item: PrepItem?, stopwatch: CompletedStopwatch?, previewRating: Confidence? = nil,
+         openAsk: @escaping (String, String?) -> Void = { _, _ in }) {
         self.store = store
         self.initialItem = item
         self.stopwatch = stopwatch
+        self.openAsk = openAsk
         _chosenItem = State(initialValue: item)
         _rating = State(initialValue: previewRating)
         _usedHelp = State(initialValue: stopwatch?.peekedHelp ?? false)
@@ -1665,6 +1689,20 @@ struct PrepDebriefSheet: View {
             HStack {
                 Button(stopwatch != nil ? "Later" : "Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                if let item = activeItem {
+                    Button {
+                        let fm = failureMode?.rawValue ?? "complexity & edge cases"
+                        let title = item.displayTitle
+                        let track = item.track.rawValue
+                        let prompt = item.prompt
+                        if rating != nil { save() } else { dismiss() }
+                        openAsk("Act as a sharp technical interviewer. I just completed \"\(title)\" (\(track), slowdown: \(fm)). Ask me 3 targeted follow-up questions one at a time on edge cases, scaling, complexity, or variations.",
+                                prompt.isEmpty ? nil : prompt)
+                    } label: {
+                        Label("AI follow-ups", systemImage: "sparkles")
+                    }
+                    .buttonStyle(.bordered)
+                }
                 Spacer()
                 Button("Save rep") { save() }
                     .disabled(activeItem == nil || rating == nil)

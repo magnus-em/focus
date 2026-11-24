@@ -176,12 +176,13 @@ final class InsightsStore: ObservableObject {
     /// without asking, per day.
     func accuracyDays(period: DateInterval, sessions: [Insights.Session]) async -> [ReadingAccuracy.Day] {
         let live = ScreenWatcher.shared.spans(from: period.start, to: period.end)
-        let skip = ScreenWatcher.privateApps.union(ScreenWatcher.userIgnored.keys).union([ScreenWatcher.ownBundle])
+        let skip = ScreenWatcher.privateApps.union(ScreenWatcher.userIgnored.keys)
         let blocks = sessions.filter { $0.isFocus && $0.category != "Class" }
             .map { ReadingAccuracy.Block(start: $0.start, end: $0.end, label: $0.category) }
         return await Task.detached(priority: .utility) {
             let spans = (ScreenArchive.spans(from: period.start, to: period.end) + live)
-                .filter { !skip.contains($0.bundleID) && $0.summary != "Private" && !$0.bundleID.hasPrefix("ios:") }
+                .filter { !skip.contains($0.bundleID) && $0.summary != "Private" && !$0.bundleID.hasPrefix("ios:")
+                    && ($0.bundleID != ScreenWatcher.ownBundle || $0.source == "in-app") }
                 .map { ReadingAccuracy.Span(start: $0.start, end: $0.end, window: ScreenWatcher.memoryKey(bundle: $0.bundleID, title: $0.title),
                                             category: $0.category, uncertain: $0.uncertain ?? false) }
             let switches = PromptLog.scorecardCards(since: period.start).filter(\.automatic)

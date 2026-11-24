@@ -1,0 +1,311 @@
+import XCTest
+@testable import FocusCore
+
+final class NextWaveCoreTests: XCTestCase {
+    override func tearDown() {
+        CoachCourse.resetRosterToDefault()
+        super.tearDown()
+    }
+
+    // MARK: - Dynamic Course Roster
+
+    func testDynamicCourseRosterSupportsNewSemesterAndCalendarDiscovery() {
+        let spring = [
+            CoachCourse.RosterEntry(code: "CPSC 4240", name: "Parallel Programming", category: "SWE", aliases: ["4240"], semester: "Spring 2027"),
+            CoachCourse.RosterEntry(code: "STAT 3120", name: "Linear Models", category: "Math", aliases: ["Linear Models"], semester: "Spring 2027"),
+        ]
+        CoachCourse.setRoster(spring)
+        XCTAssertEqual(CoachCourse.known.map(\.code), ["CPSC 4240", "STAT 3120"])
+        XCTAssertEqual(CoachCourse.name(of: "CPSC 4240"), "Parallel Programming")
+        XCTAssertEqual(CoachCourse.enrolledCourse(forCalendarTitle: "CS 4240 Lecture")?.code, "CPSC 4240")
+        XCTAssertEqual(CoachCourse.enrolledCourse(forCalendarTitle: "Linear Models Exam 1")?.code, "STAT 3120")
+        XCTAssertNil(CoachCourse.enrolledCourse(forCalendarTitle: "MATH 244 Lecture"))
+
+        let discovered = CoachCourse.discoverCalendarCourses(
+            titles: ["CPSC 4240 Lecture", "ECON 2510 Seminar", "MATH 350 Midterm"],
+            existing: spring
+        )
+        XCTAssertEqual(discovered, ["ECON 2510", "MATH 350"])
+    }
+
+    // MARK: - Declarative Policy + Local Screen Classifier
+
+    func testDeclarativePolicyTraceAndLocalClassifierRespectInvariants() {
+        let trace = ScreenClassificationPolicy.evaluateWithTrace(
+            category: "SWE", app: "Cursor", title: "DashboardView.swift — focus", text: "build Focus app", source: .model
+        )
+        XCTAssertEqual(trace.decision.category, "Admin")
+        XCTAssertEqual(trace.ruleID, "focus-project-admin")
+
+        let now = Date()
+        let examples = [
+            LocalScreenClassifier.Example(app: "Preview", title: "cpsc4585_hmc_notes.pdf", textExcerpt: "hamiltonian monte carlo posterior sampling", category: "HW", weight: 2.5, at: now),
+            LocalScreenClassifier.Example(app: "Preview", title: "cpsc4585_vi_lecture.pdf", textExcerpt: "variational inference elbo probabilistic programming", category: "HW", weight: 2.5, at: now),
+            LocalScreenClassifier.Example(app: "Preview", title: "math244_graph_coloring.pdf", textExcerpt: "chromatic number bipartite proof induction", category: "Math", weight: 2.5, at: now),
+            LocalScreenClassifier.Example(app: "Preview", title: "math244_posets_chains.pdf", textExcerpt: "dilworth theorem antichain lattice proof", category: "Math", weight: 2.5, at: now),
+        ]
+        let clf = LocalScreenClassifier(examples: examples)
+        let pred = clf.predict(app: "Preview", title: "cpsc4585_hmc_homework.pdf", text: "hamiltonian monte carlo sampling")
+        XCTAssertEqual(pred?.category, "HW")
+
+        // Hard invariant vetoes even if classifier examples point elsewhere: Focus project is ALWAYS Admin.
+        let focusWorkExamples = [
+            LocalScreenClassifier.Example(app: "Cursor", title: "FocusCore_ScreenWatcher.swift", category: "SWE", weight: 3.0, at: now),
+            LocalScreenClassifier.Example(app: "Cursor", title: "FocusCore_DashboardView.swift", category: "SWE", weight: 3.0, at: now),
+        ]
+        let poisoned = LocalScreenClassifier(examples: focusWorkExamples)
+        let guarded = poisoned.predict(app: "Cursor", title: "ScreenWatcher.swift — focus", text: "improve focus app")
+        XCTAssertEqual(guarded?.category, "Admin")
+
+        let report = ScreenClassificationReplay.evaluate(cases: [
+            .init(app: "Preview", title: "cpsc4585_hmc_homework.pdf", text: "hamiltonian monte carlo", modelProposal: "Math", truth: "HW"),
+            .init(app: "Cursor", title: "ScreenWatcher.swift — focus", text: "focus app", modelProposal: "SWE", truth: "Admin"),
+        ], classifier: clf)
+        XCTAssertEqual(report.correct, 2)
+        XCTAssertEqual(report.wrong, 0)
+    }
+
+    // MARK: - Recruiting Pipeline
+
+    func testRecruitingPipelineReconcilePrecedenceAndUpcomingInterview() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let app = RecruitingEvidence.Application(at: now.addingTimeInterval(-86400), company: "Jane Street", site: "janestreet.com", source: "page", title: "Thank you for applying to Jane Street")
+        let futureInterview = RecruitingPipeline.CalendarEvent(title: "Jane Street Quant Technical Phone Screen", start: now.addingTimeInterval(3 * 86400), end: now.addingTimeInterval(3 * 86400 + 3600))
+        let classEvent = RecruitingPipeline.CalendarEvent(title: "MATH 244 Exam 1", start: now.addingTimeInterval(2 * 86400), end: now.addingTimeInterval(2 * 86400 + 3600))
+
+        var doc = RecruitingPipeline.Document(entries: [
+            RecruitingPipeline.Entry(id: "manual-1", company: "Jane Street", role: "Quant Trading Intern", track: .quant, stage: .target, url: "https://janestreet.com/careers")
+        ])
+        doc = RecruitingPipeline.reconcile(doc: doc, applications: [app], calendarEvents: [futureInterview, classEvent], now: now)
+        XCTAssertEqual(doc.entries.count, 1)
+        XCTAssertEqual(doc.entries[0].stage, .phone)
+        XCTAssertEqual(doc.entries[0].track, .quant)
+        XCTAssertEqual(doc.entries[0].nextDate, futureInterview.start)
+
+        let upcoming = RecruitingPipeline.nearestUpcomingInterview(in: doc.entries, now: now)
+        XCTAssertEqual(upcoming?.track, .quant)
+        XCTAssertEqual(upcoming?.date, futureInterview.start)
+
+        // Tombstones prevent deleted passive applications from reappearing.
+        let stripeApp = RecruitingEvidence.Application(at: now, company: "Stripe", site: "stripe.com", source: "email", title: "Application received")
+        doc.tombstones.insert(stripeApp.id)
+        let after = RecruitingPipeline.reconcile(doc: doc, applications: [stripeApp], calendarEvents: [], now: now)
+        XCTAssertFalse(after.entries.contains { $0.company == "Stripe" })
+    }
+
+    // MARK: - Course Hub & Finals Drill
+
+    func testCourseHubAggregatesShakyAndInterleavesDrills() {
+        let cal = Calendar(identifier: .gregorian)
+        let now = cal.date(from: DateComponents(year: 2026, month: 11, day: 23, hour: 13))!
+        let examDate = cal.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 9))!
+
+        let rec = CoachDay.Record(
+            day: "2026-11-22",
+            content: CoachDay.Content(
+                headline: "Discrete Math proofs and Systems cache labs",
+                timeline: [],
+                study: [
+                    CoachDay.Study(course: "MATH 244", category: "Math", topics: ["Dilworth's theorem", "PSet 8 schedule"],
+                                   digest: "Worked through poset chain decompositions.",
+                                   shaky: ["Proving the inductive step of Dilworth's theorem", "The screen did not show enough"]),
+                ],
+                questions: [
+                    CoachDay.Question(course: "MATH 244", topic: "Posets", question: "State Dilworth's theorem.", answer: "Max antichain = min chain cover.", source: "11/22"),
+                    CoachDay.Question(course: "MATH 244", topic: "Graphs", question: "When is a graph bipartite?", answer: "No odd cycles.", source: "11/22"),
+                ],
+                other: [], planVsActual: nil, observations: []
+            ),
+            generatedAt: now, model: "grok-4.7", costUSD: 0.05, images: 2, promptVersion: 4
+        )
+
+        let exams = ExamPrep.exams(in: [ExamPrep.Event(title: "MATH 244 Final", start: examDate, busy: true)])
+        let summaries = CourseHub.build(roster: CoachCourse.defaultRoster, records: [rec], exams: exams, now: now, calendar: cal)
+        let math = try! XCTUnwrap(summaries.first { $0.entry.code == "MATH 244" })
+
+        XCTAssertEqual(math.daysUntilExam, 17)
+        XCTAssertEqual(math.topics.map(\.name), ["Dilworth's theorem"]) // PSet schedule logistics filtered
+        XCTAssertEqual(math.shaky.count, 1) // "not show enough" filtered
+        XCTAssertEqual(math.openShakyCount, 1)
+        XCTAssertEqual(math.drillQuestions.count, 3) // 2 questions + 1 shaky self-explanation
+
+        // Marking shaky solid removes it from open count
+        let prog = CourseHub.Progress(solidShakyIDs: [math.shaky[0].id])
+        let updated = CourseHub.build(roster: CoachCourse.defaultRoster, records: [rec], exams: exams, progress: prog, now: now, calendar: cal)
+        let math2 = try! XCTUnwrap(updated.first { $0.entry.code == "MATH 244" })
+        XCTAssertEqual(math2.openShakyCount, 0)
+    }
+
+    // MARK: - Comms Gate
+
+    func testCommsGateDeflectPeepAndExpiryFlow() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        var engine = CommsGate.Engine()
+        let cfg = CommsGate.Config(enabled: true, gatedBundles: ["com.apple.MobileSMS"], peepSeconds: 120)
+
+        let a1 = engine.tick(frontBundle: "com.apple.MobileSMS", frontAppName: "Messages", isFocusing: true,
+                             focusCategory: "Math", streakSeconds: 300, config: cfg, now: t0)
+        XCTAssertEqual(a1, .showGate(bundle: "com.apple.MobileSMS", appName: "Messages", focusCategory: "Math"))
+
+        engine.grantPeep(bundle: "com.apple.MobileSMS", appName: "Messages", seconds: 120, now: t0)
+        let a2 = engine.tick(frontBundle: "com.apple.MobileSMS", frontAppName: "Messages", isFocusing: true,
+                             focusCategory: "Math", streakSeconds: 360, config: cfg, now: t0.addingTimeInterval(60))
+        XCTAssertEqual(a2, .none)
+
+        let a3 = engine.tick(frontBundle: "com.apple.MobileSMS", frontAppName: "Messages", isFocusing: true,
+                             focusCategory: "Math", streakSeconds: 430, config: cfg, now: t0.addingTimeInterval(125))
+        XCTAssertEqual(a3, .showPeepExpired(bundle: "com.apple.MobileSMS", appName: "Messages", focusCategory: "Math"))
+
+        // Returning to study app dismisses cleanly
+        let a4 = engine.tick(frontBundle: "com.apple.Preview", frontAppName: "Preview", isFocusing: true,
+                             focusCategory: "Math", streakSeconds: 435, config: cfg, now: t0.addingTimeInterval(130))
+        XCTAssertEqual(a4, .dismiss)
+    }
+
+    // MARK: - YouTube Filter Compiler
+
+    func testYouTubeFilterTrainerAndProfileIntegration() throws {
+        let log = """
+        {"event":"hide","id":"v1","title":"INSANE NBA Drama Tonight","channel":"SportsTalk","at":"2026-11-15T10:00:00Z"}
+        {"event":"hide","id":"v2","title":"NBA Trade Rumors Crazy","channel":"SportsTalk","at":"2026-11-15T10:05:00Z"}
+        {"event":"open","id":"v3","title":"FlashAttention Explained Clearly","channel":"DeepDiveML","at":"2026-11-15T11:00:00Z"}
+        {"event":"hideChannel","channel":"ClickbaitDaily","at":"2026-11-15T12:00:00Z"}
+        """
+        let rows = YouTubeFilterTrainer.parseLog(log)
+        let ds = YouTubeFilterTrainer.buildDataset(from: rows)
+        XCTAssertEqual(ds.hiddenVideos.count, 2)
+        XCTAssertEqual(ds.openedVideos.count, 1)
+        XCTAssertEqual(ds.hiddenChannels, ["ClickbaitDaily"])
+
+        let compiledJSON = Data("""
+        {
+          "rubric": "Keep ML and systems talks; hide sports drama.",
+          "hideChannels": [{"channel": "SportsTalk", "why": "sports"}, {"channel": "DeepDiveML", "why": "mistake"}],
+          "keepChannels": ["DeepDiveML"],
+          "hideMarks": [{"mark": "nba", "why": "sports"}],
+          "keepMarks": ["flashattention"]
+        }
+        """.utf8)
+        let profile = try YouTubeFilterTrainer.parseCompiled(compiledJSON, model: "grok-4.7", dataset: ds)
+        // Guard prevented hiding a channel the user opened!
+        XCTAssertNil(profile.hideChannels[YouTubeFeed.channelKey("DeepDiveML")])
+        XCTAssertEqual(profile.hideChannels[YouTubeFeed.channelKey("SportsTalk")], "sports")
+
+        let verdict = YouTubeFeed.quick(.init(id: "v9", title: "NBA Finals Recap", channel: "Random"), rules: [:], profile: profile)
+        XCTAssertEqual(verdict?.keep, false)
+        XCTAssertEqual(verdict?.why, "sports")
+
+        let bt = YouTubeFilterTrainer.backtest(profile: profile, holdout: ds)
+        XCTAssertEqual(bt.caughtHides, 2)
+        XCTAssertEqual(bt.falsePositives.count, 0)
+    }
+
+    // MARK: - arXiv URLs, CoachChat Agent & Prep Mocks
+
+    func testArxivURLParsing() {
+        XCTAssertEqual(ReadingURL.arxivID("https://arxiv.org/abs/2312.00752v2"), "2312.00752v2")
+        XCTAssertEqual(ReadingURL.arxivID("https://arxiv.org/pdf/2205.14135.pdf"), "2205.14135")
+        XCTAssertEqual(ReadingURL.ar5ivURL(arxivID: "2205.14135")?.absoluteString, "https://ar5iv.labs.arxiv.org/html/2205.14135")
+        XCTAssertNil(ReadingURL.arxivID("https://example.com/abs/1234.56789"))
+    }
+
+    func testCoachChatAgentResponseParsing() throws {
+        let raw = Data("""
+        {"toolCalls":[{"tool":"course_status","query":"MATH 244","days":null}],"answer":null}
+        """.utf8)
+        let parsed = try CoachChat.parseAgentResponse(raw)
+        XCTAssertEqual(parsed.toolCalls.count, 1)
+        XCTAssertEqual(parsed.toolCalls[0].tool, "course_status")
+        XCTAssertNil(parsed.answer)
+    }
+
+    func testPrepMockPlannerAndExpandedCatalog() {
+        let items = PrepCatalog.quantClassics + PrepCatalog.mlCoding + PrepCatalog.mlTheory + PrepCatalog.practicalSWE
+        XCTAssertGreaterThanOrEqual(PrepCatalog.quantClassics.count, 30)
+        XCTAssertGreaterThanOrEqual(PrepCatalog.mlCoding.count, 20)
+        XCTAssertGreaterThanOrEqual(PrepCatalog.mlTheory.count, 20)
+        XCTAssertGreaterThanOrEqual(PrepCatalog.practicalSWE.count, 14)
+
+        var mock = PrepMockPlanner.build(preset: .ml45, catalog: items, solvedIDs: [], dueQueue: [])
+        XCTAssertEqual(mock.slots.count, 3)
+        XCTAssertEqual(mock.slots[0].format, .mlCoding)
+        XCTAssertEqual(mock.slots[1].format, .mlTheory)
+
+        let t0 = mock.startedAt
+        mock.switchSlot(to: 1, at: t0.addingTimeInterval(600))
+        XCTAssertEqual(mock.slots[0].elapsedSeconds, 600, accuracy: 0.1)
+        mock.finish(at: t0.addingTimeInterval(1200))
+        XCTAssertNotNil(mock.finishedAt)
+        XCTAssertEqual(mock.slots[1].elapsedSeconds, 600, accuracy: 0.1)
+
+        XCTAssertEqual(PrepURL.practiceSlug(url: "https://www.hackerrank.com/challenges/two-strings/problem", privacy: .regular, active: true), "hr:two-strings")
+        let starter = PrepStarterGenerator.pythonStarter(for: PrepCatalog.mlCoding[0])
+        XCTAssertTrue(starter.contains("import torch"))
+    }
+
+    // MARK: - Session Continuity & Live Briefing
+
+    func testSessionContinuityInheritsActiveWorkThreadWithoutBreakingHardInvariants() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        var continuity = SessionContinuity()
+        continuity.observeConfirmed(
+            category: "AI",
+            course: "CPSC 7770",
+            title: "flashattention_kernel.py — Cursor",
+            text: "scaled dot product attention softmax tiling sram backpropagation",
+            at: t0
+        )
+
+        // Helper terminal opened 1 min later inherits AI + CPSC 7770
+        let term = continuity.infer(app: "Terminal", title: "zsh — pytest", text: "running test_tiling", runningCategory: "AI", at: t0.addingTimeInterval(60))
+        XCTAssertEqual(term?.category, "AI")
+        XCTAssertEqual(term?.course, "CPSC 7770")
+
+        // Reference page with matching terms inherits AI
+        let docs = continuity.infer(app: "Google Chrome", title: "PyTorch Documentation — scaled_dot_product_attention", text: "softmax tiling sram attention", runningCategory: "AI", at: t0.addingTimeInterval(120))
+        XCTAssertEqual(docs?.category, "AI")
+
+        // Hard invariants are NEVER overridden by active work thread
+        XCTAssertNil(continuity.infer(app: "Google Chrome", title: "Home / X", text: "softmax attention tweet", runningCategory: "AI", at: t0.addingTimeInterval(130)))
+        XCTAssertNil(continuity.infer(app: "Cursor", title: "ScreenWatcher.swift — focus", text: "build focus app attention", runningCategory: "AI", at: t0.addingTimeInterval(135)))
+
+        // Expired thread (>15 min) returns nil
+        XCTAssertNil(continuity.infer(app: "Terminal", title: "zsh", text: "softmax attention", runningCategory: "AI", at: t0.addingTimeInterval(16 * 60)))
+
+        // Vision judgment JSON parsing
+        let raw = Data(#"{"category":"AI","course":"CPSC 7770","what":"Debugging FlashAttention kernel","confidence":"high"}"#.utf8)
+        let parsed = SessionContinuity.parseVisionJudgment(raw)
+        XCTAssertEqual(parsed?.category, "AI")
+        XCTAssertEqual(parsed?.course, "CPSC 7770")
+        XCTAssertEqual(parsed?.confidence, "high")
+    }
+
+    func testLiveBriefingSnapshotAndCheckInParsing() {
+        let g1 = Goals.Goal(title: "Daily recruiting", why: "Land summer internship", categories: ["Recruiting"], dailyMinutes: 30, avoided: true)
+        let g2 = Goals.Goal(title: "Math depth", why: "Ace 244", categories: ["Math"], dailyMinutes: 60, avoided: false)
+
+        let snap = LiveBriefing.buildSnapshot(
+            focusMinutesToday: 135,
+            dailyGoalMinutes: 300,
+            bestStreakToday: 42,
+            baselineHalfTimeMinutes: 18,
+            topDistractorToday: "Messages",
+            topDistractorCount: 4,
+            goals: [g1, g2],
+            minutesByCategoryToday: ["Math": 90, "Recruiting": 0],
+            recentAccomplishments: ["Finished MATH 244 poset proof", "Solved 2 LeetCode mediums"],
+            upcomingExamHint: ("Math", "MATH 244 Final in 10d"),
+            autoSwitchesToday: 5
+        )
+        // Put-off untouched goal takes top priority over exam hint
+        XCTAssertEqual(snap.suggestedNextCategory, "Recruiting")
+        XCTAssertEqual(snap.goalPulses.count, 2)
+        XCTAssertFalse(snap.goalPulses[0].met)
+        XCTAssertTrue(snap.goalPulses[1].met)
+
+        let raw = Data(#"{"headline":"Strong Math block, Recruiting untouched.","clicking":"42m deep streak on posets.","blindSpot":"Zero minutes on Recruiting.","nextBlockCategory":"Recruiting","nextBlockAction":"Submit 2 quant applications.","nextBlockMinutes":30}"#.utf8)
+        let checkIn = LiveBriefing.parseCheckIn(raw, model: "grok-4.7")
+        XCTAssertEqual(checkIn?.nextBlockCategory, "Recruiting")
+        XCTAssertEqual(checkIn?.nextBlockMinutes, 30)
+    }
+}

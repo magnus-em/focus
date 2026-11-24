@@ -354,6 +354,118 @@ public enum PrepCatalog {
             answer: "$$P(\\text{fail}) = \\sum_{L=51}^{100} \\frac{1}{L} \\approx \\ln 2 \\approx 0.693 \\implies P(\\text{all win}) \\approx 1 - \\ln 2 \\approx 31.2\\%.$$\n\nExpected number of cycles: each element in a cycle of length $k$ contributes $1/k$, or build inductively (element $i$ closes a new cycle with prob $1/i$) giving **$E[\\text{cycles}] = H_n \\approx \\ln n + \\gamma$**.",
             sourceLabel: "Quant Classic"
         ),
+        PrepItem(
+            id: "quant:ito-lemma-gbm",
+            track: .quant, format: .probability,
+            title: "Itô's Lemma & Geometric Brownian Motion Drift Correction",
+            topic: "Stochastic Calculus", difficulty: .medium, targetMinutes: 15, frequency: 5,
+            prompt: "Suppose stock price $S_t$ follows Geometric Brownian Motion: $dS_t = \\mu S_t \\,dt + \\sigma S_t \\,dW_t$.\n\n1. Apply Itô's Lemma to $f(S_t) = \\ln S_t$ to solve for $S_t$ explicitly.\n2. Why is the median growth rate $\\mu - \\frac{1}{2}\\sigma^2$ strictly lower than the expected return $\\mu$?\n3. What is $E[S_t^2]$?",
+            hints: [
+                "Itô's Lemma: $df = f'(S) dS + \\frac{1}{2} f''(S) (dS)^2$, with $(dW_t)^2 = dt$.",
+                "Here $f'(S) = 1/S$ and $f''(S) = -1/S^2$, giving the famous $-\\frac{1}{2}\\sigma^2 dt$ volatility drag term!",
+                "For $E[S_t^2]$, use the MGF of Normal: $E[e^{2X}] = e^{2\\mu_X + 2\\sigma_X^2}$."
+            ],
+            answer: "1. $d(\\ln S_t) = (\\mu - \\frac{1}{2}\\sigma^2)\\,dt + \\sigma\\,dW_t \\implies \\mathbf{S_t = S_0 \\exp\\big((\\mu - \\frac{1}{2}\\sigma^2)t + \\sigma W_t\\big)}$.\n2. Volatility drag (Jensen's inequality on concave $\\ln$): $+50\\%$ then $-50\\%$ leaves $0.75 < 1$.\n3. $E[S_t^2] = S_0^2 e^{(2\\mu + \\sigma^2)t}$.",
+            sourceLabel: "Quant Classic"
+        ),
+        PrepItem(
+            id: "quant:adverse-selection-bid-ask",
+            track: .quant, format: .probability,
+            title: "Glosten-Milgrom Market Making & Adverse Selection",
+            topic: "Market Making", difficulty: .medium, targetMinutes: 20, frequency: 5,
+            prompt: "An asset's true value is $V \\in \\{0, 100\\}$ with prior $P(V=100) = p$. A trader arrives: with prob $\\alpha$ they are **informed** (know $V$ and buy iff $V=100$, sell iff $V=0$), and with prob $1-\\alpha$ they are **uninformed** (buy or sell 50/50).\n\n1. What are the zero-profit competitive ask $A$ and bid $B$?\n2. What is the resulting bid-ask spread when $p = 1/2$?\n3. What happens to the quote after you get lifted at the ask?",
+            hints: [
+                "Zero-profit ask $A = E[V \\mid \\text{Buy}]$, bid $B = E[V \\mid \\text{Sell}]$ (regret-free quotes!).",
+                "Use Bayes' rule: $P(\\text{Buy} \\mid V=100) = \\alpha + \\frac{1-\\alpha}{2} = \\frac{1+\\alpha}{2}$, while $P(\\text{Buy} \\mid V=0) = \\frac{1-\\alpha}{2}$.",
+                "After a buy, your new prior $p'$ equals the old ask $A/100$ — the entire quote shifts upward!"
+            ],
+            answer: "1. $A = 100 \\cdot P(V=100 \\mid \\text{Buy}) = 100 \\cdot \\frac{p(1+\\alpha)}{p(1+\\alpha) + (1-p)(1-\\alpha)}$, and $B = 100 \\cdot \\frac{p(1-\\alpha)}{p(1-\\alpha) + (1-p)(1+\\alpha)}$.\n2. At $p = 1/2$: $A = 50(1+\\alpha)$, $B = 50(1-\\alpha)$, so **spread $= 100\\alpha$** (pure adverse selection cost, zero inventory cost!).\n3. After being lifted, posterior $p' = A/100$, so both bid and ask step upward to reflect the new information.",
+            sourceLabel: "Quant Classic"
+        ),
+        PrepItem(
+            id: "quant:optional-stopping-biased-walk",
+            track: .quant, format: .probability,
+            title: "Biased Gambler's Ruin & Exponential Martingale",
+            topic: "Martingales", difficulty: .medium, targetMinutes: 15, frequency: 5,
+            prompt: "Start at $X_0 = k$ ($0 < k < N$) on a biased random walk ($+1$ with prob $p \\neq 1/2$, $-1$ with prob $q = 1-p$) with absorbing barriers at $0$ and $N$.\n\n1. Construct an exponential martingale $M_t = r^{X_t}$ and derive $P(X_\\tau = N)$.\n2. Find the expected hitting time $E[\\tau]$ using a second martingale.",
+            hints: [
+                "Solve $E[r^{X_{t+1}} \\mid \\mathcal{F}_t] = r^{X_t} \\implies p r + q r^{-1} = 1 \\implies r = q/p$.",
+                "Check Optional Stopping conditions ($r^{X_t}$ is bounded on $[0, N]$!).",
+                "For $E[\\tau]$: $Y_t = X_t - (p-q)t$ is a martingale!"
+            ],
+            answer: "1. $r = q/p$ gives $E[(q/p)^{X_\\tau}] = (q/p)^k \\implies \\mathbf{P(X_\\tau = N) = \\frac{1 - (q/p)^k}{1 - (q/p)^N}}$.\n2. Using $Y_t = X_t - (p-q)t$: $E[X_\\tau] - (p-q)E[\\tau] = k \\implies \\mathbf{E[\\tau] = \\frac{N \\cdot P(X_\\tau = N) - k}{p - q}}$.",
+            sourceLabel: "Quant Classic"
+        ),
+        PrepItem(
+            id: "quant:equicorrelation-eigenvalues",
+            track: .quant, format: .probability,
+            title: "Equicorrelation Matrix Eigenvalues & Minimum Correlation",
+            topic: "Linear Algebra", difficulty: .medium, targetMinutes: 15, frequency: 5,
+            prompt: "Consider the $n \\times n$ equicorrelation matrix $\\Sigma$ with $1$s on the diagonal and $\\rho$ everywhere off-diagonal.\n\n1. Find ALL $n$ eigenvalues and eigenvectors of $\\Sigma$ without expanding a determinant.\n2. Deduce the exact range of $\\rho$ for which $\\Sigma$ is valid (positive semi-definite).\n3. Compute $\\det(\\Sigma)$ and $\\Sigma^{-1}$ in closed form.",
+            hints: [
+                "Write $\\Sigma = (1-\\rho)I + \\rho \\mathbf{1}\\mathbf{1}^\\top$ (rank-1 update of a scaled identity!).",
+                "Vector $\\mathbf{1}$ has eigenvalue $1 + (n-1)\\rho$; any vector orthogonal to $\\mathbf{1}$ (multiplicity $n-1$) has eigenvalue $1 - \\rho$.",
+                "Use Sherman-Morrison for $\\Sigma^{-1}$!"
+            ],
+            answer: "1. $\\Sigma = (1-\\rho)I + \\rho \\mathbf{1}\\mathbf{1}^\\top$: eigenvalues are **$1 + (n-1)\\rho$** (mult 1, eigenvector $\\mathbf{1}$) and **$1-\\rho$** (mult $n-1$, subspace $\\perp \\mathbf{1}$).\n2. PSD iff all eigenvalues $\\ge 0 \\iff \\mathbf{-\\frac{1}{n-1} \\le \\rho \\le 1}$.\n3. $\\det(\\Sigma) = (1-\\rho)^{n-1}(1+(n-1)\\rho)$; Sherman-Morrison gives $\\Sigma^{-1} = \\frac{1}{1-\\rho}\\big(I - \\frac{\\rho}{1+(n-1)\\rho}\\mathbf{1}\\mathbf{1}^\\top\\big)$.",
+            sourceLabel: "Quant Classic"
+        ),
+        PrepItem(
+            id: "quant:black-scholes-gamma-theta",
+            track: .quant, format: .probability,
+            title: "ATM Delta Intuition & Gamma-Theta Break-Even",
+            topic: "Options Math", difficulty: .medium, targetMinutes: 15, frequency: 5,
+            prompt: "1. Why is an ATM European call's Delta slightly **greater** than $0.5$ even when $r = 0$, while its risk-neutral ITM probability $P(S_T > K)$ is slightly **less** than $0.5$?\n2. From the Black-Scholes PDE ($r=0$), derive the daily delta-hedged PnL formula and exact break-even move in terms of implied vol $\\sigma$.",
+            hints: [
+                "At $S=K, r=0$: $d_1 = +\\frac{1}{2}\\sigma\\sqrt{T}$ while $d_2 = -\\frac{1}{2}\\sigma\\sqrt{T}$!",
+                "$\\Delta = \\Phi(d_1) > 0.5$ measures share-weighted sensitivity (convex lognormal upside), whereas $P(S_T > K) = \\Phi(d_2) < 0.5$.",
+                "$\\text{PnL} \\approx \\Theta \\,dt + \\frac{1}{2}\\Gamma (\\Delta S)^2 = \\frac{1}{2}\\Gamma S^2\\big((\\Delta S/S)^2 - \\sigma^2 dt\\big)$."
+            ],
+            answer: "1. Lognormal right-skew: $\\Delta = \\Phi(+\\frac{1}{2}\\sigma\\sqrt{T}) > 0.5$ (more shares needed to hedge asymmetric upside) while $P(S_T > K) = \\Phi(-\\frac{1}{2}\\sigma\\sqrt{T}) < 0.5$.\n2. Since $\\Theta = -\\frac{1}{2}\\sigma^2 S^2 \\Gamma$, delta-hedged PnL $= \\frac{1}{2}\\Gamma S^2\\big((\\Delta S/S)^2 - \\sigma^2 dt\\big)$: long gamma breaks even when daily realized move $|\\Delta S/S| = \\sigma / \\sqrt{252}$ (roughly $\\sigma_{\\text{annual}} / 16$!).",
+            sourceLabel: "Quant Classic"
+        ),
+        PrepItem(
+            id: "quant:unlimited-dice-cost",
+            track: .quant, format: .probability,
+            title: "Optimal Stopping: Unlimited Dice Rolls at $1 per Reroll",
+            topic: "Expected Value", difficulty: .easy, targetMinutes: 12, frequency: 5,
+            prompt: "You pay nothing for your first roll of a fair 6-sided die. After any roll, you may either stop and collect the face value in dollars, or pay \\$1 to roll again (forfeiting the previous value). What is the optimal stopping rule and fair value of the game?",
+            hints: [
+                "The game is stationary, so the optimal strategy is a threshold: stop iff roll $\\ge k$, with value $V$.",
+                "You reroll iff current face $< V - 1$ (since rerolling costs \\$1 and yields $V$ in expectation).",
+                "Test threshold $k=5$ (keep 5,6) and $k=4$ (keep 4,5,6) directly!"
+            ],
+            answer: "Keep $\\{5, 6\\}$: $V = \\frac{1}{3}(5.5) + \\frac{2}{3}(V - 1) \\implies \\frac{1}{3}V = \\frac{3.5}{3} \\implies V = 3.5$ (suboptimal!).\nKeep $\\{4, 5, 6\\}$: $V = \\frac{1}{2}(5) + \\frac{1}{2}(V - 1) \\implies \\frac{1}{2}V = 2 \\implies \\mathbf{V = 4}$ (and on a 4, stopping gives 4 while rerolling gives $V-1 = 3$, strictly worse; on a 3, rerolling gives $V-1 = 3$, indifferent!). Optimal value is **\\$4**.",
+            sourceLabel: "Quant Classic"
+        ),
+        PrepItem(
+            id: "quant:biased-coin-fair-sample",
+            track: .quant, format: .probability,
+            title: "Von Neumann Extractor & Optimal Fair Bit Generation",
+            topic: "Probability", difficulty: .medium, targetMinutes: 15, frequency: 4,
+            prompt: "You have a coin with unknown bias $p \\in (0,1)$.\n\n1. How do you simulate a fair coin flip, and what is the expected number of biased flips per fair bit?\n2. What is the Shannon entropy upper bound on fair bits extracted per biased flip, and how does Peres's method reach it?",
+            hints: [
+                "Flip in pairs: HT → 1, TH → 0, HH/TT → discard and repeat.",
+                "Success prob per pair is $2p(1-p)$, so expected pairs $= \\frac{1}{2p(1-p)}$ and expected flips $= \\frac{1}{p(1-p)}$.",
+                "Shannon bound: $H(p) = -p\\log_2 p - (1-p)\\log_2(1-p)$ fair bits per flip. Von Neumann wastes the information in HH vs TT!"
+            ],
+            answer: "1. Flip pairs: `HT -> 1`, `TH -> 0`, retry on `HH`/`TT`. Expected flips $= \\mathbf{\\frac{1}{p(1-p)}}$ (minimum 4 at $p=1/2$).\n2. Information-theoretic limit is **$H(p)$ fair bits/flip**. Peres's recursive extractor feeds the discarded `HH`/`TT` stream (another biased coin!) and pair-equality bits recursively back into the extractor, asymptotically achieving $H(p)$.",
+            sourceLabel: "Quant Classic"
+        ),
+        PrepItem(
+            id: "quant:n-cuts-polygon",
+            track: .quant, format: .probability,
+            title: "N Random Cuts on a Stick Forming an (N+1)-gon",
+            topic: "Distributions", difficulty: .medium, targetMinutes: 15, frequency: 5,
+            prompt: "You make $n$ independent uniform cuts on a stick of length $1$, yielding $n+1$ pieces.\n\n1. What is the probability that the $n+1$ pieces can form a closed $(n+1)$-gon?\n2. What is the expected length of the **largest** piece?",
+            hints: [
+                "A closed $(n+1)$-gon forms iff NO piece exceeds $1/2$. At most ONE piece can exceed $1/2$, so those $n+1$ events are disjoint!",
+                "The probability a specific piece exceeds $1/2$ equals the probability all $n$ cuts fall in the remaining half: $(1/2)^n$.",
+                "Largest gap among $n+1$ Dirichlet$(1,\\dots,1)$ pieces: use exponential representation $E[\\max_i X_i / \\sum X_j] = \\frac{H_{n+1}}{n+1}$!"
+            ],
+            answer: "1. By mutual exclusivity of pieces $> 1/2$: $P(\\text{fail}) = (n+1)(1/2)^n$, so $P(\\text{valid } (n+1)\\text{-gon}) = \\mathbf{1 - \\frac{n+1}{2^n}}$ (for $n=2$ cuts → triangle: $1/4$).\n2. By memorylessness of exponentials (order stats of $n+1$ iid Exp$(1)$ normalized by their sum), $E[\\text{max piece}] = \\mathbf{\\frac{H_{n+1}}{n+1}}$.",
+            sourceLabel: "Quant Classic"
+        ),
     ]
 
     // MARK: - ML Coding from Scratch (PyTorch / NumPy)
@@ -553,6 +665,90 @@ public enum PrepCatalog {
                 "Diamond-graph bug #2: you MUST run `_backward` in reverse topological order (DFS post-order reversed) so a node's full upstream gradient is accumulated before propagating to its children."
             ],
             answer: "Checklist:\n- DFS topological sort with `visited` set.\n- Set `self.grad = 1.0`, iterate `for node in reversed(topo): node._backward()`.\n- Always accumulate `+=` on parent `.grad`.\n- For tensor autograd, also handle broadcasting in backward by summing gradients back along broadcasted dimensions!",
+            sourceLabel: "ML From Scratch"
+        ),
+        PrepItem(
+            id: "ml:code-moe-router",
+            track: .ml, format: .mlCoding,
+            title: "Sparse Mixture-of-Experts (MoE) Top-K Router & Load-Balance Loss",
+            topic: "Transformers & Attention", difficulty: .hard, targetMinutes: 30, frequency: 5,
+            prompt: "Implement a Sparse **Mixture-of-Experts** FFN layer in PyTorch (`num_experts=E`, `top_k=K`).\n\nRequirements:\n- Gating linear layer `gate(D -> E)`, top-$K$ selection + softmax renormalization over selected experts.\n- Compute the **Switch Transformer auxiliary load-balancing loss** $\\mathcal{L}_{\\text{aux}} = E \\sum_{i=1}^E f_i P_i$ so experts don't collapse to 1 expert.",
+            hints: [
+                "Flatten `(B, T, D)` to `(N, D)` tokens. `probs = F.softmax(gate(x), dim=-1)`, `top_vals, top_idx = probs.topk(K, dim=-1)`, renormalize `weights = top_vals / top_vals.sum(dim=-1, keepdim=True)`.",
+                "Dispatch tokens per expert using boolean mask `mask = (top_idx == e)` and accumulate `out[tok_idx] += w * expert(x[tok_idx])`.",
+                "`f_i` = fraction of tokens routed to expert $i$ (non-differentiable); `P_i` = mean router probability assigned to expert $i$ (differentiable!)."
+            ],
+            answer: "Checklist:\n- Top-K probabilities renormalized cleanly.\n- Auxiliary balance loss uses differentiable `P_i` multiplied by empirical fraction `f_i` (minimized at uniform $1/E$).\n- Note modern alternative: DeepSeek-V3 auxiliary-loss-free dynamic bias updates per expert!",
+            sourceLabel: "ML From Scratch"
+        ),
+        PrepItem(
+            id: "ml:code-swiglu-ffn",
+            track: .ml, format: .mlCoding,
+            title: "SwiGLU Feed-Forward Block & Hidden-Dim Parameter Matching",
+            topic: "Deep Learning Mechanics", difficulty: .easy, targetMinutes: 15, frequency: 4,
+            prompt: "Implement the Llama-style **SwiGLU** FFN (`W_gate`, `W_up`, `W_down`) in PyTorch.\n\nExplain why its intermediate width is set to $\\frac{8}{3} d$ (rounded to a multiple of 256) instead of $4d$, and how to fuse `W_gate` + `W_up` into a single GEMM.",
+            hints: [
+                "$\\operatorname{SwiGLU}(x) = (\\operatorname{SiLU}(x W_{\\text{gate}}) \\odot (x W_{\\text{up}})) W_{\\text{down}}$.",
+                "Standard FFN has 2 matrices of size $d \\times 4d = 8d^2$ params; SwiGLU has 3 matrices of size $d \\times d_{\\text{ff}}$, so $3 d_{\\text{ff}} = 8d \\implies d_{\\text{ff}} = \\frac{8}{3}d$.",
+                "Fuse `W_gate` and `W_up` into one `Linear(d, 2 * d_ff)` and `.chunk(2, dim=-1)` for better GPU occupancy!"
+            ],
+            answer: "Checklist:\n- Bias-free `Linear` layers (`bias=False`), fused `w_gate_up` projection + `F.silu(gate) * up`.\n- Parameter-matched $d_{\\text{ff}} = \\frac{8}{3}d$ rounded up to a Tensor Core friendly multiple (e.g. 256).",
+            sourceLabel: "ML From Scratch"
+        ),
+        PrepItem(
+            id: "ml:code-speculative-verify",
+            track: .ml, format: .mlCoding,
+            title: "Speculative Decoding Exact Rejection Sampling Loop",
+            topic: "LLM Systems & Inference", difficulty: .hard, targetMinutes: 30, frequency: 4,
+            prompt: "Implement the **exact speculative decoding verification step**: given draft tokens $x_1,\\dots,x_K$, draft probabilities $q_1,\\dots,q_K$, and target model probabilities $p_1,\\dots,p_{K+1}$ computed in one parallel forward pass, accept/reject tokens and sample the bonus/corrected token so the output distribution is **provably identical** to $p$.",
+            hints: [
+                "For each step $i=1\\dots K$: accept $x_i$ with probability $\\min(1, p_i(x_i) / q_i(x_i))$.",
+                "On the FIRST rejection at position $i$, resample from the residual distribution $p'_i(x) = \\operatorname{norm}(\\max(0, p_i(x) - q_i(x)))$ and STOP!",
+                "If ALL $K$ draft tokens are accepted, sample one bonus token from $p_{K+1}$ (yielding $K+1$ tokens in 1 target forward pass!)."
+            ],
+            answer: "Checklist:\n- Acceptance prob `min(1, p[i, x_i] / q[i, x_i])`.\n- Residual distribution `torch.clamp(p_i - q_i, min=0)`, normalized by its sum.\n- Exact proof: $P(\\text{emit } x) = q(x)\\min(1, p(x)/q(x)) + (1 - \\alpha)\\frac{\\max(0, p(x)-q(x))}{1-\\alpha} = \\min(p(x), q(x)) + \\max(0, p(x)-q(x)) = p(x)$!",
+            sourceLabel: "ML From Scratch"
+        ),
+        PrepItem(
+            id: "ml:code-linear-attention-delta",
+            track: .ml, format: .mlCoding,
+            title: "Causal Linear Attention & Recurrent State Form",
+            topic: "Transformers & Attention", difficulty: .hard, targetMinutes: 30, frequency: 4,
+            prompt: "Implement **Causal Linear Attention** with feature map $\\phi(x) = \\operatorname{elu}(x) + 1$ in BOTH forms in PyTorch and assert numerical equivalence:\n1. Parallel $O(T^2)$ form for reference.\n2. Linear-time $O(T d^2)$ recurrent state form $S_t = S_{t-1} + \\phi(k_t) v_t^\\top$, $z_t = z_{t-1} + \\phi(k_t)$.",
+            hints: [
+                "In recurrent mode: maintain state matrix $S \\in \\mathbb{R}^{B \\times H \\times d_k \\times d_v}$ and normalizer vector $z \\in \\mathbb{R}^{B \\times H \\times d_k}$.",
+                "At step $t$: `S = S + einsum('bhk,bhv->bhkv', phi_k, v)`, `z = z + phi_k`, `out = einsum('bhk,bhkv->bhv', phi_q, S) / (einsum('bhk,bhk->bh', phi_q, z).unsqueeze(-1) + 1e-6)`.",
+                "Bonus: explain how DeltaNet improves this by erasing old value before writing: $S_t = S_{t-1}(I - \\beta_t k_t k_t^\\top) + \\beta_t v_t k_t^\\top$!"
+            ],
+            answer: "Checklist:\n- Exact match between masked $(\\phi(Q)\\phi(K)^\\top) V$ and recurrent $S_t$ update ($< 10^{-5}$ max diff).\n- $O(1)$ per-token decode memory (fixed $d_k \\times d_v$ state vs growing KV cache!).\n- Discuss associative recall limitation of additive updates and why decay (GLA/Mamba2) or delta-rule erasure fixes state collisions.",
+            sourceLabel: "ML From Scratch"
+        ),
+        PrepItem(
+            id: "ml:code-dpo-loss",
+            track: .ml, format: .mlCoding,
+            title: "Direct Preference Optimization (DPO) Loss",
+            topic: "Post-Training & RL", difficulty: .medium, targetMinutes: 25, frequency: 5,
+            prompt: "Implement the **DPO loss** given policy log-probs and frozen reference log-probs for chosen ($y_w$) and rejected ($y_l$) completions, with completion masks (excluding prompt tokens) and inverse temperature $\\beta$.\n\nDerive why the reward model cancels out of the Bradley-Terry objective.",
+            hints: [
+                "Sum token log-probs ONLY over response tokens (mask out prompt + padding tokens): $\\log \\pi(y \\mid x) = \\sum_{t \\in \\text{resp}} \\log \\pi(y_t \\mid x, y_{<t})$.",
+                "Implicit reward: $r(x,y) = \\beta \\log \\frac{\\pi_\\theta(y\\mid x)}{\\pi_{\\text{ref}}(y\\mid x)}$.",
+                "Loss: $-\\log \\sigma\\big(\\beta [(\\log\\pi_\\theta(y_w) - \\log\\pi_{\\text{ref}}(y_w)) - (\\log\\pi_\\theta(y_l) - \\log\\pi_{\\text{ref}}(y_l))]\\big)$ via `-F.logsigmoid(...)`."
+            ],
+            answer: "Checklist:\n- Shift logits/labels by 1, gather token log-probs with `F.log_softmax`, mask prompt tokens, sum over completion length.\n- Use `-F.logsigmoid(beta * (chosen_logratios - rejected_logratios)).mean()` for numerical stability.\n- Mention failure mode: both chosen AND rejected log-probs can drift down together while their margin widens (length bias / off-policy drift).",
+            sourceLabel: "ML From Scratch"
+        ),
+        PrepItem(
+            id: "ml:code-top-p-sampling",
+            track: .ml, format: .mlCoding,
+            title: "Temperature, Top-K & Top-P (Nucleus) Sampling",
+            topic: "LLM Systems & Inference", difficulty: .easy, targetMinutes: 20, frequency: 4,
+            prompt: "Implement batched `sample_next_token(logits, temperature, top_k, top_p)` in PyTorch cleanly handling `temperature == 0` (greedy), `top_k`, and `top_p` without ever zeroing out ALL tokens.",
+            hints: [
+                "Scale `logits = logits / temperature`, optionally mask all tokens outside top-k to `-inf`.",
+                "For top-p: sort probs descending, compute `cumprobs = probs.cumsum(dim=-1)`. Shift the mask right by 1 (`remove = cumprobs > top_p; remove[..., 1:] = remove[..., :-1].clone(); remove[..., 0] = False`) so the token crossing `top_p` is KEPT!",
+                "Scatter mask back to original indices (or sample from sorted probs and map via `sorted_indices.gather`)."
+            ],
+            answer: "Checklist:\n- Greedy shortcut when `temperature <= 0`: `logits.argmax(dim=-1)`.\n- Shifted cumulative mask guarantees at least the top-1 token survives even when $p_1 > \\text{top\\_p}$.\n- Re-normalize masked probabilities before `torch.multinomial(..., num_samples=1)`.",
             sourceLabel: "ML From Scratch"
         ),
     ]
@@ -756,6 +952,89 @@ public enum PrepCatalog {
             answer: "1. **AdamW beats SGD on Transformers** due to per-coordinate preconditioning ($1/\\sqrt{v_t}$) handling heavy-tailed token gradients and ill-conditioned block Hessians (attention vs FFN vs embeddings).\n2. **Warmup** prevents early divergence while curvature and $v_t$ settle; **cosine / WSD (Warmup-Stable-Decay)** spends time exploring at high LR then anneals into a sharp minimum (WSD allows continuing training from the stable phase without committing to a fixed total horizon!).\n3. **Batch scaling:** $\\eta \\propto B$ (SGD) or $\\sqrt{B}$ (Adam) up to the critical batch size where gradient noise stops dominating.",
             sourceLabel: "ML Theory"
         ),
+        PrepItem(
+            id: "ml:theory-flash-attention-io",
+            track: .ml, format: .mlTheory,
+            title: "FlashAttention: HBM IO Complexity & Online Softmax",
+            topic: "LLM Systems & Inference", difficulty: .medium, targetMinutes: 15, frequency: 5,
+            prompt: "1. Why is standard attention slow on GPUs even though its FLOPs are identical to FlashAttention?\n2. Derive the HBM read/write IO complexity of standard attention vs FlashAttention with SRAM size $M$ and head dim $d$.\n3. How does **online softmax** avoid materializing the $N \\times N$ attention matrix?",
+            hints: [
+                "Standard attention writes $S = QK^\\top$ ($O(N^2)$) to HBM, reads it for softmax, writes $P$ to HBM, reads $P$ for $PV$ — completely memory-bandwidth bound!",
+                "Tile $Q, K, V$ into blocks fitting in fast on-chip SRAM ($B_c = B_r \\approx M/(4d)$); outer loop over $K, V$ (or $Q$ in FA2), inner loop accumulates $O$ in SRAM.",
+                "Maintain running max $m$ and running denominator $l$; when a new block has higher max $m_{\\text{new}}$, rescale previous accumulator by $e^{m_{\\text{old}} - m_{\\text{new}}}$."
+            ],
+            answer: "1. Standard attention is **memory-bandwidth (HBM) bound**, materializing $N\\times N$ matrices ($S, P$) to slow HBM.\n2. Standard HBM IO: $\\Theta(Nd + N^2)$. FlashAttention HBM IO: $\\mathbf{\\Theta(N^2 d^2 / M)}$ — drastically lower when $M \\gg d^2$, with $O(N)$ auxiliary memory (only storing $(m, l)$ for backward recomputation!).\n3. Online softmax tracks $(m_i, l_i, O_i)$ per row tile and rescales prior partial sums whenever a new max is seen, producing exact attention without storing $P$.",
+            sourceLabel: "ML Theory"
+        ),
+        PrepItem(
+            id: "ml:theory-roofline-prefill-decode",
+            track: .ml, format: .mlTheory,
+            title: "Roofline Model: Prefill (Compute-Bound) vs Decode (Memory-Bound)",
+            topic: "LLM Systems & Inference", difficulty: .medium, targetMinutes: 15, frequency: 5,
+            prompt: "An H100 has ~989 TFLOP/s BF16 compute and ~3.35 TB/s HBM bandwidth.\n\n1. What is its **arithmetic intensity ridge point** (FLOPs/byte)?\n2. Compute the arithmetic intensity of a linear layer during single-token decode (batch $B=1$) vs batched decode ($B=64$) vs prefill ($T=2048$).\n3. How do **continuous batching**, **GQA**, and **speculative decoding** attack the decode bottleneck?",
+            hints: [
+                "Ridge point $= \\frac{989 \\times 10^{12}}{3.35 \\times 10^{12}} \\approx 295$ FLOPs/byte.",
+                "Reading weights in BF16 (2 bytes/param) and doing $2B$ FLOPs/param gives arithmetic intensity $\\approx B$ FLOPs/byte!",
+                "So decode at $B=1$ has intensity $\\approx 1 \\ll 295$ (99%+ memory-bandwidth bound!). Speculative decoding verifies $K$ draft tokens in parallel, raising effective $B$ from $1$ to $K$!"
+            ],
+            answer: "1. Ridge point $\\approx \\mathbf{295\\text{ FLOPs/byte}}$.\n2. Linear matmul in BF16 has intensity $\\approx B \\cdot T$ FLOPs/byte (for $B\\cdot T \\ll d$): prefill ($T=2048$) is deeply **compute-bound**, while $B=1$ decode (intensity $\\approx 1$) is severely **memory-bandwidth bound**.\n3. **Continuous batching** increases $B$ dynamically; **GQA** shrinks KV-cache reads per step; **speculative decoding** uses a small draft model to propose $K$ tokens and verifies all $K$ in one target forward pass (exact distribution preserved via rejection sampling!).",
+            sourceLabel: "ML Theory"
+        ),
+        PrepItem(
+            id: "ml:theory-distributed-parallelism",
+            track: .ml, format: .mlTheory,
+            title: "DP / FSDP (ZeRO) / Tensor / Pipeline Parallelism Trade-Offs",
+            topic: "LLM Systems & Inference", difficulty: .hard, targetMinutes: 15, frequency: 4,
+            prompt: "You are training a 70B parameter Transformer across 64× H100s (8 nodes × 8 GPUs connected by NVLink intra-node and InfiniBand inter-node).\n\n1. Compare memory footprint and communication collectives of **DDP**, **FSDP/ZeRO-3**, **Tensor Parallelism (TP)**, and **Pipeline Parallelism (PP)**.\n2. Which parallelism dimension goes intra-node vs inter-node, and why?",
+            hints: [
+                "TP requires two **All-Reduce** calls per Transformer layer on the critical path — demands high-bandwidth, low-latency **NVLink** (intra-node, typically TP=8).",
+                "FSDP/ZeRO-3 shards weights, grads, and optimizer states across $N$ GPUs via All-Gather (forward/backward) + Reduce-Scatter (backward), overlapping communication with compute.",
+                "PP sends only activations between stages (tiny bandwidth!) across nodes, at the cost of pipeline bubbles (mitigated by 1F1B / interleaved schedules)."
+            ],
+            answer: "1. **DDP**: replicates full model+opt, All-Reduces grads. **FSDP/ZeRO-3**: shards params/grads/opt $1/N$, All-Gather before layer + Reduce-Scatter grads. **TP**: splits MLP/Attention heads across GPUs (All-Reduce twice per layer). **PP**: splits layers across stages (point-to-point activations, bubble overhead).\n2. **TP inside the node (NVLink, TP=8)** because of latency-sensitive per-layer All-Reduces; **FSDP/DP and PP across nodes (InfiniBand)** where communication overlaps cleanly with layer compute.",
+            sourceLabel: "ML Theory"
+        ),
+        PrepItem(
+            id: "ml:theory-grpo-ppo-rlhf",
+            track: .ml, format: .mlTheory,
+            title: "PPO vs DPO vs GRPO for Reasoning & Alignment",
+            topic: "Post-Training & RL", difficulty: .medium, targetMinutes: 15, frequency: 5,
+            prompt: "Compare **PPO**, **DPO**, and **GRPO** (Group Relative Policy Optimization) for LLM post-training.\n\n1. What memory/complexity bottleneck in PPO does GRPO eliminate?\n2. How does GRPO compute advantages $A_i$, and why does it work so well with verifiable rewards (math/code)?\n3. Why can online RL (PPO/GRPO) outperform offline DPO on reasoning tasks?",
+            hints: [
+                "PPO requires a separate **Critic (Value) model** of comparable size to the policy (huge VRAM + noisy token-level GAE estimation).",
+                "GRPO samples a group of $G$ rollouts $\\{o_1, \\dots, o_G\\}$ for the same prompt $q$ and normalizes reward within the group: $A_i = \\frac{r_i - \\operatorname{mean}(r)}{\\operatorname{std}(r)}$.",
+                "Offline DPO suffers from distribution shift as the policy moves away from the static preference dataset; online RL explores and receives feedback on its own generations."
+            ],
+            answer: "1. GRPO drops the **value/critic network** entirely, saving ~50% model memory.\n2. GRPO estimates baseline from $G$ sampled completions per prompt: $A_i = (r_i - \\bar{r}) / \\sigma_r$, paired with a clipped surrogate ratio + KL penalty to $\\pi_{\\text{ref}}$. Ideal for verifiable math/code rewards where binary/rule-based scoring is cheap and exact.\n3. Online RL avoids offline distribution shift and enables test-time search/self-correction behaviors that never appear in fixed preference pairs.",
+            sourceLabel: "ML Theory"
+        ),
+        PrepItem(
+            id: "ml:theory-quantization-outliers",
+            track: .ml, format: .mlTheory,
+            title: "LLM Quantization: FP8 / INT8 / INT4 & Activation Outliers",
+            topic: "LLM Systems & Inference", difficulty: .medium, targetMinutes: 15, frequency: 4,
+            prompt: "1. Why is **weight-only quantization (W4A16)** often lossless and fast for decode, whereas **W8A8** (quantizing activations too) is much harder?\n2. What are **activation outlier channels** in large Transformers, and how do LLM.int8(), SmoothQuant, or AWQ handle them?\n3. Compare FP8 vs INT8 dynamic range.",
+            hints: [
+                "Decode is memory-bandwidth bound reading weights → shrinking weights 4× directly speeds up decode ~3–4× even if math runs in FP16!",
+                "Certain hidden channels exhibit huge magnitude spikes across tokens; per-tensor activation quantization wastes all precision levels on the outlier.",
+                "SmoothQuant mathematically migrates quantization difficulty from activations into weights via a diagonal scaling factor $s$: $(X \\operatorname{diag}(s)^{-1})(\\operatorname{diag}(s) W)$."
+            ],
+            answer: "1. W4A16 cuts HBM weight traffic 4× (directly accelerating memory-bound decode) while keeping sensitive activations in FP16; W8A8 is needed for compute-bound prefill/large-batch Tensor Core speedup.\n2. Emergent outlier channels crush naive per-tensor activation scaling. **LLM.int8()** decomposes outlier columns in FP16; **SmoothQuant** rescales $X/s$ and $sW$ to balance range; **AWQ** protects the ~1% salient weights corresponding to large activation channels.\n3. FP8 (E4M3/E5M2) allocates exponent bits for wide dynamic range (handles outliers better than uniform INT8).",
+            sourceLabel: "ML Theory"
+        ),
+        PrepItem(
+            id: "ml:theory-chinchilla-inference-optimal",
+            track: .ml, format: .mlTheory,
+            title: "Chinchilla Scaling Laws vs Inference-Optimal Overtraining",
+            topic: "Optimization & Training", difficulty: .easy, targetMinutes: 12, frequency: 5,
+            prompt: "1. State the Chinchilla compute-optimal scaling rule relating parameter count $N$ and training tokens $D$ for fixed training compute $C \\approx 6ND$.\n2. Why do modern models (Llama-3 8B on 15T tokens!) deliberately train **far past** the Chinchilla optimum ($D/N \\approx 1800$ instead of $20$)?",
+            hints: [
+                "Chinchilla found $N \\propto C^{0.5}$ and $D \\propto C^{0.5}$, roughly **$D \\approx 20 N$** tokens per parameter for minimum loss at fixed *training* FLOPs.",
+                "Chinchilla ignores **inference cost**! A smaller model served to millions of users amortizes extra training compute over billions of inference queries."
+            ],
+            answer: "1. Chinchilla minimizes loss for fixed *training* FLOPs $C \\approx 6ND$ by scaling $N$ and $D$ equally ($D \\approx 20N$).\n2. Modern labs optimize **total lifecycle cost (training + inference)** and latency: overtraining a smaller model (e.g., 8B on 15T tokens) matches a much larger Chinchilla-optimal model's loss while being drastically cheaper and faster to serve at inference.",
+            sourceLabel: "ML Theory"
+        ),
     ]
 
     // MARK: - Practical SWE & Systems Coding (Anduril / Stripe / Frontier Lab style)
@@ -871,6 +1150,90 @@ public enum PrepCatalog {
                 "Width $w = \\lceil e / \\varepsilon \\rceil$ and depth $d = \\lceil \\ln(1/\\delta) \\rceil$ guarantee error $\\le \\varepsilon N$ with prob $\\ge 1 - \\delta$."
             ],
             answer: "Checklist:\n- Ring buffer of time buckets avoids storing every raw event timestamp.\n- CMS never underestimates (only overestimates due to collisions); pairing CMS with a size-$K$ min-heap tracks approximate heavy hitters in $O(d \\log K)$ per event and constant memory.",
+            sourceLabel: "Practical SWE"
+        ),
+        PrepItem(
+            id: "swe:sys-limit-order-book",
+            track: .swe, format: .practical,
+            title: "Price-Time Priority Limit Order Book & Matching Engine",
+            topic: "Practical & Systems", difficulty: .hard, targetMinutes: 35, frequency: 5,
+            prompt: "Implement a single-symbol **Limit Order Book** supporting `add_order(id, side, price, qty)`, `cancel_order(id)`, and `modify_order(id, new_qty)` with strict **price-time (FIFO) priority**.\n\nTarget latencies: $O(1)$ cancel/lookup by `order_id`, $O(1)$ best bid/ask access, and clean partial-fill trade emissions.",
+            hints: [
+                "Use `order_id -> OrderNode` hash map for $O(1)$ cancel/modify, plus a per-price-level doubly linked list (FIFO queue) storing total level volume.",
+                "Maintain sorted price levels (balanced BST / skip list / sorted map, or flat tick-indexed array if price range is bounded).",
+                "Watch out for `modify_order`: decreasing quantity preserves queue priority; increasing quantity or changing price loses priority (cancel + re-insert at back!)."
+            ],
+            answer: "Checklist:\n- `order_id -> Node` map + doubly linked FIFO queue per price level = exact $O(1)$ cancellation (critical in HFT!).\n- Aggressive limit orders cross resting levels until filled or book price stops crossing; remainder rests on the book.\n- Remove empty price levels cleanly; handle IOC/FOK order flags and integer tick prices (never floats!).",
+            sourceLabel: "Practical SWE"
+        ),
+        PrepItem(
+            id: "swe:sys-lsm-bloom",
+            track: .swe, format: .practical,
+            title: "Mini LSM-Tree Storage Engine with MemTable, SSTables & Bloom Filters",
+            topic: "Practical & Systems", difficulty: .hard, targetMinutes: 35, frequency: 4,
+            prompt: "Design and implement the core data structures of an **LSM-Tree** (`put`, `delete`, `get`, `flush`, `compact`):\n1. Writable in-memory sorted MemTable + tombstone deletes.\n2. Flushing to immutable sorted SSTables with sparse index + per-table **Bloom Filter**.\n3. Multi-level read path and K-way merge compaction. Analyze write vs read vs space amplification.",
+            hints: [
+                "Read order: MemTable → Immutable MemTables → L0 SSTables (newest first, overlapping ranges!) → L1..Lk (non-overlapping key ranges).",
+                "Bloom filter per SSTable skips disk reads for missing keys with false-positive rate $p \\approx (1 - e^{-kn/m})^k$ (optimal $k = \\frac{m}{n}\\ln 2$).",
+                "Tombstones can only be physically dropped during compaction of the **bottommost** level!"
+            ],
+            answer: "Checklist:\n- Sequential append-only writes turn random writes into sequential disk IO (huge write throughput).\n- Bloom filter + fence pointers keep point reads fast despite multiple sorted runs.\n- K-way heap merge during compaction keeps newest sequence number per key and drops tombstones only at bottom level.",
+            sourceLabel: "Practical SWE"
+        ),
+        PrepItem(
+            id: "swe:sys-circuit-breaker",
+            track: .swe, format: .practical,
+            title: "Circuit Breaker + Exponential Backoff & Hedged Requests",
+            topic: "Practical & Systems", difficulty: .medium, targetMinutes: 25, frequency: 4,
+            prompt: "Implement a thread-safe `CircuitBreaker` (`CLOSED -> OPEN -> HALF_OPEN`) wrapping unreliable downstream RPCs.\n\n1. Track sliding-window failure rate / consecutive failures to trip `OPEN`.\n2. Allow bounded probe requests in `HALF_OPEN` after cooldown.\n3. Explain **jittered exponential backoff** and **hedged requests** (and why naive retries cause retry storms!).",
+            hints: [
+                "Use a monotonic clock and lock around state transitions; only allow a single (or $k$) probe in `HALF_OPEN` so you don't thundering-herd a recovering service.",
+                "Full jitter (`uniform(0, min(cap, base * 2^attempt))`) decorrelates clients after an outage.",
+                "Hedged requests fire a secondary idempotent request if the primary exceeds p95 latency, slashing tail latency at <5% extra load."
+            ],
+            answer: "Checklist:\n- Explicit 3-state FSM (`CLOSED`, `OPEN`, `HALF_OPEN`) with thread-safe transition guard.\n- Never retry non-idempotent writes without idempotency keys; enforce a **retry budget** (e.g. max 10% extra traffic) to prevent cascading collapse.\n- Full jitter prevents synchronized retry waves.",
+            sourceLabel: "Practical SWE"
+        ),
+        PrepItem(
+            id: "swe:sys-thread-pool",
+            track: .swe, format: .practical,
+            title: "Thread Pool with Futures, Graceful Shutdown & Backpressure",
+            topic: "Practical & Systems", difficulty: .medium, targetMinutes: 30, frequency: 4,
+            prompt: "Implement a fixed-size `ThreadPool(num_workers, max_queue)` returning a `Future` from `submit(fn, *args)` supporting `.result(timeout)` (propagating exceptions!), bounded backpressure, and `shutdown(wait=True)`.",
+            hints: [
+                "Wrap each submitted callable + a `Future` object (holding `done` event, `value`, `exception`) into a work item.",
+                "Workers loop pulling from a bounded blocking queue until a shutdown sentinel/drained condition occurs.",
+                "Propagate exceptions raised by `fn` into `future.set_exception(e)` so workers NEVER die silently on user errors!"
+            ],
+            answer: "Checklist:\n- Exception isolation inside worker loop so a crashing task never kills a worker thread.\n- Backpressure policy on full queue (block caller, reject with error, or caller-runs).\n- `shutdown(wait=True)` rejects new submits, lets queued tasks finish, and joins all worker threads cleanly.",
+            sourceLabel: "Practical SWE"
+        ),
+        PrepItem(
+            id: "swe:sys-distributed-lock-lease",
+            track: .swe, format: .practical,
+            title: "Distributed Lock Service with Leases & Fencing Tokens",
+            topic: "Practical & Systems", difficulty: .medium, targetMinutes: 25, frequency: 4,
+            prompt: "Implement a lock/lease coordinator supporting `acquire(key, owner, ttl, now) -> (ok, fencing_token)`, `renew(key, owner, token, ttl, now)`, and `release(key, owner, token)`.\n\nExplain why TTL leases alone are UNSAFE under GC pauses / network delays, and how **monotonic fencing tokens** close the safety hole.",
+            hints: [
+                "Each successful `acquire` increments a strictly monotonic `fencing_token` counter.",
+                "Scenario: Client A acquires lock (token 33), pauses for 30s (GC), lease expires, Client B acquires lock (token 34) and writes to storage; Client A wakes up and sends a stale write!",
+                "The downstream storage server rejects any write with `token < max_seen_token_for_resource`."
+            ],
+            answer: "Checklist:\n- Strict ownership + token check on `renew` and `release` so an expired client cannot release another client's lock.\n- Monotonic fencing tokens validated by the **resource/storage server** guarantee mutual exclusion even under arbitrary pauses and clock skew (Kleppmann's Redlock critique).",
+            sourceLabel: "Practical SWE"
+        ),
+        PrepItem(
+            id: "swe:sys-scheduler-cron-heap",
+            track: .swe, format: .practical,
+            title: "Delayed Job Scheduler with Cancellation & Sleep/Wake Precision",
+            topic: "Practical & Systems", difficulty: .medium, targetMinutes: 25, frequency: 4,
+            prompt: "Implement a thread-safe `DelayedScheduler` supporting `schedule(run_at, fn) -> job_id`, `cancel(job_id)`, and `shutdown()` using a single dispatcher thread — WITHOUT busy-spinning (`while True: sleep(0.01)`).",
+            hints: [
+                "Min-heap ordered by `(run_at, seq, job_id)` protected by a mutex + condition variable.",
+                "Dispatcher thread computes `wait_time = heap[0].run_at - now` and calls `cv.wait(timeout=wait_time)`.",
+                "Whenever a new job arrives EARLIER than current heap top (or on shutdown), call `cv.notify()` to wake the dispatcher immediately! Use lazy cancellation (`cancelled` set) for $O(1)$ cancel."
+            ],
+            answer: "Checklist:\n- Condition variable timed wait eliminates busy polling.\n- Notify dispatcher whenever an earlier deadline is inserted.\n- Execute callbacks on a worker pool (not the dispatcher thread!) so slow jobs don't delay other due timers.\n- Lazy tombstone set gives $O(1)$ cancellation without $O(n)$ heap removal.",
             sourceLabel: "Practical SWE"
         ),
     ]

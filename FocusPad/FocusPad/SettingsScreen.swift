@@ -145,6 +145,8 @@ struct SettingsScreen: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
+            ScreenTimeShieldSettingsSection()
+
             Section("Apple Health") {
                 Toggle("Fill Sleep and Exercise from Health", isOn: Binding(
                     get: { HealthImport.enabled },

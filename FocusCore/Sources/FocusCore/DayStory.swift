@@ -668,7 +668,7 @@ public enum DayStory {
 
     // MARK: Helpers
 
-    private static let courseCategories = Set(CoachCourse.known.compactMap(\.category))
+    private static var courseCategories: Set<String> { Set(CoachCourse.known.compactMap(\.category)) }
 
     /// A course named in an entry's text counts for it unless the entry is
     /// another course's subject: 10/13's "SWE: … planning MATH 244 prep" was
@@ -706,7 +706,7 @@ public enum DayStory {
         return names
     }
 
-    static func sameCourse(_ a: String, _ b: String) -> Bool {
+    public static func sameCourse(_ a: String, _ b: String) -> Bool {
         let pa = a.split(separator: " "), pb = b.split(separator: " ")
         guard pa.count == 2, pb.count == 2, pa[0] == pb[0] else { return a == b }
         return pa[1].hasPrefix(pb[1]) || pb[1].hasPrefix(pa[1])

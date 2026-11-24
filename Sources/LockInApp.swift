@@ -165,6 +165,7 @@ struct FocusApp: App {
                 browserStore: browser,
                 prepStore: prep,
                 scratchStore: scratch,
+                recallStore: recall,
                 section: section,
                 openZetamac: { zetamacCtrl.open(store: zetamac) },
                 openPractice: {
@@ -273,6 +274,54 @@ struct FocusApp: App {
         FocusModes.shared.start(timer: timer)
         CoachDayWorker.shared.start(store: store, days: days, settings: appSettings)
         DayBriefPublisher.shared.start(store: store, timer: timer, settings: appSettings)
+        _ = CourseRosterStore.shared
+        CourseHubStore.shared.refresh()
+        RecruitingStore.shared.start()
+        LiveBriefingStore.shared.start(sessionStore: store, settings: appSettings, timerManager: timer)
+        CoachChatStore.shared.categoriesProvider = { [weak appSettings] in
+            appSettings?.tags ?? ["Math", "SWE", "LeetCode", "AI", "HW", "Quant", "Recruiting", "Reading", "Class", "Admin", "Leisure"]
+        }
+        CoachChatStore.shared.todayLogProvider = { [weak store, weak timer] in
+            let todayStart = Calendar.current.startOfDay(for: Date())
+            var out: [(start: Date, end: Date, label: String)] = (store?.sessions ?? []).compactMap { s in
+                let end = s.startTime.addingTimeInterval(s.durationMinutes * 60)
+                guard end > todayStart else { return nil }
+                return (max(s.startTime, todayStart), end, s.type == .work ? (s.label ?? "Focus") : "Break")
+            }
+            if let timer, timer.isActive, let start = timer.sessionStartTime {
+                out.append((max(start, todayStart), Date(), timer.isOnBreak ? "Break" : timer.currentLabel))
+            }
+            return out.sorted { $0.start < $1.start }
+        }
+        CoachChatStore.shared.applyLogFix = { [weak store, weak timer] blocks in
+            guard let store else { return [] }
+            let runningStart = timer?.isActive == true ? timer?.sessionStartTime : nil
+            let now = Date()
+            var undos: [SessionStore.ReviewUndo] = []
+            for b in blocks {
+                let saved: String? = b.category
+                if let rs = runningStart, b.end > rs {
+                    if rs.timeIntervalSince(b.start) >= 60,
+                       let u = store.paintForReview(start: b.start, end: rs, label: saved) { undos.append(u) }
+                    if b.end >= now.addingTimeInterval(-60) {
+                        if let label = saved {
+                            timer?.switchTo(label, at: max(b.start, rs))
+                        } else {
+                            timer?.startManualBreak(minutes: 0, at: max(b.start, rs))
+                        }
+                    } else {
+                        timer?.carveOut(from: max(b.start, rs), to: b.end, as: saved)
+                    }
+                } else if let u = store.paintForReview(start: b.start, end: b.end, label: saved) {
+                    undos.append(u)
+                }
+            }
+            return undos
+        }
+        CoachChatStore.shared.undoLogFix = { [weak store] undos in
+            guard let store else { return }
+            for u in undos.reversed() { _ = store.undoReview(u) }
+        }
         QuickSwitch.shared?.openGallery = { name, dark in
             // "dashboard-calendar@2026-11-04~day-calendar": that day, in that layout, scrolled to that section.
             let scrollParts = name.split(separator: "~", maxSplits: 1).map(String.init)
@@ -282,9 +331,12 @@ struct FocusApp: App {
             let galleryScroll = scrollParts.count > 1 ? scrollParts[1] : nil
             switch base {
             case "dashboard", "dashboard-review", "dashboard-trends", "dashboard-week", "dashboard-calendar", "dashboard-classic",
+                 "dashboard-courses", "dashboard-recruiting",
                  "dashboard-insights", "dashboard-prep", "dashboard-ask", "dashboard-reader", "dashboard-notes", "dashboard-settings":
                 let dest: String = switch base {
                 case "dashboard-trends", "dashboard-week": "Week"
+                case "dashboard-courses": "Courses"
+                case "dashboard-recruiting": "Recruiting"
                 case "dashboard-insights": "Insights"
                 case "dashboard-prep": "Interview Prep"
                 case "dashboard-ask": "Ask Focus"
@@ -296,7 +348,7 @@ struct FocusApp: App {
                 DesignGallery.show(
                     DashboardView(sessionStore: store, problemStore: problems, homeworkStore: homework, settings: appSettings,
                                   dayStore: days, timerManager: timer, browserStore: browser,
-                                  prepStore: prep, scratchStore: scratch,
+                                  prepStore: prep, scratchStore: scratch, recallStore: recall,
                                   initialDestination: dest,
                                   initialDay: galleryDay,
                                   initialLayout: base == "dashboard-calendar" ? "calendar" : base == "dashboard-classic" ? "classic" : nil,
@@ -408,6 +460,7 @@ struct FocusApp: App {
             browserStore: browserStore,
             prepStore: prepStore,
             scratchStore: scratchStore,
+            recallStore: recallStore,
             section: section,
             openZetamac: { zetamacController.open(store: zetamacStore) },
             openPractice: {
@@ -700,6 +753,8 @@ struct PopoverContent: View {
     private var moreItems: [TimerView.MoreItem] {
         return [
             .init(title: "Open Focus", icon: "macwindow") { openSection(nil) },
+            .init(title: "Courses", icon: "books.vertical") { openSection(.courses) },
+            .init(title: "Recruiting", icon: "briefcase") { openSection(.recruiting) },
             .init(title: "Insights", icon: "chart.line.uptrend.xyaxis") { openSection(.insights) },
             .init(title: "Ask Focus", icon: "bubble.left.and.text.bubble.right") { openSection(.ask) },
             .init(title: "Reading List", icon: "book", badge: readerInbox > 0 ? "\(readerInbox)" : nil) {

@@ -1,5 +1,7 @@
+import CloudKit
 import Foundation
 import FocusCore
+import PDFKit
 import Security
 
 struct ReaderPage {
@@ -33,11 +35,14 @@ final class ReaderStore: ObservableObject {
     }
     @Published private(set) var importing = false
     @Published private(set) var fetching: Set<UUID> = []
+    @Published private(set) var cloudSyncing = false
 
     private let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Focus/reading", isDirectory: true)
     private var libraryURL: URL { dir.appendingPathComponent("library.json") }
     private var articlesDir: URL { dir.appendingPathComponent("articles", isDirectory: true) }
+    private var pdfsDir: URL { dir.appendingPathComponent("pdfs", isDirectory: true) }
+    private static let cloudTokenKey = "readerCloudChangeToken"
     private var fetchQueue: [UUID] = []
     private var fetchRunning = false
     private var refreshingImports = false
@@ -50,14 +55,17 @@ final class ReaderStore: ObservableObject {
             items = decoded
         }
         // 11/7: the Readwise import marked items as having text before writing it.
-        for i in items.indices where items[i].hasContent
-            && !FileManager.default.fileExists(atPath: articleURL(items[i].id).path) {
-            items[i].hasContent = false
+        for i in items.indices where items[i].hasContent {
+            let fileExists = (items[i].isPDF == true)
+                ? FileManager.default.fileExists(atPath: pdfURL(items[i].id).path)
+                : FileManager.default.fileExists(atPath: articleURL(items[i].id).path)
+            if !fileExists { items[i].hasContent = false }
         }
         migrateOldSaves()
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 20_000_000_000)
             self?.refreshImportedArticles()
+            await self?.syncCloud()
         }
     }
 
@@ -125,7 +133,9 @@ final class ReaderStore: ObservableObject {
     func delete(_ id: UUID) {
         items.removeAll { $0.id == id }
         try? FileManager.default.removeItem(at: articleURL(id))
+        try? FileManager.default.removeItem(at: pdfURL(id))
         persist()
+        Task { try? await ReadingListCloud.delete(id: id) }
     }
 
     func remove(url: String) {
@@ -161,14 +171,127 @@ final class ReaderStore: ObservableObject {
     private func update(_ id: UUID, _ change: (inout ReadingItem) -> Void) {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
         change(&items[i])
+        items[i].updatedAt = Date()
+        let updatedItem = items[i]
         persist()
+        pushToCloud(updatedItem)
     }
 
-    // MARK: Article content
+    // MARK: Article & PDF content
 
     func articleURL(_ id: UUID) -> URL { articlesDir.appendingPathComponent("\(id.uuidString).html") }
+    func pdfURL(_ id: UUID) -> URL { pdfsDir.appendingPathComponent("\(id.uuidString).pdf") }
 
     func articleHTML(_ id: UUID) -> String? { try? String(contentsOf: articleURL(id), encoding: .utf8) }
+    func hasPDF(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: pdfURL(id).path) }
+
+    /// Imports a local PDF file (e.g. a research paper or lecture notes) into the Reading List.
+    @discardableResult
+    func importPDF(from sourceURL: URL) -> UUID? {
+        let accessed = sourceURL.startAccessingSecurityScopedResource()
+        defer { if accessed { sourceURL.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: sourceURL), !data.isEmpty else { return nil }
+        let doc = PDFDocument(data: data)
+        let titleAttr = (doc?.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = (titleAttr?.isEmpty == false ? titleAttr! : sourceURL.deletingPathExtension().lastPathComponent)
+        let author = (doc?.documentAttributes?[PDFDocumentAttribute.authorAttribute] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let pages = doc?.pageCount ?? 0
+        let id = UUID()
+        try? FileManager.default.createDirectory(at: pdfsDir, withIntermediateDirectories: true)
+        guard (try? data.write(to: pdfURL(id), options: .atomic)) != nil else { return nil }
+
+        let item = ReadingItem(
+            id: id,
+            url: sourceURL.absoluteString,
+            title: title,
+            author: author?.isEmpty == false ? author : nil,
+            siteName: "PDF" + (pages > 0 ? " · \(pages)p" : ""),
+            savedAt: Date(),
+            location: .inbox,
+            tags: ["pdf"],
+            wordCount: pages > 0 ? pages * 450 : nil,
+            hasContent: true,
+            source: "pdf",
+            isPDF: true,
+            updatedAt: Date()
+        )
+        items.insert(item, at: 0)
+        persist()
+        pushToCloud(item)
+        return id
+    }
+
+    // MARK: iCloud Sync (ReadingListCloud)
+
+    private func pushToCloud(_ item: ReadingItem) {
+        let fileURL: URL? = item.hasContent ? ((item.isPDF == true) ? pdfURL(item.id) : articleURL(item.id)) : nil
+        Task.detached(priority: .utility) {
+            try? await ReadingListCloud.save(item, contentFileURL: fileURL)
+        }
+    }
+
+    func syncCloud() async {
+        guard !cloudSyncing else { return }
+        cloudSyncing = true
+        defer { cloudSyncing = false }
+        let savedToken: CKServerChangeToken? = UserDefaults.standard.data(forKey: Self.cloudTokenKey).flatMap {
+            try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0)
+        }
+        do {
+            let (upserts, deletedIDs, newToken) = try await ReadingListCloud.changes(since: savedToken)
+            var changed = false
+            for id in deletedIDs {
+                if items.contains(where: { $0.id == id }) {
+                    items.removeAll { $0.id == id }
+                    try? FileManager.default.removeItem(at: articleURL(id))
+                    try? FileManager.default.removeItem(at: pdfURL(id))
+                    changed = true
+                }
+            }
+            for payload in upserts {
+                let remote = payload.item
+                if let data = payload.contentData {
+                    if payload.isPDF {
+                        try? FileManager.default.createDirectory(at: pdfsDir, withIntermediateDirectories: true)
+                        try? data.write(to: pdfURL(remote.id), options: .atomic)
+                    } else {
+                        try? FileManager.default.createDirectory(at: articlesDir, withIntermediateDirectories: true)
+                        try? data.write(to: articleURL(remote.id), options: .atomic)
+                    }
+                }
+                if let idx = items.firstIndex(where: { $0.id == remote.id }) {
+                    let localDate = items[idx].updatedAt ?? items[idx].savedAt
+                    let remoteDate = remote.updatedAt ?? remote.savedAt
+                    if remoteDate >= localDate {
+                        // Merge highlights additively so highlights from Mac & iOS never clobber each other
+                        let existingIDs = Set(remote.highlights.map(\.id))
+                        var merged = remote
+                        for h in items[idx].highlights where !existingIDs.contains(h.id) {
+                            merged.highlights.append(h)
+                        }
+                        merged.progress = max(merged.progress, items[idx].progress)
+                        items[idx] = merged
+                        changed = true
+                    }
+                } else {
+                    items.append(remote)
+                    changed = true
+                }
+            }
+            if let newToken, let data = try? NSKeyedArchiver.archivedData(withRootObject: newToken, requiringSecureCoding: true) {
+                UserDefaults.standard.set(data, forKey: Self.cloudTokenKey)
+            }
+            if changed { persist() }
+            // On first sync (no previous token), push local items up so iPhone/iPad gets the existing library
+            if savedToken == nil {
+                for item in items.prefix(60) { pushToCloud(item) }
+            }
+        } catch {
+            // Silently ignore offline/CloudKit errors; retries on next activation
+        }
+    }
 
     /// Fetches the page again even when there's text already; the old text stays until the new one is in.
     func refetch(_ id: UUID) {
@@ -234,10 +357,54 @@ final class ReaderStore: ObservableObject {
     }
 
     private func fetchArticle(_ id: UUID, url: URL) async -> String? {
+        // Smart arXiv handling: try clean LaTeX HTML from ar5iv first, fall back to storing the real PDF.
+        if let arxivID = ReadingURL.arxivID(url.absoluteString) {
+            if let ar5iv = ReadingURL.ar5ivURL(arxivID: arxivID),
+               case .success(let article) = await download(ar5iv) {
+                storeArticle(id, article: article)
+                update(id) { item in
+                    item.siteName = "arXiv · \(arxivID)"
+                    if !item.tags.contains("arxiv") { item.tags.append("arxiv") }
+                }
+                return nil
+            }
+            if let pdfURL = ReadingURL.arxivPDFURL(arxivID: arxivID),
+               await downloadPDF(id, from: pdfURL, siteLabel: "arXiv PDF · \(arxivID)") {
+                return nil
+            }
+        }
+        if url.pathExtension.lowercased() == "pdf" {
+            if await downloadPDF(id, from: url, siteLabel: url.host ?? "PDF") { return nil }
+        }
         switch await download(url) {
         case .success(let article): storeArticle(id, article: article); return nil
         case .failure(let error): return error.message
         }
+    }
+
+    private func downloadPDF(_ id: UUID, from url: URL, siteLabel: String) async -> Bool {
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 30
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let code = (resp as? HTTPURLResponse)?.statusCode, (200..<300).contains(code),
+              data.starts(with: Data("%PDF".utf8)) else { return false }
+        try? FileManager.default.createDirectory(at: pdfsDir, withIntermediateDirectories: true)
+        guard (try? data.write(to: pdfURL(id), options: .atomic)) != nil else { return false }
+        let doc = PDFDocument(data: data)
+        let pages = doc?.pageCount ?? 0
+        let pdfTitle = (doc?.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        update(id) { item in
+            item.isPDF = true
+            item.hasContent = true
+            item.contentError = nil
+            item.siteName = siteLabel + (pages > 0 ? " · \(pages)p" : "")
+            if pages > 0 { item.wordCount = pages * 450 }
+            if let pdfTitle, !pdfTitle.isEmpty, (item.title.isEmpty || item.title == item.url || item.title == item.host) {
+                item.title = pdfTitle
+            }
+        }
+        return true
     }
 
     private struct FetchError: Error { var message: String }

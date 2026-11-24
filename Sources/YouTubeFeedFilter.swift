@@ -23,6 +23,7 @@ actor YouTubeFeedFilter {
         .appendingPathComponent("Focus/youtube", isDirectory: true)
     private var verdicts: [String: Entry] = [:]
     private var rules: [String: Bool] = [:]
+    private var profile: YouTubeTasteProfile?
     private var loaded = false
     private var dirty = false
     private var working: Set<String> = []
@@ -47,6 +48,16 @@ actor YouTubeFeedFilter {
         let decoder = JSONDecoder()
         if let d = try? Data(contentsOf: verdictsURL), let v = try? decoder.decode([String: Entry].self, from: d) { verdicts = v }
         if let d = try? Data(contentsOf: rulesURL), let r = try? decoder.decode([String: Bool].self, from: d) { rules = r }
+        profile = YouTubeFilterCompiler.loadProfile()
+    }
+
+    func reloadProfile() {
+        load()
+        profile = YouTubeFilterCompiler.loadProfile()
+        // Invalidate cached AI verdicts so the newly compiled taste rubric re-evaluates them.
+        verdicts = verdicts.filter { $0.value.verdict.source == .you }
+        dirty = true
+        save()
     }
 
     private func save() {
@@ -110,7 +121,7 @@ actor YouTubeFeedFilter {
         for v in videos.prefix(60) where out[v.id] == nil {
             if let mine = verdicts[v.id], mine.verdict.source == .you {
                 out[v.id] = mine.verdict
-            } else if let quick = YouTubeFeed.quick(v, rules: rules) {
+            } else if let quick = YouTubeFeed.quick(v, rules: rules, profile: profile) {
                 out[v.id] = quick
             } else if let cached = verdicts[v.id], fresh(cached) {
                 out[v.id] = cached.verdict
@@ -204,7 +215,7 @@ actor YouTubeFeedFilter {
 
     private func runCloud(_ batch: [YouTubeFeed.Video], client: XAIClient) async -> [YouTubeFeed.Verdict?]? {
         let model = XAIClient.Model.fast
-        let system = YouTubeFeed.cloudSystem, text = YouTubeFeed.cloudPrompt(batch)
+        let system = YouTubeFeed.cloudSystem(profile: profile), text = YouTubeFeed.cloudPrompt(batch)
         let maxOut = 200 + 25 * batch.count
         let estimate = XAIClient.estimateUSD(model: model, text: system + text, images: 0, maxOutputTokens: maxOut)
         do {

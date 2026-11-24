@@ -103,6 +103,7 @@ struct WeekPage: View {
     @ObservedObject var settings: AppSettings
     var prep: PrepStore? = nil
     var openPrep: (() -> Void)? = nil
+    var openCourse: ((String) -> Void)? = nil
     let onSelectDay: (Date) -> Void
 
     @StateObject private var model = WeekStoryModel()
@@ -338,14 +339,25 @@ struct WeekPage: View {
                 .font(.system(size: 11, weight: .medium)).foregroundStyle(Color.secondaryText)
             }
             ForEach(rows) { row in
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Circle().fill(CategoryGroup.shade(of: row.category)).frame(width: 8, height: 8)
-                    Text(row.code).font(.system(size: 14, weight: .semibold)).frame(width: 96, alignment: .leading)
-                    Text(durationText(minutes: row.minutes)).font(.system(size: 14)).monospacedDigit()
-                        .frame(width: 70, alignment: .leading)
-                    Text(how(row)).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                Button { openCourse?(row.code) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Circle().fill(CategoryGroup.shade(of: row.category)).frame(width: 8, height: 8)
+                        Text(row.code).font(.system(size: 14, weight: .semibold)).frame(width: 96, alignment: .leading)
+                        Text(durationText(minutes: row.minutes)).font(.system(size: 14)).monospacedDigit()
+                            .frame(width: 70, alignment: .leading)
+                        Text(how(row)).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if openCourse != nil {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .padding(.vertical, 3)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plainHit)
+                .disabled(openCourse == nil)
             }
             if !quiet.isEmpty {
                 Divider()
@@ -444,6 +456,14 @@ struct WeekPage: View {
                             Circle().fill(color).frame(width: 8, height: 8)
                             Text(exam.name.prefix(1).uppercased() + exam.name.dropFirst()).font(.system(size: 14, weight: .semibold))
                             Text(exam.course.code).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                            if let openCourse {
+                                Button { openCourse(exam.course.code) } label: {
+                                    Text("Open course →")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                                .buttonStyle(.plainHit)
+                            }
                         }
                         Text(exam.timeConfirmed
                              ? exam.date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute())

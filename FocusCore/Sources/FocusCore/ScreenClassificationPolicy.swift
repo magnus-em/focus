@@ -11,176 +11,204 @@ public enum ScreenClassificationPolicy {
         public var uncertain: Bool
     }
 
-    public static func evaluate(category: String?, app: String, title: String, text: String,
-                                source: Source = .model) -> Decision {
-        if isEmptyAssistantScreen(app: app, title: title, text: text) {
-            return Decision(category: nil, reason: "A new or empty chat does not show the task", uncertain: true)
+    public struct EvalInput: Sendable {
+        public var category: String?
+        public var app: String
+        public var title: String
+        public var text: String
+        public var source: Source
+
+        public init(category: String?, app: String, title: String, text: String, source: Source = .model) {
+            self.category = category; self.app = app; self.title = title; self.text = text; self.source = source
         }
-        if isFocusProjectWork(title: title, text: text) {
-            return Decision(category: "Admin", reason: "Your rule: work on the Focus project is Admin", uncertain: false)
-        }
-        // 10/16: a LeetCode problem about order prices was called Math, twice, while SWE ran.
-        if isLeetCodePractice(title: title) {
-            return Decision(category: FocusCategories.leetCode, reason: "LeetCode or NeetCode interview practice", uncertain: false)
-        }
-        if isCodingPractice(title: title) {
-            return Decision(category: "SWE", reason: "A coding practice site", uncertain: false)
-        }
-        // 10/16: an Apple Journal entry about a math midterm was called Math for 12 minutes.
-        if isJournalApp(app: app) {
-            return Decision(category: "Journaling", reason: "A journal app", uncertain: false)
-        }
-        // 10/14: New Tab and Focus's own block page were labeled Admin and drew cards.
-        if isPlaceholderPage(app: app, title: title) || isSignInForm(app: app, title: title, text: text) {
-            return Decision(category: nil, reason: "An empty tab or block page does not show the task", uncertain: true)
-        }
-        // 10/21: the YouTube home feed was AI because its recommendations listed deep-learning videos.
-        if isYouTubeHome(title: title) {
-            return Decision(category: "Leisure", reason: "The YouTube home feed", uncertain: false)
-        }
-        // 10/21: the model repeatedly called 3Blue1Brown's "Attention in transformers ·
-        // Deep Learning Chapter 6" video Leisure, even with the attention equation visible.
-        // 11/3: the X home feed was AI in four snapshots because posts in it named ML terms.
-        // 11/6: a Tesla FSD video was AI because the recommendations beside it listed "building makemore".
-        // 11/17: claude.ai's billing settings in a tab still titled "New session - Claude" were AI for 2 min
-        // from the sidebar ("Metalearning" project, "CS 7770 final project ideas"); auto-switched Admin → AI, undone.
-        if !isSocialFeed(title: title),
-           supportsMLStudy(title: title, text: isVideo(title: title) || isGenericAssistantWindow(app: app, title: title) ? "" : text) {
-            return Decision(category: "AI", reason: "Visible ML/deep-learning study or research material", uncertain: false)
-        }
-        if category == "Reading", isVideo(title: title) {
-            return Decision(category: nil, reason: "Reading means reading; a video needs a fresh label", uncertain: true)
-        }
-        if category == "Reading", let alternative = readingAlternative(title: title) {
-            return source == .model
+    }
+
+    public enum RuleStage: String, Sendable {
+        case hardInvariant, readingGuard, modelGuard, categoryEvidence
+    }
+
+    public struct Rule: Sendable {
+        public var id: String
+        public var stage: RuleStage
+        public var apply: @Sendable (EvalInput) -> Decision?
+    }
+
+    public static let rules: [Rule] = [
+        // Stage 1: Hard invariants (independent of model/learned/held source)
+        Rule(id: "empty-assistant", stage: .hardInvariant) { i in
+            isEmptyAssistantScreen(app: i.app, title: i.title, text: i.text)
+                ? Decision(category: nil, reason: "A new or empty chat does not show the task", uncertain: true) : nil
+        },
+        Rule(id: "focus-project-admin", stage: .hardInvariant) { i in
+            isFocusProjectWork(title: i.title, text: i.text)
+                ? Decision(category: "Admin", reason: "Your rule: work on the Focus project is Admin", uncertain: false) : nil
+        },
+        Rule(id: "leetcode-practice", stage: .hardInvariant) { i in
+            isLeetCodePractice(title: i.title)
+                ? Decision(category: FocusCategories.leetCode, reason: "LeetCode or NeetCode interview practice", uncertain: false) : nil
+        },
+        Rule(id: "coding-practice", stage: .hardInvariant) { i in
+            isCodingPractice(title: i.title)
+                ? Decision(category: "SWE", reason: "A coding practice site", uncertain: false) : nil
+        },
+        Rule(id: "journal-app", stage: .hardInvariant) { i in
+            isJournalApp(app: i.app)
+                ? Decision(category: "Journaling", reason: "A journal app", uncertain: false) : nil
+        },
+        Rule(id: "placeholder-or-signin", stage: .hardInvariant) { i in
+            (isPlaceholderPage(app: i.app, title: i.title) || isSignInForm(app: i.app, title: i.title, text: i.text))
+                ? Decision(category: nil, reason: "An empty tab or block page does not show the task", uncertain: true) : nil
+        },
+        Rule(id: "youtube-home", stage: .hardInvariant) { i in
+            isYouTubeHome(title: i.title)
+                ? Decision(category: "Leisure", reason: "The YouTube home feed", uncertain: false) : nil
+        },
+        Rule(id: "visible-ml-study", stage: .hardInvariant) { i in
+            guard !isSocialFeed(title: i.title) else { return nil }
+            let body = (isVideo(title: i.title) || isGenericAssistantWindow(app: i.app, title: i.title)) ? "" : i.text
+            return supportsMLStudy(title: i.title, text: body)
+                ? Decision(category: "AI", reason: "Visible ML/deep-learning study or research material", uncertain: false) : nil
+        },
+
+        // Stage 2: Reading guards (apply to any source)
+        Rule(id: "reading-not-video", stage: .readingGuard) { i in
+            (i.category == "Reading" && isVideo(title: i.title))
+                ? Decision(category: nil, reason: "Reading means reading; a video needs a fresh label", uncertain: true) : nil
+        },
+        Rule(id: "reading-alternative", stage: .readingGuard) { i in
+            guard i.category == "Reading", let alternative = readingAlternative(title: i.title) else { return nil }
+            return i.source == .model
                 ? Decision(category: alternative, reason: "Reading is educational long-form material; this shows browsing or an errand", uncertain: false)
                 : Decision(category: nil, reason: "Earlier Reading label conflicts with the visible browsing or errand; needs a fresh label", uncertain: true)
-        }
-        if source == .model {
-            // 10/14: the model called Threads and Instagram feeds Admin and Reading.
-            if isSocialFeed(title: title), category != nil, category != "Leisure" {
-                return Decision(category: "Leisure", reason: "A social media feed", uncertain: false)
-            }
-            // 10/23: OpenAI's "Dreaming: Better memory for a more helpful ChatGPT" post was Admin mid-LeetCode.
-            if category == "Admin", browsers.contains(normalized(app)), assistantBrands.contains(where: normalized(title).contains),
-               !["billing", "account", "settings", "invoice", "api key", "usage"].contains(where: normalized(title).contains) {
-                return Decision(category: nil, reason: "A page about an AI assistant is not an errand or Focus-project work", uncertain: true)
-            }
-            // 10/14: YouTube clips (SNL, tech interviews) were called Admin.
-            if category == "Admin", isVideo(title: title) {
-                return Decision(category: "Leisure", reason: "A video is not an errand", uncertain: false)
-            }
-            // 10/26: Amazon speaker searches and a ChatGPT chat comparing JBL speakers were
-            // Admin and drew two cards over Leisure; both kept. Shopping is Leisure, orders and returns stay errands.
-            if category == "Admin", isShopping(title: title, text: text) {
-                return Decision(category: "Leisure", reason: "Shopping is Leisure, not an errand", uncertain: false)
-            }
-            // 11/15: an Anduril "Submit Availability" form and its ModernLoop status page ("scheduling your
-            // next interview") were Recruiting and auto-switched Admin to Recruiting; undone, kept Admin.
-            if category == "Recruiting", !isMailThread(app: app, title: title), showsInterviewScheduling(title: title, text: text) {
-                return Decision(category: "Admin", reason: "Scheduling an interview is an errand", uncertain: false)
-            }
-            // 10/17: Amazon.jobs sign-up, a résumé upload in a job-application agent and a chat
-            // about which internships to apply to were called Admin while Recruiting ran.
-            if category == "Admin" || category == "SWE", showsJobApplication(title: title, text: category == "Admin" ? text : "") {
-                return Decision(category: "Recruiting", reason: "A job or internship application", uncertain: false)
-            }
-            // 10/14: a Desktop folder list with course folders was called SWE.
-            if normalized(app) == "finder" {
-                return Decision(category: nil, reason: "A Finder folder lists files; it does not show the task", uncertain: true)
-            }
-            // 10/18: a Reminders list was Recruiting because its sidebar has lists named Recruiting and Networking.
-            if normalized(app) == "reminders" {
-                return Decision(category: nil, reason: "A to-do list names tasks; it does not show which one you're doing", uncertain: true)
-            }
-            // 10/19: a glance at Calendar and a Zoom window ("Upgrade to Zoom Pro") were Admin and drew two cards mid-AI.
-            if normalized(app) == "calendar" {
-                return Decision(category: nil, reason: "A calendar shows plans; it does not show what you're doing", uncertain: true)
-            }
-            if isVideoCall(app: app) {
-                return Decision(category: nil, reason: "A call window does not show what the call is about", uncertain: true)
-            }
-            // 10/27: viewing a friend's screen over Screen Sharing, and glances at Activity Monitor and
-            // System Settings → Displays, were Admin and drew five cards mid-AI and with nothing running; none taken.
-            // 10/30: Find My's map (place names, distances) was Math in two cards and Leisure in two more.
-            if ["screen sharing", "activity monitor", "system settings", "system preferences", "find my"].contains(normalized(app)) {
+        },
+
+        // Stage 3: Model-only guards
+        Rule(id: "model-social-feed", stage: .modelGuard) { i in
+            (i.source == .model && isSocialFeed(title: i.title) && i.category != nil && i.category != "Leisure")
+                ? Decision(category: "Leisure", reason: "A social media feed", uncertain: false) : nil
+        },
+        Rule(id: "model-assistant-blog", stage: .modelGuard) { i in
+            guard i.source == .model, i.category == "Admin", browsers.contains(normalized(i.app)),
+                  assistantBrands.contains(where: normalized(i.title).contains),
+                  !["billing", "account", "settings", "invoice", "api key", "usage"].contains(where: normalized(i.title).contains) else { return nil }
+            return Decision(category: nil, reason: "A page about an AI assistant is not an errand or Focus-project work", uncertain: true)
+        },
+        Rule(id: "model-video-not-admin", stage: .modelGuard) { i in
+            (i.source == .model && i.category == "Admin" && isVideo(title: i.title))
+                ? Decision(category: "Leisure", reason: "A video is not an errand", uncertain: false) : nil
+        },
+        Rule(id: "model-shopping-leisure", stage: .modelGuard) { i in
+            (i.source == .model && i.category == "Admin" && isShopping(title: i.title, text: i.text))
+                ? Decision(category: "Leisure", reason: "Shopping is Leisure, not an errand", uncertain: false) : nil
+        },
+        Rule(id: "model-interview-scheduling", stage: .modelGuard) { i in
+            (i.source == .model && i.category == "Recruiting" && !isMailThread(app: i.app, title: i.title) && showsInterviewScheduling(title: i.title, text: i.text))
+                ? Decision(category: "Admin", reason: "Scheduling an interview is an errand", uncertain: false) : nil
+        },
+        Rule(id: "model-job-application", stage: .modelGuard) { i in
+            guard i.source == .model, i.category == "Admin" || i.category == "SWE",
+                  showsJobApplication(title: i.title, text: i.category == "Admin" ? i.text : "") else { return nil }
+            return Decision(category: "Recruiting", reason: "A job or internship application", uncertain: false)
+        },
+        Rule(id: "model-no-task-apps", stage: .modelGuard) { i in
+            guard i.source == .model else { return nil }
+            let app = normalized(i.app)
+            if app == "finder" { return Decision(category: nil, reason: "A Finder folder lists files; it does not show the task", uncertain: true) }
+            if app == "reminders" { return Decision(category: nil, reason: "A to-do list names tasks; it does not show which one you're doing", uncertain: true) }
+            if app == "calendar" { return Decision(category: nil, reason: "A calendar shows plans; it does not show what you're doing", uncertain: true) }
+            if isVideoCall(app: i.app) { return Decision(category: nil, reason: "A call window does not show what the call is about", uncertain: true) }
+            if ["screen sharing", "activity monitor", "system settings", "system preferences", "find my"].contains(app) {
                 return Decision(category: nil, reason: "Someone else's screen or a system utility does not show your task", uncertain: true)
             }
-            // 10/27: Google Slides for an ML paper presentation was SWE ("editing a presentation") in three cards, all kept.
-            if category == "SWE", isSlideEditor(app: app, title: title) {
-                return Decision(category: nil, reason: "Editing slides is not coding", uncertain: true)
-            }
-            // 11/23: on a flight, reading a Hacker News link ("Programming in the Machine Code Space", a research
-            // write-up on LLMs reading binaries) was SWE and auto-switched Leisure → SWE (undone, kept Leisure);
-            // a New York Times Events talk on YouTube in between was SWE too, its summary copied from the article.
-            if category == "SWE", browsers.contains(normalized(app)),
-               isVideo(title: title) ? !showsProgrammingSubject(title) : showsResearchWriteup(title: title, text: text) {
-                return Decision(category: nil, reason: "Reading or watching something about programming is not coding", uncertain: true)
-            }
-            // 10/22: VS Code with no folder open, then a review of in-context-learning papers
-            // (von_oswald_review.md beside paper PDFs), was SWE: "Code editor interface visible."
-            if category == "SWE", isCodeEditor(app: app), !editsSourceFile(title: title) {
-                return Decision(category: nil, reason: "A code editor without a source file open does not show coding", uncertain: true)
-            }
-            // 11/6: a German placement test on Lingco was Math for 9 min ("a test title and instructions")
-            // while HW ran, and a Yale Mail thread about placement exams was Math from "Math (Calculus)" in a list.
-            if category == "Math", isLanguageCourse(title: title), !showsMathWork(text) {
-                return Decision(category: nil, reason: "A language course or test is not math", uncertain: true)
-            }
-            if let category, !["Admin", "Recruiting", "Leisure", "Social"].contains(category), isMailThread(app: app, title: title) {
-                return Decision(category: nil, reason: "An email mentioning a subject is not work on it", uncertain: true)
-            }
-            // 11/9: a ChatGPT chat about manic episodes was Math in a card over SWE; the model's reason
-            // ("Discrete Math Midterm for CPSC 3231.") was a Calendar glance's summary from the recent-task context.
-            if category == "Math", isAssistantApp(app), !showsMathSubject(title: title, text: text) {
-                return Decision(category: nil, reason: "A chat with no math in it is not math", uncertain: true)
-            }
-            // 11/17: Yale's Title IX training (Workday, a Storyline player) was Math for 3 min, its summary
-            // borrowed from a course-search page seen just before; auto-switched Leisure → Math, undone.
-            if category == "Math", browsers.contains(normalized(app)), !normalized(title).contains(".pdf"),
-               !showsMathSubject(title: title, text: text) {
-                return Decision(category: nil, reason: "A web page with no math on it is not math", uncertain: true)
-            }
-            // 10/30: a Quanta biology article ("See Inside Cells Like Never Before") was Math from the
-            // site's Mathematics nav link; popular-science magazines are reading, never coursework.
-            if category == "Math", showsMaterialCuriosity(title: title, text: text) || isScienceMagazine(title: title) {
-                return supportsEducationalReading(title: title, text: text)
-                    ? Decision(category: "Reading", reason: "An educational explainer, without mathematics or coursework", uncertain: false)
-                    : Decision(category: nil, reason: "Curiosity alone does not establish coursework or educational long-form reading", uncertain: true)
-            }
-        }
-        guard let category else {
-            return Decision(category: nil, reason: "Not enough evidence to identify the task", uncertain: true)
-        }
-        // 10/18: a Google search "diff between a compiler and an assembler" during an
-        // assembly pset was called Recruiting ("a common task in the recruiting category").
-        if category == "Recruiting", source == .model, !supportsRecruiting(title: title, text: text) {
-            return Decision(category: nil, reason: "Recruiting needs something about jobs, applications or recruiters on screen", uncertain: true)
-        }
-        // 11/14: a ChatGPT chat quizzing the user on an IPC video (shared memory, system calls) was
-        // LeetCode for 10 min and auto-switched SWE to LeetCode (undone); the reason just copied the title.
-        if category == FocusCategories.leetCode, source == .model, isAssistantApp(app), !showsCodingProblem(title: title, text: text) {
-            return Decision(category: nil, reason: "LeetCode in a chat needs a coding problem, algorithm or data structure on screen", uncertain: true)
-        }
-        if category == "Reading" {
-            // 10/19: "nature machine intelligence - Google Search" was Reading.
-            if isSearchResults(title: title) {
+            return nil
+        },
+        Rule(id: "model-swe-slides", stage: .modelGuard) { i in
+            (i.source == .model && i.category == "SWE" && isSlideEditor(app: i.app, title: i.title))
+                ? Decision(category: nil, reason: "Editing slides is not coding", uncertain: true) : nil
+        },
+        Rule(id: "model-swe-reading-about-programming", stage: .modelGuard) { i in
+            guard i.source == .model, i.category == "SWE", browsers.contains(normalized(i.app)),
+                  isVideo(title: i.title) ? !showsProgrammingSubject(i.title) : showsResearchWriteup(title: i.title, text: i.text) else { return nil }
+            return Decision(category: nil, reason: "Reading or watching something about programming is not coding", uncertain: true)
+        },
+        Rule(id: "model-swe-editor-source-file", stage: .modelGuard) { i in
+            (i.source == .model && i.category == "SWE" && isCodeEditor(app: i.app) && !editsSourceFile(title: i.title))
+                ? Decision(category: nil, reason: "A code editor without a source file open does not show coding", uncertain: true) : nil
+        },
+        Rule(id: "model-math-language-course", stage: .modelGuard) { i in
+            (i.source == .model && i.category == "Math" && isLanguageCourse(title: i.title) && !showsMathWork(i.text))
+                ? Decision(category: nil, reason: "A language course or test is not math", uncertain: true) : nil
+        },
+        Rule(id: "model-mail-not-study", stage: .modelGuard) { i in
+            guard i.source == .model, let c = i.category, !["Admin", "Recruiting", "Leisure", "Social"].contains(c),
+                  isMailThread(app: i.app, title: i.title) else { return nil }
+            return Decision(category: nil, reason: "An email mentioning a subject is not work on it", uncertain: true)
+        },
+        Rule(id: "model-math-chat-evidence", stage: .modelGuard) { i in
+            (i.source == .model && i.category == "Math" && isAssistantApp(i.app) && !showsMathSubject(title: i.title, text: i.text))
+                ? Decision(category: nil, reason: "A chat with no math in it is not math", uncertain: true) : nil
+        },
+        Rule(id: "model-math-web-evidence", stage: .modelGuard) { i in
+            (i.source == .model && i.category == "Math" && browsers.contains(normalized(i.app))
+             && !normalized(i.title).contains(".pdf") && !showsMathSubject(title: i.title, text: i.text))
+                ? Decision(category: nil, reason: "A web page with no math on it is not math", uncertain: true) : nil
+        },
+        Rule(id: "model-math-science-magazine", stage: .modelGuard) { i in
+            guard i.source == .model, i.category == "Math",
+                  showsMaterialCuriosity(title: i.title, text: i.text) || isScienceMagazine(title: i.title) else { return nil }
+            return supportsEducationalReading(title: i.title, text: i.text)
+                ? Decision(category: "Reading", reason: "An educational explainer, without mathematics or coursework", uncertain: false)
+                : Decision(category: nil, reason: "Curiosity alone does not establish coursework or educational long-form reading", uncertain: true)
+        },
+
+        // Stage 4: Category evidence validators
+        Rule(id: "nil-category", stage: .categoryEvidence) { i in
+            i.category == nil ? Decision(category: nil, reason: "Not enough evidence to identify the task", uncertain: true) : nil
+        },
+        Rule(id: "recruiting-evidence", stage: .categoryEvidence) { i in
+            (i.category == "Recruiting" && i.source == .model && !supportsRecruiting(title: i.title, text: i.text))
+                ? Decision(category: nil, reason: "Recruiting needs something about jobs, applications or recruiters on screen", uncertain: true) : nil
+        },
+        Rule(id: "leetcode-chat-evidence", stage: .categoryEvidence) { i in
+            (i.category == FocusCategories.leetCode && i.source == .model && isAssistantApp(i.app) && !showsCodingProblem(title: i.title, text: i.text))
+                ? Decision(category: nil, reason: "LeetCode in a chat needs a coding problem, algorithm or data structure on screen", uncertain: true) : nil
+        },
+        Rule(id: "reading-search-or-evidence", stage: .categoryEvidence) { i in
+            guard i.category == "Reading" else { return nil }
+            if isSearchResults(title: i.title) {
                 return Decision(category: nil, reason: "Search results are not long-form reading", uncertain: true)
             }
-            if source == .model && !supportsEducationalReading(title: title, text: text) {
+            if i.source == .model && !supportsEducationalReading(title: i.title, text: i.text) {
                 return Decision(category: nil, reason: "Not enough evidence of an educational article, book, paper or substantial explainer", uncertain: true)
             }
+            return nil
+        },
+        Rule(id: "ai-ml-evidence", stage: .categoryEvidence) { i in
+            guard i.category == "AI" else { return nil }
+            guard supportsMLStudy(title: i.title, text: i.text) else {
+                let prefix = i.source == .learned ? "Earlier AI label needs fresh evidence. " : ""
+                return Decision(category: nil,
+                                reason: prefix + "AI means studying or researching ML/deep learning; an assistant or model integration alone is not evidence",
+                                uncertain: true)
+            }
+            return Decision(category: "AI", reason: "Visible ML/deep-learning study or research material", uncertain: false)
+        },
+    ]
+
+    public static func evaluateWithTrace(category: String?, app: String, title: String, text: String,
+                                         source: Source = .model) -> (decision: Decision, ruleID: String?) {
+        let input = EvalInput(category: category, app: app, title: title, text: text, source: source)
+        for rule in rules {
+            if let decision = rule.apply(input) {
+                return (decision, rule.id)
+            }
         }
-        guard category == "AI" else {
-            return Decision(category: category, reason: "", uncertain: false)
-        }
-        guard supportsMLStudy(title: title, text: text) else {
-            let prefix = source == .learned ? "Earlier AI label needs fresh evidence. " : ""
-            return Decision(category: nil,
-                            reason: prefix + "AI means studying or researching ML/deep learning; an assistant or model integration alone is not evidence",
-                            uncertain: true)
-        }
-        return Decision(category: category, reason: "Visible ML/deep-learning study or research material", uncertain: false)
+        return (Decision(category: category, reason: "", uncertain: false), nil)
+    }
+
+    public static func evaluate(category: String?, app: String, title: String, text: String,
+                                source: Source = .model) -> Decision {
+        evaluateWithTrace(category: category, app: app, title: title, text: text, source: source).decision
     }
 
     private static func isEmptyAssistantScreen(app: String, title: String, text: String) -> Bool {

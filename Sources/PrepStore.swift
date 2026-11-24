@@ -22,9 +22,12 @@ final class PrepStore: ObservableObject {
     @Published private(set) var reviewStates: [String: PrepScheduler.ReviewState] = [:]
     @Published private(set) var dueQueue: [PrepScheduler.ReviewState] = []
     @Published private(set) var dailyPlan: PrepPlanner.Plan = PrepPlanner.Plan(budgetMinutes: 90, slots: [], summary: "", trackOrder: ProblemDomain.allCases)
-    /// Ticks once a second ONLY while a stopwatch is running.
+    /// Ticks once a second ONLY while a stopwatch or mock interview is running.
     @Published private(set) var now = Date()
     @Published var pendingDebrief: CompletedStopwatch?
+    @Published var activeMock: PrepMockSession?
+    @Published var finishedMockForDebrief: PrepMockSession?
+    @Published var ideLaunchStatus: String?
     @Published var selectedBudget: Int = 90 {
         didSet {
             if selectedBudget != oldValue {
@@ -259,6 +262,7 @@ final class PrepStore: ObservableObject {
         dueQueue = PrepScheduler.dueQueue(reps: built, catalogByID: byID, now: Date())
         rebuildPlan()
         scheduleNudge()
+        publishMobileSummary()
     }
 
     private func resolveItem(for entry: ProblemEntry, meta: PrepRepMeta?) -> PrepItem? {
@@ -424,7 +428,25 @@ final class PrepStore: ObservableObject {
 
     private func updateTicker() {
         now = Date()
-        if state.running == nil {
+        if let m = activeMock, m.finishedAt == nil, m.slots.indices.contains(m.activeIndex) {
+            let slot = m.slots[m.activeIndex]
+            FocusActivityTracker.shared.set(.init(
+                category: FocusActivityTracker.category(forTrack: slot.track),
+                title: "Mock: \(slot.title)",
+                summary: "Timed mock interview (\(m.preset.rawValue))",
+                source: "in-app:prep"
+            ))
+        } else if let r = state.running {
+            FocusActivityTracker.shared.set(.init(
+                category: FocusActivityTracker.category(forTrack: r.track),
+                title: r.title ?? "Interview prep",
+                summary: "Timed \(r.track.rawValue) prep rep",
+                source: "in-app:prep"
+            ))
+        } else {
+            FocusActivityTracker.shared.clear(source: "in-app:prep")
+        }
+        if state.running == nil && (activeMock == nil || activeMock?.finishedAt != nil) {
             ticker?.invalidate()
             ticker = nil
             return
@@ -435,6 +457,110 @@ final class PrepStore: ObservableObject {
         }
         RunLoop.main.add(t, forMode: .common)
         ticker = t
+    }
+
+    // MARK: - Timed Mock Interviews, IDE Launcher & Mobile Sync
+
+    func startMock(preset: PrepMockPreset) {
+        let seed = Int(Date().timeIntervalSince1970 / 60)
+        let session = PrepMockPlanner.build(preset: preset, catalog: catalog, solvedIDs: solvedItemIDs, dueQueue: dueQueue, seed: seed)
+        guard !session.slots.isEmpty else { return }
+        activeMock = session
+        switchFocusTimerIfNeeded(to: preset.primaryTrack.timerCategory)
+        updateTicker()
+    }
+
+    func switchMockSlot(to index: Int) {
+        guard var m = activeMock else { return }
+        m.switchSlot(to: index, at: Date())
+        activeMock = m
+        if m.slots.indices.contains(index) {
+            switchFocusTimerIfNeeded(to: m.slots[index].track.timerCategory)
+        }
+        updateTicker()
+    }
+
+    func finishMock() {
+        guard var m = activeMock else { return }
+        m.finish(at: Date())
+        activeMock = nil
+        finishedMockForDebrief = m
+        updateTicker()
+    }
+
+    func cancelMock() {
+        activeMock = nil
+        updateTicker()
+    }
+
+    func commitMockDebrief(_ session: PrepMockSession, ratings: [String: (Confidence, PrepFailureMode?, String)]) {
+        let end = session.finishedAt ?? Date()
+        for slot in session.slots {
+            guard let item = byID[slot.itemID], let entry = ratings[slot.itemID] else { continue }
+            _ = logRep(item: item, rating: entry.0, seconds: max(60, slot.elapsedSeconds),
+                       usedHelp: false, failureMode: entry.1,
+                       notes: entry.2.isEmpty ? "Mock: \(session.preset.rawValue)" : entry.2,
+                       at: end)
+        }
+        finishedMockForDebrief = nil
+    }
+
+    func openStarterInIDE(for item: PrepItem) {
+        let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Code/focus-prep", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let fileURL = root.appendingPathComponent(PrepStarterGenerator.fileName(for: item))
+        if !FileManager.default.fileExists(atPath: fileURL.path) {
+            try? Data(PrepStarterGenerator.pythonStarter(for: item).utf8).write(to: fileURL, options: .atomic)
+        }
+        let preferredApps = [
+            "/Applications/Cursor.app",
+            "/Applications/Visual Studio Code.app",
+            "/Applications/Zed.app",
+        ]
+        if let appPath = preferredApps.first(where: { FileManager.default.fileExists(atPath: $0) }) {
+            let cfg = NSWorkspace.OpenConfiguration()
+            NSWorkspace.shared.open([fileURL], withApplicationAt: URL(fileURLWithPath: appPath), configuration: cfg)
+        } else {
+            NSWorkspace.shared.open(fileURL)
+        }
+        ideLaunchStatus = "Opened ~/Code/focus-prep/\(fileURL.lastPathComponent)"
+    }
+
+    func publishMobileSummary() {
+        let now = Date()
+        let weekStart = Calendar.current.date(byAdding: .day, value: -6, to: Calendar.current.startOfDay(for: now)) ?? .distantPast
+        let w = PrepAnalytics.window(reps.filter { $0.date >= weekStart })
+        var cards: [PrepMobileSummary.DueCard] = []
+        for state in dueQueue.prefix(10) {
+            guard let item = byID[state.itemID], item.hasInlinePrompt else { continue }
+            cards.append(.init(id: item.id, title: item.title, track: item.track, topic: item.topic,
+                               prompt: item.prompt, hints: item.hints, answer: item.answer, dueAt: state.nextDue))
+        }
+        if cards.count < 8 {
+            let existing = Set(cards.map(\.id))
+            let extras = (PrepCatalog.quantClassics + PrepCatalog.mlTheory + PrepCatalog.practicalSWE)
+                .filter { !existing.contains($0.id) && $0.hasInlinePrompt }
+                .prefix(8 - cards.count)
+            for item in extras {
+                cards.append(.init(id: item.id, title: item.title, track: item.track, topic: item.topic,
+                                   prompt: item.prompt, hints: item.hints, answer: item.answer, dueAt: now))
+            }
+        }
+        let summary = PrepMobileSummary(
+            updatedAt: now,
+            todayMinutes: todayPrepMinutes,
+            dailyTargetMinutes: state.config.dailyTargetMinutes,
+            weekReps: w.ratedReps,
+            readyShare: w.readyShare,
+            upcomingTitle: state.config.upcomingInterview?.title,
+            upcomingDate: state.config.upcomingInterview?.date,
+            dueCards: cards
+        )
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        if let data = try? enc.encode(summary), let str = String(data: data, encoding: .utf8) {
+            SyncedDefaults.shared.set(str, forKey: PrepMobileSummary.kvsKey)
+        }
     }
 
     // MARK: - Logging & Custom Items

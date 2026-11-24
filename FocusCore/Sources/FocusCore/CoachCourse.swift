@@ -70,33 +70,182 @@ public enum CoachCourse {
         }
     }
 
-    private static let enrollment: [(course: Course, name: String, calendarAlias: String)] = [
-        (Course("CPSC 3231", category: "SWE"), "Computer Systems",
-         #"(?:CPSC|CS) ?3231?|3231|(?:Computer )?Systems 3231|Computer Systems"#),
-        (Course("MATH 244", category: "Math"), "Discrete Math",
-         #"MATH ?2440?|Discrete Math(?:ematics)?"#),
-        (Course("CPSC 4585", category: "HW"), "Probabilistic Programming",
-         #"(?:CPSC|CS) ?4585|4585|Probabilistic Programming"#),
-        (Course("CPSC 7770", category: "AI"), "Deep Learning: General Sequence Processing",
-         #"(?:CPSC|CS) ?7770|7770|Advanced Topics in Deep Learning|Deep Learning[: ]+General Sequence Processing|General Sequence Processing"#),
+    public static let rosterKey = "courses.v1"
+
+    public struct RosterEntry: Codable, Equatable, Identifiable, Sendable {
+        public var id: UUID
+        public var code: String
+        public var name: String
+        public var category: String
+        public var aliases: [String]
+        public var semester: String
+        public var archived: Bool
+
+        public init(id: UUID = UUID(), code: String, name: String, category: String,
+                    aliases: [String] = [], semester: String = "Fall 2026", archived: Bool = false) {
+            self.id = id
+            self.code = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.category = category.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.aliases = aliases.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            self.semester = semester
+            self.archived = archived
+        }
+
+        public var course: Course { Course(code, category: category.isEmpty ? nil : category) }
+    }
+
+    public struct RosterDocument: Codable, Equatable, Sendable {
+        public var currentSemester: String
+        public var entries: [RosterEntry]
+        public var updatedAt: Date
+
+        public init(currentSemester: String = "Fall 2026", entries: [RosterEntry], updatedAt: Date = Date()) {
+            self.currentSemester = currentSemester
+            self.entries = entries
+            self.updatedAt = updatedAt
+        }
+
+        public var active: [RosterEntry] { entries.filter { !$0.archived } }
+
+        public func encoded() -> String? {
+            let e = JSONEncoder()
+            e.dateEncodingStrategy = .iso8601
+            return (try? e.encode(self)).map { String(decoding: $0, as: UTF8.self) }
+        }
+
+        public static func decode(_ s: String?) -> RosterDocument? {
+            guard let s else { return nil }
+            let d = JSONDecoder()
+            d.dateDecodingStrategy = .iso8601
+            return try? d.decode(RosterDocument.self, from: Data(s.utf8))
+        }
+    }
+
+    public static let defaultRoster: [RosterEntry] = [
+        RosterEntry(id: UUID(uuidString: "10000000-0000-4000-8000-000000003231")!,
+                    code: "CPSC 3231", name: "Computer Systems", category: "SWE",
+                    aliases: ["CPSC 323", "CS 323", "CS 3231", "3231", "Systems 3231", "Computer Systems 3231"],
+                    semester: "Fall 2026"),
+        RosterEntry(id: UUID(uuidString: "10000000-0000-4000-8000-000000000244")!,
+                    code: "MATH 244", name: "Discrete Math", category: "Math",
+                    aliases: ["MATH 2440", "Discrete Mathematics"],
+                    semester: "Fall 2026"),
+        RosterEntry(id: UUID(uuidString: "10000000-0000-4000-8000-000000004585")!,
+                    code: "CPSC 4585", name: "Probabilistic Programming", category: "HW",
+                    aliases: ["CS 4585", "4585"],
+                    semester: "Fall 2026"),
+        RosterEntry(id: UUID(uuidString: "10000000-0000-4000-8000-000000007770")!,
+                    code: "CPSC 7770", name: "Deep Learning: General Sequence Processing", category: "AI",
+                    aliases: ["CS 7770", "7770", "Advanced Topics in Deep Learning",
+                              "Deep Learning: General Sequence Processing", "Deep Learning General Sequence Processing",
+                              "General Sequence Processing"],
+                    semester: "Fall 2026"),
     ]
 
-    public static let known = enrollment.map(\.course)
+    private static let rosterLock = NSLock()
+    nonisolated(unsafe) private static var _roster: [RosterEntry] = defaultRoster
 
-    /// "Discrete Math" for "MATH 244"; nil for a course outside the roster.
-    public static func name(of code: String) -> String? {
-        enrollment.first { $0.course.code == code }?.name
+    public static var roster: [RosterEntry] {
+        rosterLock.lock()
+        defer { rosterLock.unlock() }
+        return _roster
     }
-    static let enrollmentDescription = enrollment.map { "\($0.course.code) \($0.name)" }.joined(separator: "; ")
-    static let categoryDescription = enrollment.compactMap { e in e.course.category.map { "\(e.course.code) → \($0)" } }.joined(separator: ", ")
 
-    public static func enrolledCourse(forCalendarTitle title: String) -> Course? {
+    public static var activeRoster: [RosterEntry] {
+        roster.filter { !$0.archived }
+    }
+
+    public static func setRoster(_ entries: [RosterEntry]) {
+        rosterLock.lock()
+        defer { rosterLock.unlock() }
+        _roster = entries.isEmpty ? defaultRoster : entries
+    }
+
+    public static func resetRosterToDefault() {
+        setRoster(defaultRoster)
+    }
+
+    public static var known: [Course] { activeRoster.map(\.course) }
+
+    /// "Discrete Math" for "MATH 244"; nil for a course outside the active/archived roster.
+    public static func name(of code: String) -> String? {
+        roster.first { DayStory.sameCourse($0.code, code) }?.name
+    }
+
+    public static var enrollmentDescription: String {
+        activeRoster.map { "\($0.code) \($0.name)" }.joined(separator: "; ")
+    }
+
+    public static var categoryDescription: String {
+        activeRoster.compactMap { e in e.category.isEmpty ? nil : "\(e.code) → \(e.category)" }.joined(separator: ", ")
+    }
+
+    private static func calendarPatterns(for entry: RosterEntry) -> [String] {
+        var pats: [String] = []
+        let parts = entry.code.split(separator: " ").map(String.init)
+        if parts.count == 2 {
+            let subj = NSRegularExpression.escapedPattern(for: parts[0])
+            let num = NSRegularExpression.escapedPattern(for: parts[1])
+            let subjAlt = parts[0] == "CPSC" ? "(?:CPSC|CS)" : subj
+            if parts[1].count == 4 {
+                let prefix3 = NSRegularExpression.escapedPattern(for: String(parts[1].prefix(3)))
+                pats.append("\(subjAlt) ?\(num)")
+                if parts[1].hasSuffix("0") || parts[1].hasSuffix("1") {
+                    pats.append("\(subjAlt) ?\(prefix3)")
+                }
+                pats.append(num)
+            } else if parts[1].count == 3 {
+                pats.append("\(subjAlt) ?\(num)0?")
+            } else {
+                pats.append("\(subjAlt) ?\(num)")
+            }
+        } else if !entry.code.isEmpty {
+            pats.append(NSRegularExpression.escapedPattern(for: entry.code))
+        }
+        if !entry.name.isEmpty {
+            pats.append(NSRegularExpression.escapedPattern(for: entry.name))
+        }
+        for alias in entry.aliases where !alias.isEmpty {
+            pats.append(NSRegularExpression.escapedPattern(for: alias))
+        }
+        return pats
+    }
+
+    public static func enrolledCourse(forCalendarTitle title: String, in entries: [RosterEntry]? = nil) -> Course? {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard title.range(of: #"(?i)\b(audit|optional|office hours|review session|pset|problem set|homework|hw|due|study|prep)\b"#,
                           options: .regularExpression) == nil else { return nil }
-        return enrollment.first { entry in
-            title.range(of: #"(?i)^(?:"# + entry.calendarAlias + #")\b"#, options: .regularExpression) != nil
-        }?.course
+        let list = entries ?? activeRoster
+        for entry in list where !entry.archived {
+            let joined = calendarPatterns(for: entry).joined(separator: "|")
+            guard !joined.isEmpty else { continue }
+            if title.range(of: #"(?i)^(?:"# + joined + #")\b"#, options: .regularExpression) != nil {
+                return entry.course
+            }
+        }
+        return nil
+    }
+
+    public static func enrolledCourse(forCalendarTitle title: String) -> Course? {
+        enrolledCourse(forCalendarTitle: title, in: nil)
+    }
+
+    /// Suggests course codes discovered in calendar event titles that aren't in the current roster.
+    public static func discoverCalendarCourses(titles: [String], existing: [RosterEntry]? = nil) -> [String] {
+        let list = existing ?? roster
+        let knownCodes = list.map(\.code)
+        var seen = Set<String>()
+        var out: [String] = []
+        let ctx = Context(known: list.map(\.course))
+        for title in titles {
+            for code in codes(in: title, context: ctx) {
+                guard !knownCodes.contains(where: { DayStory.sameCourse($0, code) }),
+                      seen.insert(code).inserted else { continue }
+                out.append(code)
+            }
+        }
+        return out.sorted()
     }
 
     public static let studyCategories: Set<String> = ["Math", "SWE", "HW", "AI", "Quant", "Class", "Reading"]

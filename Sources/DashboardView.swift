@@ -9,14 +9,16 @@ import SwiftUI
 enum DashboardDestination: String, CaseIterable, Identifiable {
     case day = "Today"
     case week = "Week"
+    case courses = "Courses"
     case prep = "Interview Prep"
+    case recruiting = "Recruiting"
     case insights = "Insights"
     case ask = "Ask Focus"
     case reader = "Reading List"
     case notes = "Notes"
     case settings = "Settings"
 
-    static let coreItems: [DashboardDestination] = [.day, .week, .prep, .insights]
+    static let coreItems: [DashboardDestination] = [.day, .week, .courses, .prep, .recruiting, .insights]
     static let workspaceItems: [DashboardDestination] = [.ask, .reader, .notes]
 
     /// Old names still open the page that replaced them.
@@ -24,7 +26,9 @@ enum DashboardDestination: String, CaseIterable, Identifiable {
         switch name {
         case "Day", "Today", "Review": self = .day
         case "Week", "Trends": self = .week
+        case "Courses", "Classes", "Finals": self = .courses
         case "Prep", "Interview Prep": self = .prep
+        case "Recruiting", "Jobs", "Pipeline": self = .recruiting
         case "Insights", "Goals": self = .insights
         case "Ask", "Ask Focus", "Coach": self = .ask
         case "Reader", "Reading List": self = .reader
@@ -40,7 +44,9 @@ enum DashboardDestination: String, CaseIterable, Identifiable {
         switch self {
         case .day: "calendar.day.timeline.left"
         case .week: "calendar"
+        case .courses: "books.vertical"
         case .prep: "chevron.left.forwardslash.chevron.right"
+        case .recruiting: "briefcase"
         case .insights: "chart.line.uptrend.xyaxis"
         case .ask: "bubble.left.and.text.bubble.right"
         case .reader: "book"
@@ -51,14 +57,16 @@ enum DashboardDestination: String, CaseIterable, Identifiable {
 
     var help: String {
         switch self {
-        case .day: "Today's calendar, timer log, screen reading, and quick fixes"
+        case .day: "Today's calendar, live synthesis, timer log, and quick fixes"
         case .week: "Last 7 days: focus rhythm, courses, exams, and interview prep"
+        case .courses: "Course pages, semester shaky notebook, and finals drills"
         case .prep: "Daily 1–2h interview prep hub across SWE, Quant, and ML"
+        case .recruiting: "Recruiting pipeline, targets, OAs, and interviews"
         case .insights: "Goals, distraction-free focus stretches, AI usage, and accuracy"
-        case .ask: "Ask Focus about your days, courses, or interview prep"
-        case .reader: "Saved articles and highlights"
+        case .ask: "Ask Focus about your days, courses, recruiting, or interview prep"
+        case .reader: "Saved articles, arXiv papers, PDFs, and highlights"
         case .notes: "Quick distraction dump and scratchpad"
-        case .settings: "Timer, tracking, interview prep, site blocking, and iCloud sync"
+        case .settings: "Timer, tracking, comms gate, YouTube filter, and iCloud sync"
         }
     }
 }
@@ -66,6 +74,7 @@ enum DashboardDestination: String, CaseIterable, Identifiable {
 final class DashboardNavigation: ObservableObject {
     @Published var isVisible = true
     @Published var destination: DashboardDestination
+    @Published var selectedCourseCode: String? = nil
 
     init(destination: DashboardDestination = .day) {
         self.destination = destination
@@ -80,6 +89,7 @@ class DashboardWindowController: NSObject, ObservableObject, NSWindowDelegate {
               sessionStore: SessionStore, problemStore: ProblemStore, homeworkStore: HomeworkStore,
               settings: AppSettings, dayStore: DayStore, timerManager: TimerManager,
               browserStore: BrowserStore, prepStore: PrepStore, scratchStore: ScratchStore,
+              recallStore: RecallStore? = nil,
               section: DashboardDestination? = nil,
               openZetamac: @escaping () -> Void = {},
               openPractice: @escaping () -> Void = {},
@@ -99,6 +109,7 @@ class DashboardWindowController: NSObject, ObservableObject, NSWindowDelegate {
             sessionStore: sessionStore, problemStore: problemStore, homeworkStore: homeworkStore,
             settings: settings, dayStore: dayStore, timerManager: timerManager,
             browserStore: browserStore, prepStore: prepStore, scratchStore: scratchStore,
+            recallStore: recallStore,
             navigation: navigation,
             openZetamac: openZetamac, openPractice: openPractice, openRecall: openRecall,
             openReview: openReview, openOnboarding: openOnboarding
@@ -287,8 +298,11 @@ struct DashboardView: View {
     @ObservedObject var browserStore: BrowserStore
     @ObservedObject var prepStore: PrepStore
     @ObservedObject var scratchStore: ScratchStore
+    var recallStore: RecallStore? = nil
     @ObservedObject private var navigation: DashboardNavigation
     @ObservedObject private var readerStore = ReaderStore.shared
+    @ObservedObject private var courseHub = CourseHubStore.shared
+    @ObservedObject private var recruiting = RecruitingStore.shared
     let openZetamac: () -> Void
     let openPractice: () -> Void
     let openRecall: () -> Void
@@ -317,6 +331,7 @@ struct DashboardView: View {
     init(sessionStore: SessionStore, problemStore: ProblemStore, homeworkStore: HomeworkStore,
          settings: AppSettings, dayStore: DayStore, timerManager: TimerManager, browserStore: BrowserStore,
          prepStore: PrepStore, scratchStore: ScratchStore,
+         recallStore: RecallStore? = nil,
          navigation: DashboardNavigation? = nil,
          openZetamac: @escaping () -> Void = {},
          openPractice: @escaping () -> Void = {},
@@ -335,6 +350,7 @@ struct DashboardView: View {
         self.browserStore = browserStore
         self.prepStore = prepStore
         self.scratchStore = scratchStore
+        self.recallStore = recallStore
         self.openZetamac = openZetamac
         self.openPractice = openPractice
         self.openRecall = openRecall
@@ -678,16 +694,35 @@ struct DashboardView: View {
         }
     }
 
+    private func openAskPrompt(_ prompt: String, context: String?) {
+        CoachChatStore.shared.openWithPrompt(prompt, context: context)
+        destination = .ask
+    }
+
     private func sidebarBadge(for item: DashboardDestination) -> (text: String, color: Color)? {
         switch item {
+        case .courses:
+            if let soon = courseHub.courses.compactMap(\.daysUntilExam).min(), soon <= 14 {
+                return ("\(soon)d", soon <= 4 ? Color.attention : Color.secondaryText)
+            }
+            let shaky = courseHub.totalOpenShaky
+            return shaky > 0 ? ("\(shaky) shaky", Color.secondaryText) : nil
         case .prep:
             if let r = prepStore.state.running {
                 return (PrepClock.format(r.elapsed(at: prepStore.now)), r.track.color)
+            }
+            if let m = prepStore.activeMock, m.finishedAt == nil {
+                return ("Mock", Color.accentColor)
             }
             let due = prepStore.dueQueue.count
             if due > 0 { return ("\(due) due", Color.attention) }
             let mins = prepStore.todayPrepMinutes
             if mins >= 1 { return (PrepClock.minutesLabel(mins), Color.secondaryText) }
+            return nil
+        case .recruiting:
+            let st = recruiting.stats
+            if st.interviewing > 0 { return ("\(st.interviewing) active", Color.good) }
+            if st.targets > 0 { return ("\(st.targets) queue", Color.secondaryText) }
             return nil
         case .reader:
             return readerStore.inboxCount > 0 ? ("\(readerStore.inboxCount)", Color.secondaryText) : nil
@@ -766,8 +801,14 @@ struct DashboardView: View {
                         }
                     }
                 }
+            case .courses:
+                CoursesView(timerManager: timerManager, recallStore: recallStore,
+                            initialCourseCode: navigation.selectedCourseCode,
+                            openAsk: openAskPrompt)
             case .prep:
-                PrepHubView(store: prepStore, settings: settings, openZetamac: openZetamac)
+                PrepHubView(store: prepStore, settings: settings, openZetamac: openZetamac, openAsk: openAskPrompt)
+            case .recruiting:
+                RecruitingView(timerManager: timerManager, openPrep: { destination = .prep }, openAsk: openAskPrompt)
             case .insights:
                 ScrollView {
                     InsightsContent(embedded: false)
@@ -777,23 +818,10 @@ struct DashboardView: View {
                         .padding(.vertical, 24)
                 }
             case .ask:
-                VStack(spacing: 0) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Ask Focus").font(.system(size: 24, weight: .semibold))
-                            Text("Questions about your days, courses, and SWE · Quant · ML interview prep")
-                                .font(.system(size: 13)).foregroundStyle(Color.secondaryText)
-                        }
-                        Spacer()
-                    }
-                    .padding(.horizontal, 28).padding(.top, 18).padding(.bottom, 12)
-                    Divider().opacity(0.5)
-                    CoachChatView()
-                        .frame(maxWidth: 820)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+                CoachChatView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .reader:
-                ReaderView(embedded: true)
+                ReaderView(embedded: true, openAsk: openAskPrompt)
                     .onAppear { ReaderStore.shared.fetchMissing() }
             case .notes:
                 VStack(alignment: .leading, spacing: 0) {
@@ -1075,6 +1103,10 @@ struct DashboardView: View {
         if layout == "classic" {
             classicDayContent
         } else {
+            if isSelectedDayToday {
+                LiveBriefingCard(sessionStore: sessionStore, settings: settings,
+                                 timerManager: timerManager, openAsk: openAskPrompt)
+            }
             DayCalendarPage(
                 model: dayModel, day: selectedDay, focusMinutes: selectedDayFocusMinutes,
                 goalHours: Double(settings.dailyGoal), categories: settings.tags + ["Break"],
@@ -1143,6 +1175,10 @@ struct DashboardView: View {
         FocusHistorySection(sessions: liveSessions, goalHours: Double(settings.dailyGoal))
         WeekPage(endDay: weekEndDay, sessions: liveSessions, live: Set(liveBlocks.map(\.id)), problems: problemStore.problems,
                  focus: focusCategories, settings: settings, prep: prepStore, openPrep: { destination = .prep },
+                 openCourse: { code in
+                     navigation.selectedCourseCode = code
+                     destination = .courses
+                 },
                  onSelectDay: { selectedDay = $0; destination = .day })
         WhereTimeWentSection(store: sessionStore, settings: settings, live: liveBlocks,
                             endDay: weekEndDay, selectedDay: selectedDay,

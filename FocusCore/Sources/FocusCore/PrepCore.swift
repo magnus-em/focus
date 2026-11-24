@@ -13,12 +13,31 @@ public enum PrepURL {
 
     public static func slug(fromURL urlString: String) -> String? {
         guard let url = URL(string: urlString),
-              let host = url.host?.lowercased(),
-              host == "leetcode.com" || host.hasSuffix(".leetcode.com") else { return nil }
-        let parts = url.pathComponents
-        guard let i = parts.firstIndex(of: "problems"), parts.indices.contains(i + 1) else { return nil }
-        let slug = parts[i + 1].lowercased()
-        return slug.isEmpty ? nil : slug
+              let host = url.host?.lowercased() else { return nil }
+        if host == "leetcode.com" || host.hasSuffix(".leetcode.com") {
+            let parts = url.pathComponents
+            guard let i = parts.firstIndex(of: "problems"), parts.indices.contains(i + 1) else { return nil }
+            let slug = parts[i + 1].lowercased()
+            return slug.isEmpty ? nil : slug
+        }
+        if host == "hackerrank.com" || host.hasSuffix(".hackerrank.com") {
+            let parts = url.pathComponents
+            guard let i = parts.firstIndex(of: "challenges"), parts.indices.contains(i + 1) else { return nil }
+            let slug = parts[i + 1].lowercased()
+            return slug.isEmpty ? nil : "hr:\(slug)"
+        }
+        if host == "codesignal.com" || host.hasSuffix(".codesignal.com") {
+            let parts = url.pathComponents.filter { $0 != "/" }
+            if let last = parts.last, last.count >= 4 { return "cs:\(last.lowercased())" }
+        }
+        return nil
+    }
+
+    public static func practiceSlug(url value: String?, privacy: ScreenJournal.Privacy, active: Bool) -> String? {
+        if let lc = leetCodeSlug(url: value, privacy: privacy, active: active) { return lc }
+        guard active, privacy == .regular, let value, let url = URL(string: value),
+              url.scheme == "https", url.user == nil, url.password == nil, url.port == nil else { return nil }
+        return slug(fromURL: value)
     }
 }
 
@@ -951,5 +970,260 @@ public enum PrepAnalytics {
         let s = xs.sorted()
         guard !s.isEmpty else { return nil }
         return s.count % 2 == 1 ? s[s.count / 2] : (s[s.count / 2 - 1] + s[s.count / 2]) / 2
+    }
+}
+
+// MARK: - Timed Mock Interviews & Starter Code
+
+public enum PrepMockPreset: String, Codable, CaseIterable, Identifiable, Sendable {
+    case swe45 = "SWE Technical (45m)"
+    case quant45 = "Quant Screen (45m)"
+    case ml45 = "ML Coding + Theory (45m)"
+    case mixed60 = "Quant + SWE Superday (60m)"
+
+    public var id: String { rawValue }
+
+    public var totalMinutes: Int {
+        switch self {
+        case .swe45, .quant45, .ml45: 45
+        case .mixed60: 60
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .swe45: "2 unseen SWE Mediums · strict clock, hints locked"
+        case .quant45: "3 Quant probability & market-making problems · strict clock"
+        case .ml45: "1 ML Coding from scratch + 2 ML Theory deep dives"
+        case .mixed60: "1 SWE Medium + 2 Quant Classics + 1 ML Theory"
+        }
+    }
+
+    public var primaryTrack: ProblemDomain {
+        switch self {
+        case .swe45, .mixed60: .swe
+        case .quant45: .quant
+        case .ml45: .ml
+        }
+    }
+}
+
+public struct PrepMockSlot: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { itemID }
+    public var itemID: String
+    public var title: String
+    public var track: ProblemDomain
+    public var format: PrepFormat
+    public var difficulty: ProblemDifficulty
+    public var allocatedMinutes: Int
+    public var elapsedSeconds: Double
+    public var completed: Bool
+    public var rating: Confidence?
+    public var failureMode: PrepFailureMode?
+
+    public init(item: PrepItem, allocatedMinutes: Int) {
+        self.itemID = item.id; self.title = item.title; self.track = item.track
+        self.format = item.format; self.difficulty = item.difficulty
+        self.allocatedMinutes = allocatedMinutes; self.elapsedSeconds = 0
+        self.completed = false; self.rating = nil; self.failureMode = nil
+    }
+}
+
+public struct PrepMockSession: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var preset: PrepMockPreset
+    public var startedAt: Date
+    public var finishedAt: Date?
+    public var totalSeconds: Double
+    public var activeIndex: Int
+    public var slotStartedAt: Date
+    public var slots: [PrepMockSlot]
+
+    public init(id: UUID = UUID(), preset: PrepMockPreset, startedAt: Date = Date(), slots: [PrepMockSlot]) {
+        self.id = id; self.preset = preset; self.startedAt = startedAt; self.finishedAt = nil
+        self.totalSeconds = Double(preset.totalMinutes * 60)
+        self.activeIndex = 0; self.slotStartedAt = startedAt; self.slots = slots
+    }
+
+    public func remainingTotal(at now: Date) -> TimeInterval {
+        max(0, totalSeconds - now.timeIntervalSince(startedAt))
+    }
+
+    public func currentSlotElapsed(at now: Date) -> TimeInterval {
+        guard slots.indices.contains(activeIndex) else { return 0 }
+        return slots[activeIndex].elapsedSeconds + max(0, now.timeIntervalSince(slotStartedAt))
+    }
+
+    public mutating func switchSlot(to index: Int, at now: Date) {
+        guard slots.indices.contains(index), index != activeIndex else { return }
+        if slots.indices.contains(activeIndex) {
+            slots[activeIndex].elapsedSeconds += max(0, now.timeIntervalSince(slotStartedAt))
+        }
+        activeIndex = index
+        slotStartedAt = now
+    }
+
+    public mutating func finish(at now: Date) {
+        if slots.indices.contains(activeIndex) {
+            slots[activeIndex].elapsedSeconds += max(0, now.timeIntervalSince(slotStartedAt))
+        }
+        finishedAt = now
+    }
+}
+
+public enum PrepMockPlanner {
+    public static func build(preset: PrepMockPreset, catalog: [PrepItem], solvedIDs: Set<String>,
+                             dueQueue: [PrepScheduler.ReviewState], seed: Int = 0) -> PrepMockSession {
+        var used = Set<String>()
+        func pick(track: ProblemDomain, format: PrepFormat? = nil, difficulty: ProblemDifficulty? = nil) -> PrepItem? {
+            let candidates = catalog.filter { item in
+                guard item.track == track, !used.contains(item.id), !item.lcPaidOnly else { return false }
+                if let format, item.format != format { return false }
+                if let difficulty, item.difficulty != difficulty { return false }
+                return true
+            }
+            let unseen = candidates.filter { !solvedIDs.contains($0.id) }
+            let pool = (unseen.isEmpty ? candidates : unseen).sorted { a, b in
+                if a.frequency != b.frequency { return a.frequency > b.frequency }
+                return a.id < b.id
+            }
+            guard !pool.isEmpty else { return nil }
+            let chosen = pool[abs(seed) % min(pool.count, 12)]
+            used.insert(chosen.id)
+            return chosen
+        }
+
+        var slots: [PrepMockSlot] = []
+        switch preset {
+        case .swe45:
+            if let a = pick(track: .swe, format: .algorithm, difficulty: .medium) ?? pick(track: .swe) {
+                slots.append(PrepMockSlot(item: a, allocatedMinutes: 22))
+            }
+            if let b = pick(track: .swe, format: .algorithm, difficulty: .medium) ?? pick(track: .swe, format: .practical) ?? pick(track: .swe) {
+                slots.append(PrepMockSlot(item: b, allocatedMinutes: 23))
+            }
+        case .quant45:
+            for _ in 0..<3 {
+                if let q = pick(track: .quant) { slots.append(PrepMockSlot(item: q, allocatedMinutes: 15)) }
+            }
+        case .ml45:
+            if let code = pick(track: .ml, format: .mlCoding) { slots.append(PrepMockSlot(item: code, allocatedMinutes: 25)) }
+            for _ in 0..<2 {
+                if let th = pick(track: .ml, format: .mlTheory) { slots.append(PrepMockSlot(item: th, allocatedMinutes: 10)) }
+            }
+        case .mixed60:
+            if let s = pick(track: .swe, format: .algorithm, difficulty: .medium) ?? pick(track: .swe) {
+                slots.append(PrepMockSlot(item: s, allocatedMinutes: 20))
+            }
+            for _ in 0..<2 {
+                if let q = pick(track: .quant) { slots.append(PrepMockSlot(item: q, allocatedMinutes: 14)) }
+            }
+            if let m = pick(track: .ml, format: .mlTheory) ?? pick(track: .ml) {
+                slots.append(PrepMockSlot(item: m, allocatedMinutes: 12))
+            }
+        }
+        return PrepMockSession(preset: preset, slots: slots)
+    }
+}
+
+public enum PrepStarterGenerator {
+    public static func fileName(for item: PrepItem) -> String {
+        let slug = item.title.lowercased()
+            .replacingOccurrences(of: #"[^a-z0-9]+"#, with: "_", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+        return "\(slug.isEmpty ? "prep_problem" : String(slug.prefix(48))).py"
+    }
+
+    public static func pythonStarter(for item: PrepItem) -> String {
+        let header = """
+        \"\"\"
+        \(item.title) [\(item.track.rawValue) · \(item.format.shortLabel) · \(item.difficulty.rawValue)]
+        Target: \(item.targetMinutes) min
+
+        \(item.prompt)
+        \"\"\"
+        """
+        if item.format == .mlCoding {
+            return header + """
+
+            import math
+            import numpy as np
+
+            try:
+                import torch
+                import torch.nn as nn
+                import torch.nn.functional as F
+            except ImportError:
+                torch = None
+
+
+            def solve():
+                # Implement your solution from scratch here.
+                raise NotImplementedError
+
+
+            if __name__ == "__main__":
+                # Write quick shape, gradient, and numerical edge-case assertions here.
+                print("Ready to test:", __file__)
+            """
+        }
+        return header + """
+
+        from collections import deque, defaultdict
+        import heapq
+        import threading
+        import time
+
+
+        def solve():
+            # Implement your solution cleanly and verify edge cases below.
+            raise NotImplementedError
+
+
+        if __name__ == "__main__":
+            # Add unit tests covering empty inputs, boundary conditions, and concurrency/TTL edges.
+            print("Ready to test:", __file__)
+        """
+    }
+}
+
+/// Compact mobile-synced summary (`prep.mobileSummary.v1` in iCloud KVS) so FocusPad
+/// shows today's prep progress, due redos, and upcoming interview without needing the 3.6k LC JSON.
+public struct PrepMobileSummary: Codable, Equatable, Sendable {
+    public static let kvsKey = "prep.mobileSummary.v1"
+
+    public struct DueCard: Codable, Equatable, Identifiable, Sendable {
+        public var id: String
+        public var title: String
+        public var track: ProblemDomain
+        public var topic: String
+        public var prompt: String
+        public var hints: [String]
+        public var answer: String
+        public var dueAt: Date
+
+        public init(id: String, title: String, track: ProblemDomain, topic: String,
+                    prompt: String, hints: [String], answer: String, dueAt: Date) {
+            self.id = id; self.title = title; self.track = track; self.topic = topic
+            self.prompt = prompt; self.hints = hints; self.answer = answer; self.dueAt = dueAt
+        }
+    }
+
+    public var updatedAt: Date
+    public var todayMinutes: Double
+    public var dailyTargetMinutes: Int
+    public var weekReps: Int
+    public var readyShare: Double?
+    public var upcomingTitle: String?
+    public var upcomingDate: Date?
+    public var dueCards: [DueCard]
+
+    public init(updatedAt: Date = Date(), todayMinutes: Double = 0, dailyTargetMinutes: Int = 90,
+                weekReps: Int = 0, readyShare: Double? = nil, upcomingTitle: String? = nil,
+                upcomingDate: Date? = nil, dueCards: [DueCard] = []) {
+        self.updatedAt = updatedAt; self.todayMinutes = todayMinutes
+        self.dailyTargetMinutes = dailyTargetMinutes; self.weekReps = weekReps
+        self.readyShare = readyShare; self.upcomingTitle = upcomingTitle
+        self.upcomingDate = upcomingDate; self.dueCards = dueCards
     }
 }

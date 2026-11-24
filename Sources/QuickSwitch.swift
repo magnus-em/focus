@@ -173,6 +173,12 @@ final class QuickSwitch {
         case "recall": openRecall?()
         case "prep", "leetcode":
             if let openSection { openSection(.prep) } else { openPrep?() }
+        case "courses", "finals":
+            Task { @MainActor in openSection?(.courses) }
+        case "recruiting", "pipeline":
+            Task { @MainActor in openSection?(.recruiting) }
+        case "youtube-compile":
+            Task { @MainActor in await YouTubeFilterCompiler.shared.compile() }
         case "attempt": MainActor.assumeIsolated { toggleAttempt() }
         case "insights":
             Task { @MainActor in
@@ -382,8 +388,14 @@ private struct SwitcherView: View {
         out.append(Item(title: "Week", detail: "7-day review", color: nil, icon: "calendar") {
             if let open = quick.openSection { open(.week) } else { quick.openDashboard?() }
         })
+        out.append(Item(title: "Courses", detail: "course pages & finals drill", color: nil, icon: "books.vertical") {
+            Task { @MainActor in quick.openSection?(.courses) }
+        })
         out.append(Item(title: "Interview Prep", detail: "SWE · Quant · ML", color: nil, icon: "chevron.left.forwardslash.chevron.right") {
             if let open = quick.openSection { open(.prep) } else { quick.openPrep?() }
+        })
+        out.append(Item(title: "Recruiting", detail: "pipeline & applications", color: nil, icon: "briefcase") {
+            Task { @MainActor in quick.openSection?(.recruiting) }
         })
         out.append(Item(title: "Insights", detail: "goals & focus stretches", color: nil, icon: "chart.line.uptrend.xyaxis", hint: "⌃⌥⌘G") {
             Task { @MainActor in
@@ -606,11 +618,13 @@ final class FocusAppDelegate: NSObject, NSApplicationDelegate {
             let pairs: [(String, Selector, String)] = [
                 ("Today", #selector(menuNavDay), "1"),
                 ("Week", #selector(menuNavWeek), "2"),
-                ("Interview Prep", #selector(menuNavPrep), "3"),
-                ("Insights", #selector(menuNavInsights), "4"),
-                ("Ask Focus", #selector(menuNavAsk), "5"),
-                ("Reading List", #selector(menuNavReader), "6"),
-                ("Notes", #selector(menuNavNotes), "7"),
+                ("Courses", #selector(menuNavCourses), "3"),
+                ("Interview Prep", #selector(menuNavPrep), "4"),
+                ("Recruiting", #selector(menuNavRecruiting), "5"),
+                ("Insights", #selector(menuNavInsights), "6"),
+                ("Ask Focus", #selector(menuNavAsk), "7"),
+                ("Reading List", #selector(menuNavReader), "8"),
+                ("Notes", #selector(menuNavNotes), "9"),
             ]
             for (title, sel, key) in pairs {
                 let item = NSMenuItem(title: title, action: sel, keyEquivalent: key)
@@ -638,7 +652,9 @@ final class FocusAppDelegate: NSObject, NSApplicationDelegate {
     @objc private func menuOpenSettings() { Self.onOpenSection?(.settings) }
     @objc private func menuNavDay() { Self.onOpenSection?(.day) }
     @objc private func menuNavWeek() { Self.onOpenSection?(.week) }
+    @objc private func menuNavCourses() { Self.onOpenSection?(.courses) }
     @objc private func menuNavPrep() { Self.onOpenSection?(.prep) }
+    @objc private func menuNavRecruiting() { Self.onOpenSection?(.recruiting) }
     @objc private func menuNavInsights() { Self.onOpenSection?(.insights) }
     @objc private func menuNavAsk() { Self.onOpenSection?(.ask) }
     @objc private func menuNavReader() { Self.onOpenSection?(.reader) }

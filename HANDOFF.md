@@ -2,7 +2,34 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-11-20 (Standalone Dock app, Adderall/Fap removal on Mac, unified `NavigationSplitView` main app window, and redesigned 4-tab menu-bar popover).
+Last touched: 2026-11-23 (Full Next-Wave Roadmap + "Shoulder Observer" Autonomous Tracking & Live Synthesis across FocusCore, Mac app, and FocusPad).
+
+## Next-Wave Roadmap & "Shoulder Observer" Autonomous Tracking — 11/23
+
+- **Autonomous Tracking ("Shoulder Observer")**:
+  - Declarative priority-staged `ScreenClassificationPolicy` (`evaluateWithTrace`) + weighted TF-IDF cosine kNN `LocalScreenClassifier` trained from `screenMemory`, `screen-corrections.jsonl`, and verified block checks, with hard-invariant veto and `ScreenClassificationReplay` offline benchmark.
+  - `SessionContinuity` (15m Active Work Thread inheriting category/course for helper tools like Terminal/Preview/docs/search without breaking hard invariants) + rate-limited fast `grok-4.3` visual tie-breaker (`live-vision` in `Coach.budget`) for uncertain active windows.
+  - First-class in-app telemetry (`FocusActivityTracker`: Prep, Reader, Courses emit `source == "in-app"`, counted as trusted evidence and active focus streak).
+  - Calm 6.5s Liquid-Glass `AutopilotToast` pill replacing 45s auto-switch cards, with Undo journal in Settings & popover; late-night auto-day-start; autopilot Calendar Class entry & exit when `screenAutoAlways` is on; natural "Still X (paper / iPad)" away-return label.
+  - Continuous `LiveBriefingStore` + `LiveBriefingCard` on Today (deterministic goal pulses + automatic 2 PM / 8 PM & on-demand AI check-in with 1-click next-block launch).
+- **Courses & Finals Command Center + Dynamic Multi-Semester Roster**:
+  - `CourseRosterStore` (`courses.v1` in `SyncedDefaults`), `CourseRosterSheet`, calendar auto-discovery, dynamic `CoachCourse`/`ClassCalendar` prefixes.
+  - `CoursesView` (`⌘3`, `focus://courses`): per-course semester pages, persistent Shaky Notebook (`Focus/courses/progress.json`), pull-based `CourseDrillSheet` (KaTeX + confidence calibration + missed-question promotion to `RecallStore`), clickable course/exam links from Week.
+- **Recruiting Command Center**:
+  - Event-sourced `RecruitingPipeline` (`Focus/recruiting/pipeline.json` with tombstones) + `RecruitingView` (`⌘5`, `focus://recruiting`): reconciles passive application confirmations, calendar OA/interviews, and manual targets; "Apply Next" queue; auto-syncs nearest upcoming interview into `PrepStore`.
+- **Interview Prep Depth**:
+  - Timed Mock Interviews (`PrepMockView.swift`: Quant 45m, SWE 45m, ML 45m, Mixed 60m) with per-slot timers + structured debrief; 1-click "Open in IDE" starter files (`~/Code/focus-prep/*.py` in Cursor/VS Code/Zed); AI follow-up interrogation button; HackerRank/CodeSignal URL detection; +26 unique canonical-topic Quant/ML/SWE problems (Quant 30, ML Coding 20, ML Theory 20, Practical SWE 14); mobile summary sync (`prep.mobileSummary.v1`).
+- **Surgical Comms Gate & YouTube Filter Compiler**:
+  - `CommsGate` / `CommsGateManager`: non-stealing corner card when alt-tabbing to Messages (or configured comms apps) mid-focus — bounce back, bounded 1/2/5m quick check, 20m snooze, optional scheduled comms window, 7-day deflection metrics in Settings → Tracking.
+  - `YouTubeFilterTrainer` / `YouTubeFilterCompiler`: compiles `feed-log.jsonl` hides/opens into a held-out-backtested `YouTubeTasteProfile` (`Focus/youtube/profile.json`) with opened-channel safety guard in Settings → Tools.
+- **Ask Focus Agentic Workspace & Reading List v2**:
+  - Multi-thread persisted Ask Focus (`Focus/coach/chats/threads.json`) with 3-round ReAct local tool calling across all Focus stores, inline preview-gated Apply/Undo log-fix cards, KaTeX + Markdown rendering, and deep-links from Prep/Courses/Reader.
+  - Reader v2: arXiv (`ar5iv` HTML → PDF fallback), local PDF import + native `PDFKit` reader, private-zone CloudKit sync (`FocusReadingList` + `CKAsset`), and "Quiz / Ask Focus" toolbar action.
+- **FocusPad (iOS / iPadOS)**:
+  - Preserved `AdderallScreen` and `DoseWidget`; added `Study` tab (`PadPrepScreen` with synced summary + Quant/ML/SWE flash drills + 2-min Math Sprint, and `PadReaderScreen` backed by `ReadingListCloud`), plus `ScreenTimeShieldManager` (`FamilyControls`/`ManagedSettings` scaffold in iOS Settings).
+- **Pending device verification**:
+  - `./install_ios.sh` when iPhone/iPad are unlocked to install the new `FocusPad` build (`Study` tab + `ReadingListCloud` sync + Screen Time Shield toggle).
+  - Run `Compile from hides` in Settings → Tools once enough YouTube hides/opens are logged.
 
 ## Standalone Dock app, Mac Health/Adderall removal & Popover/Dashboard UI redo — 11/20
 

@@ -82,12 +82,15 @@ final class AwayCoach {
             var options = store.suggestions(for: gap, tags: settings.tags).filter { $0 != keepLabel }
             if !options.contains(where: { $0 == nil }), !timer.isOnBreak { options.append(nil) }
 
+            let keepText = (timer.isFocusRunning && span.reason == "idle" && span.minutes < 45)
+                ? "Still \(name) (paper / iPad)"
+                : "Still \(name)"
             let m = AwayPromptModel(
                 icon: overnight ? "moon.zzz" : "figure.walk.arrival",
                 title: "Away \(fmt(span.minutes))",
                 subtitle: "\(clock(a)) – \(clock(b)) · \(name) kept running",
                 question: overnight ? "Looks like a night. What was this time?" : "What was this time?",
-                keep: "Still \(name)",
+                keep: keepText,
                 options: options, tags: settings.tags
             )
             m.onKeep = { [weak self] in

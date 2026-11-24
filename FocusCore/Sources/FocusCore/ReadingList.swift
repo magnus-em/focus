@@ -37,17 +37,21 @@ public struct ReadingItem: Codable, Identifiable, Equatable, Sendable {
     public var readwiseID: String?
     public var highlights: [ReadingHighlight]
     public var contentError: String?
+    public var isPDF: Bool?
+    public var updatedAt: Date?
 
     public init(id: UUID = UUID(), url: String, title: String, author: String? = nil, siteName: String? = nil,
                 summary: String? = nil, imageURL: String? = nil, savedAt: Date = Date(), publishedAt: Date? = nil,
                 location: Location = .inbox, tags: [String] = [], progress: Double = 0, openedAt: Date? = nil,
                 wordCount: Int? = nil, hasContent: Bool = false, label: String? = nil, wasFocus: Bool? = nil,
-                source: String, readwiseID: String? = nil, highlights: [ReadingHighlight] = [], contentError: String? = nil) {
+                source: String, readwiseID: String? = nil, highlights: [ReadingHighlight] = [], contentError: String? = nil,
+                isPDF: Bool? = nil, updatedAt: Date? = nil) {
         self.id = id; self.url = url; self.title = title; self.author = author; self.siteName = siteName
         self.summary = summary; self.imageURL = imageURL; self.savedAt = savedAt; self.publishedAt = publishedAt
         self.location = location; self.tags = tags; self.progress = progress; self.openedAt = openedAt
         self.wordCount = wordCount; self.hasContent = hasContent; self.label = label; self.wasFocus = wasFocus
         self.source = source; self.readwiseID = readwiseID; self.highlights = highlights; self.contentError = contentError
+        self.isPDF = isPDF; self.updatedAt = updatedAt
     }
 
     public var host: String {
@@ -87,6 +91,34 @@ public enum ReadingURL {
         if c.path.count > 1, c.path.hasSuffix("/") { c.path.removeLast() }
         if c.path == "/" { c.path = "" }
         return c.string ?? url
+    }
+
+    /// Extracts an arXiv paper identifier (e.g. `2312.00752` or `cs/0112017`) from abs/pdf/html/ar5iv URLs.
+    public static func arxivID(_ url: String) -> String? {
+        guard let parsed = URL(string: url.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let host = parsed.host?.lowercased(),
+              host == "arxiv.org" || host.hasSuffix(".arxiv.org") || host == "ar5iv.org" || host == "ar5iv.labs.arxiv.org" else {
+            return nil
+        }
+        let path = parsed.path
+        let prefixes = ["/abs/", "/pdf/", "/html/"]
+        for p in prefixes where path.hasPrefix(p) {
+            var id = String(path.dropFirst(p.count))
+            if id.hasSuffix(".pdf") { id = String(id.dropLast(4)) }
+            if id.hasSuffix("/") { id.removeLast() }
+            if !id.isEmpty, id.range(of: #"^(?:\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+/\d{7}(?:v\d+)?)$"#, options: .regularExpression) != nil {
+                return id
+            }
+        }
+        return nil
+    }
+
+    public static func ar5ivURL(arxivID: String) -> URL? {
+        URL(string: "https://ar5iv.labs.arxiv.org/html/\(arxivID)")
+    }
+
+    public static func arxivPDFURL(arxivID: String) -> URL? {
+        URL(string: "https://arxiv.org/pdf/\(arxivID).pdf")
     }
 }
 

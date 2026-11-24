@@ -13,12 +13,14 @@ final class ClassCalendar: ObservableObject {
     /// Exams, midterms and finals in the next 60 days (the whole finals period
     /// in mid-November), each with the user's prep events for it.
     @Published private(set) var exams: [Exam] = []
-    /// Course number → subject letters from class events ("3231" → "CPSC").
-    let coursePrefixes = Dictionary(uniqueKeysWithValues: CoachCourse.known.compactMap { course -> (String, String)? in
-        let parts = course.code.split(separator: " ")
-        guard parts.count == 2 else { return nil }
-        return (String(parts[1]), String(parts[0]))
-    })
+    /// Course number → subject letters from the active course roster ("3231" → "CPSC").
+    var coursePrefixes: [String: String] {
+        Dictionary(CoachCourse.known.compactMap { course -> (String, String)? in
+            let parts = course.code.split(separator: " ")
+            guard parts.count == 2 else { return nil }
+            return (String(parts[1]), String(parts[0]))
+        }, uniquingKeysWith: { first, _ in first })
+    }
     private let store = EKEventStore()
     private var today: [EKEvent] = []
     private var loadedAt = Date.distantPast
@@ -91,6 +93,19 @@ final class ClassCalendar: ObservableObject {
         let cal = Calendar.current
         let start = cal.startOfDay(for: day)
         return classes(from: start, to: cal.date(byAdding: .day, value: 1, to: start)!)[start] ?? []
+    }
+
+    func reloadForRosterChange() {
+        refresh()
+    }
+
+    func allEvents(from start: Date, to end: Date) -> [RecruitingPipeline.CalendarEvent] {
+        guard authorized, end > start else { return [] }
+        let events = store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
+        return events.compactMap { e in
+            guard let s = e.startDate, let en = e.endDate, let title = e.title, !title.isEmpty else { return nil }
+            return RecruitingPipeline.CalendarEvent(title: title, start: s, end: en)
+        }
     }
 
     /// Exams that took place on `day` (for the morning-after debrief).

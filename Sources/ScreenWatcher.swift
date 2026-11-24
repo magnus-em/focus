@@ -121,6 +121,10 @@ final class ScreenWatcher: ObservableObject {
     private var labelReason = ""
     private var labelUncertain = false
     private var taskContext = LocalTaskContext()
+    private var sessionContinuity = SessionContinuity()
+    private var continuityCourseHint: String?
+    private var lastVisionDisambiguationAt = Date.distantPast
+    private var visionDisambiguating = false
 
     /// Life categories done away from the Mac: while one runs the screen says
     /// nothing about what you're doing, so watching pauses.
@@ -142,7 +146,7 @@ final class ScreenWatcher: ObservableObject {
     func recentFocusLabel(in focus: Set<String>, within: TimeInterval = 180, now: Date = Date()) -> String? {
         for s in samples.reversed() {
             if now.timeIntervalSince(s.date) > within { return nil }
-            if s.bundleID == Self.ownBundle { continue }
+            if s.bundleID == Self.ownBundle && s.source != "in-app" { continue }
             guard let c = s.category, !s.uncertain else { return nil }
             return focus.contains(c) ? c : nil
         }
@@ -466,6 +470,7 @@ final class ScreenWatcher: ObservableObject {
               !Self.ignoredApps.contains(bundle) else { return }
         if Self.userIgnored[bundle] != nil {
             taskContext.clear()
+            sessionContinuity.clear()
             setStatus("Skipping \(app.localizedName ?? bundle) (ignored)")
             return
         }
@@ -478,6 +483,17 @@ final class ScreenWatcher: ObservableObject {
         if bundle == Self.ownBundle {
             let window = NSApp.keyWindow?.title ?? ""
             lastSampleAt = now
+            if let inApp = FocusActivityTracker.shared.active, idle < 90 {
+                lastSampled = "\(bundle)|\(inApp.source)|\(inApp.title)"
+                sessionContinuity.observeConfirmed(category: inApp.category, course: inApp.course,
+                                                   title: inApp.title, text: inApp.summary, at: now)
+                record(ScreenSample(date: now, app: "Focus", bundleID: bundle, title: inApp.title,
+                                    summary: inApp.summary, category: inApp.category,
+                                    active: true, learned: true, source: "in-app",
+                                    reason: "Active study inside Focus", uncertain: false,
+                                    course: inApp.course, courseBasis: inApp.course != nil ? "in-app" : nil))
+                return
+            }
             lastSampled = "\(bundle)|\(window)"
             record(ScreenSample(date: now, app: "Focus", bundleID: bundle, title: window.isEmpty ? "Focus" : window,
                                 summary: "Checking Focus", category: runningCategory().flatMap { $0 == "Break" ? nil : $0 },
@@ -488,6 +504,7 @@ final class ScreenWatcher: ObservableObject {
         if Self.privateApps.contains(bundle) {
             practiceObservations.send(.init(at: now, slug: nil))
             taskContext.clear()
+            sessionContinuity.clear()
             record(ScreenSample(date: now, app: appName, bundleID: bundle, title: "", summary: "Private", category: nil,
                                 active: idle < 90))
             return
@@ -584,6 +601,8 @@ final class ScreenWatcher: ObservableObject {
         }
         let source: String? = labelSource.hasPrefix("your earlier answer") ? "you"
             : labelSource == "your Focus project rule" ? "rule"
+            : labelSource.hasPrefix("active work thread") ? "thread"
+            : labelSource.hasPrefix("learned classifier") ? "knn"
             : labelSource.hasPrefix("kept") ? "held"
             : labelSource.hasPrefix("cloud") ? "cloud"
             : labelSource.contains("model") ? "model" : nil
@@ -593,7 +612,7 @@ final class ScreenWatcher: ObservableObject {
             report: focusReportAtCapture, capturedTitle: shot.title, windowChangedAt: windowChangedAtCapture,
             capturedAt: capturedAt, nativeWindowMatches: Self.frontWindowID(pid: app.processIdentifier) == shot.windowID,
             isChrome: bundle == "com.google.Chrome")) : .notBrowser
-        practiceObservations.send(.init(at: now, slug: PrepURL.leetCodeSlug(
+        practiceObservations.send(.init(at: now, slug: PrepURL.practiceSlug(
             url: url, privacy: privacy, active: idle < 90 && category != "Admin")))
         ScreenJournalStore.shared.record(.init(at: now, end: now.addingTimeInterval(Self.interval),
             app: appName, bundle: bundle, windowID: "\(app.processIdentifier):\(shot.windowID)", title: title,
@@ -601,13 +620,32 @@ final class ScreenWatcher: ObservableObject {
             idleSeconds: idle, privacy: privacy, evidenceImageID: imageID, text: read.fullText), token: journalToken)
         let course = courseReading(app: appName, bundle: bundle, title: title, url: privacy == .incognito ? nil : url,
                                    category: labelUncertain ? nil : category, at: now)
+        let resolvedCourse = course?.course ?? continuityCourseHint
+        let resolvedCourseBasis = course?.basis.rawValue ?? (continuityCourseHint != nil ? "window" : nil)
+        if let category, !labelUncertain, PresenceMonitor.idleSeconds < 90 {
+            sessionContinuity.observeConfirmed(category: category, course: resolvedCourse, title: title, text: text, at: now)
+        }
         if ScreenClassificationPolicy.showsInterviewProblem(app: appName, title: title, text: text) {
             codingProblemWindows[Self.memoryKey(bundle: bundle, title: title)] = now
         }
         record(ScreenSample(date: now, app: appName, bundleID: bundle, title: title,
                             summary: summary, category: category, active: PresenceMonitor.idleSeconds < 90,
                             learned: learned, source: source, reason: labelReason, uncertain: labelUncertain,
-                            course: course?.course, courseBasis: course?.basis.rawValue))
+                            course: resolvedCourse, courseBasis: resolvedCourseBasis))
+        if (category == nil || labelUncertain),
+           Coach.client != nil, idle < 90,
+           (privacy == .notBrowser || privacy == .regular),
+           !ScreenClassificationPolicy.showsNoTask(app: appName, title: title),
+           !CoachEpisode.containsSecret(text),
+           !visionDisambiguating,
+           Date().timeIntervalSince(lastVisionDisambiguationAt) >= 90 {
+            let shotImage = shot.image
+            let safeURL = privacy == .incognito ? nil : url
+            Task { [weak self] in
+                await self?.disambiguateWithVision(image: shotImage, app: appName, bundle: bundle, title: title,
+                                                   url: safeURL, ocr: text, at: now, running: trackedAtCapture)
+            }
+        }
     }
 
     private func canRecordSample(generation: Int, bundle: String) -> Bool {
@@ -674,6 +712,8 @@ final class ScreenWatcher: ObservableObject {
         sampleGeneration &+= 1
         samples.removeAll()
         taskContext.clear()
+        sessionContinuity.clear()
+        continuityCourseHint = nil
         cache.removeAll()
         lastRead.removeAll()
     }
@@ -1392,7 +1432,48 @@ final class ScreenWatcher: ObservableObject {
             m = protected.merging(Dictionary(uniqueKeysWithValues: retained)) { a, _ in a }
         }
         UserDefaults.standard.set(m, forKey: memoryDefaultsKey)
+        shared.localClassifierCache = nil
         shared.objectWillChange.send()
+    }
+
+    private var localClassifierCache: (builtAt: Date, classifier: LocalScreenClassifier)?
+
+    private func trainedLocalClassifier() -> LocalScreenClassifier {
+        let now = Date()
+        if let cached = localClassifierCache, now.timeIntervalSince(cached.builtAt) < 300 {
+            return cached.classifier
+        }
+        var examples: [LocalScreenClassifier.Example] = []
+        // 1. User's learned window memory (high trust)
+        for (key, cat) in Self.memory where Self.usableMemoryKey(key) {
+            let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { continue }
+            examples.append(.init(app: "", bundle: parts[0], title: parts[1], category: cat, weight: 2.2, at: now))
+        }
+        // 2. Explicit "Wrong?" corrections (highest trust)
+        let since = now.addingTimeInterval(-90 * 86400)
+        for c in Self.corrections(from: since, to: now) {
+            guard let cat = c.toCategory, !cat.isEmpty else { continue }
+            if !c.title.isEmpty {
+                examples.append(.init(app: c.app, bundle: c.bundle, title: c.title, category: cat, weight: 2.8, at: c.at))
+            }
+            for w in c.windows {
+                let parts = w.split(separator: "|", maxSplits: 1).map(String.init)
+                guard parts.count == 2 else { continue }
+                examples.append(.init(app: "", bundle: parts[0], title: parts[1], category: cat, weight: 2.4, at: c.at))
+            }
+        }
+        // 3. Verified user checks on recent activity blocks
+        for chk in checks where chk.disposition == nil && chk.end >= since {
+            let cat = chk.right ? (chk.said ?? "") : (chk.actual ?? "")
+            guard !cat.isEmpty else { continue }
+            for sp in spans where sp.end > chk.start && sp.start < chk.end && !Self.isGeneric(title: sp.title, app: sp.app) {
+                examples.append(.init(app: sp.app, bundle: sp.bundleID, title: sp.title, category: cat, weight: 2.0, at: chk.at))
+            }
+        }
+        let clf = LocalScreenClassifier(examples: examples)
+        localClassifierCache = (now, clf)
+        return clf
     }
 
     /// Grok's reading of a window (`CoachEpisodeStore`, ~20 s after the
@@ -1447,15 +1528,130 @@ final class ScreenWatcher: ObservableObject {
     }
 
     private func classify(app: String, bundle: String, title: String, text: String, url: String? = nil) async -> (String?, String) {
+        continuityCourseHint = nil
         let result = await classifyOnDevice(app: app, bundle: bundle, title: title, text: text, url: url)
-        guard result.0 == nil || labelUncertain, !ScreenClassificationPolicy.showsNoTask(app: app, title: title),
-              let cloud = cloudLabels["\(bundle)|\(title)"],
-              Date().timeIntervalSince(cloud.at) < 1800, candidateCategories().contains(cloud.category),
-              ScreenClassificationPolicy.cloudLabelFits(category: cloud.category, app: app, title: title) else { return result }
-        labelSource = "cloud reading of this window"
-        labelReason = "Grok's reading of this window"
-        labelUncertain = false
-        return (cloud.category, result.1)
+        let candidates = candidateCategories()
+        if result.0 == nil || labelUncertain, !ScreenClassificationPolicy.showsNoTask(app: app, title: title),
+           let cloud = cloudLabels["\(bundle)|\(title)"],
+           Date().timeIntervalSince(cloud.at) < 1800, candidates.contains(cloud.category),
+           ScreenClassificationPolicy.cloudLabelFits(category: cloud.category, app: app, title: title) {
+            labelSource = "cloud reading of this window"
+            labelReason = "Grok's reading of this window"
+            labelUncertain = false
+            return (cloud.category, result.1)
+        }
+        if result.0 == nil || labelUncertain,
+           let inherited = sessionContinuity.infer(app: app, title: title, text: text, runningCategory: runningCategory(), at: Date()),
+           candidates.contains(inherited.category) {
+            continuityCourseHint = inherited.course
+            labelSource = "active work thread (\(inherited.reason))"
+            labelReason = inherited.reason
+            labelUncertain = false
+            return (inherited.category, result.1)
+        }
+        return result
+    }
+
+    /// Fast `grok-4.3` visual tie-breaker when on-device OCR/model + 15m work thread
+    /// still cannot confidently identify a real active window. Rate-limited to at most
+    /// once per 90s and governed by `Coach.budget`.
+    private func disambiguateWithVision(image: CGImage, app: String, bundle: String, title: String,
+                                        url: String?, ocr: String, at now: Date, running: String?) async {
+        guard let client = Coach.client else { return }
+        visionDisambiguating = true
+        lastVisionDisambiguationAt = Date()
+        defer { visionDisambiguating = false }
+
+        let jpeg: Data? = await Task.detached(priority: .utility) {
+            Self.downscaledJPEG(image, maxDimension: 1024, quality: 0.72)
+        }.value
+        guard let jpeg else { return }
+
+        let candidates = candidateCategories()
+        let prompt = SessionContinuity.visionPrompt(
+            app: app, title: title, url: url, categories: candidates,
+            running: running, thread: sessionContinuity.activeThread, ocrExcerpt: ocr
+        )
+        let estimate = XAIClient.estimateUSD(model: XAIClient.Model.fast, text: prompt, images: 1, maxOutputTokens: 320)
+        let reply: XAIClient.Reply
+        do {
+            reply = try await Coach.budget.run(estimateUSD: estimate, model: XAIClient.Model.fast, purpose: "live-vision") {
+                try await client.complete(
+                    model: XAIClient.Model.fast,
+                    system: SessionContinuity.visionDisambiguationSystem,
+                    text: prompt,
+                    images: [jpeg],
+                    schema: SessionContinuity.visionSchema,
+                    maxOutputTokens: 320,
+                    timeout: 25
+                )
+            }
+        } catch { return }
+
+        guard let judgment = SessionContinuity.parseVisionJudgment(reply.json),
+              judgment.confidence != "low",
+              let cat = judgment.category, candidates.contains(cat),
+              ScreenClassificationPolicy.cloudLabelFits(category: cat, app: app, title: title) else { return }
+
+        let key = "\(bundle)|\(title)"
+        cloudLabels[key] = (cat, Date())
+        cloudLabels = cloudLabels.filter { Date().timeIntervalSince($0.value.at) < 1800 }
+
+        var resolvedCourse: String?
+        if let rawCourse = judgment.course?.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines), !rawCourse.isEmpty {
+            resolvedCourse = CoachCourse.codes(in: rawCourse, context: courseContext(now)).first ?? rawCourse
+            if let resolvedCourse, !Self.isGeneric(title: title, app: app) {
+                let memKey = Self.memoryKey(bundle: bundle, title: title)
+                cloudCourses[memKey] = (resolvedCourse, Date())
+            }
+        }
+
+        sessionContinuity.observeConfirmed(category: cat, course: resolvedCourse, title: title, text: judgment.what + " " + ocr, at: Date())
+        var filled = false
+        for i in samples.indices where samples[i].bundleID == bundle && samples[i].title == title
+            && samples[i].date >= now.addingTimeInterval(-1) {
+            if samples[i].category == nil || samples[i].uncertain {
+                samples[i].category = cat
+                samples[i].uncertain = false
+                samples[i].source = "cloud"
+                samples[i].reason = judgment.what.isEmpty ? "Fast vision check" : judgment.what
+                if let resolvedCourse, samples[i].course == nil {
+                    samples[i].course = resolvedCourse
+                    samples[i].courseBasis = ScreenCourse.Basis.model.rawValue
+                }
+                filled = true
+            }
+        }
+        for i in spans.indices.reversed() {
+            guard spans[i].end > now else { break }
+            if spans[i].bundleID == bundle, spans[i].title == title, spans[i].category == nil || spans[i].uncertain == true {
+                spans[i].category = cat
+                spans[i].uncertain = false
+                spans[i].source = "cloud"
+                if let resolvedCourse, spans[i].course == nil {
+                    spans[i].course = resolvedCourse
+                    spans[i].courseBasis = ScreenCourse.Basis.model.rawValue
+                }
+                filled = true
+            }
+        }
+        if filled, let last = samples.last { onSample?(last) }
+    }
+
+    nonisolated private static func downscaledJPEG(_ image: CGImage, maxDimension: CGFloat, quality: CGFloat) -> Data? {
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        guard w > 0, h > 0 else { return nil }
+        let scale = min(1.0, maxDimension / max(w, h))
+        let tw = max(1, Int((w * scale).rounded()))
+        let th = max(1, Int((h * scale).rounded()))
+        guard let ctx = CGContext(data: nil, width: tw, height: th, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: tw, height: th))
+        guard let scaled = ctx.makeImage() else { return nil }
+        let rep = NSBitmapImageRep(cgImage: scaled)
+        return rep.representation(using: .jpeg, properties: [.compressionFactor: quality])
     }
 
     private func classifyOnDevice(app: String, bundle: String, title: String, text: String, url: String? = nil) async -> (String?, String) {
@@ -1520,6 +1716,12 @@ final class ScreenWatcher: ObservableObject {
                 labelReason = hit.reason
                 return (hit.category, hit.summary)
             }
+        }
+        if !generic, let pred = trainedLocalClassifier().predict(app: app, bundle: bundle, title: title, text: text,
+                                                                 allowedCategories: Set(candidates)) {
+            labelSource = "learned classifier (similar to \"\(pred.topMatchTitle)\", \(Int(pred.confidence * 100))%)"
+            labelReason = "Matched \(pred.votes) verified window\(pred.votes == 1 ? "" : "s") for \(pred.category)"
+            return (pred.category, cache[key]?.summary ?? fallbackSummary)
         }
         guard #available(macOS 26.0, *), Self.modelAvailable, !text.isEmpty || !title.isEmpty else {
             labelSource = "nothing to go on"
@@ -1840,7 +2042,7 @@ final class ScreenCoach {
     /// picked the current category ends it: what was on screen before your
     /// own choice isn't evidence against it.
     private func trailingRun(notBefore floor: Date?, running: String?) -> Run? {
-        let samples = watcher.samples.filter { $0.bundleID != ScreenWatcher.ownBundle && $0.summary != "Private" }
+        let samples = watcher.samples.filter { ($0.bundleID != ScreenWatcher.ownBundle || $0.source == "in-app") && $0.summary != "Private" }
         guard let last = samples.last, last.active, !last.uncertain, let c = last.category else { return nil }
         var start = last.date, hits = 0, total = 0, missStreak = 0
         var keyCounts: [String: Int] = [:]
@@ -1857,8 +2059,8 @@ final class ScreenCoach {
             total += 1
             if s.category == c && !s.uncertain {
                 hits += 1; missStreak = 0; start = s.date
-                if !ScreenWatcher.isGeneric(title: s.title, app: s.app) { keyCounts[s.memoryKey, default: 0] += 1 }
-                allLearned = allLearned && s.learned
+                if !ScreenWatcher.isGeneric(title: s.title, app: s.app) && s.source != "in-app" { keyCounts[s.memoryKey, default: 0] += 1 }
+                allLearned = allLearned && (s.learned || s.source == "in-app")
                 allProjectAdmin = allProjectAdmin && s.source == "rule"
                 allChat = allChat && ScreenWatcher.chatApps.contains(s.bundleID)
                 allProblem = allProblem && watcher.codingProblemWindows[s.memoryKey].map { s.date.timeIntervalSince($0) < 30 * 60 } == true
@@ -1892,7 +2094,7 @@ final class ScreenCoach {
         let floor = timer.isActive ? timer.sessionStartTime : nil
         let recent = watcher.samples.filter { s in
             Date().timeIntervalSince(s.date) < 600 && s.date >= (floor ?? .distantPast)
-                && s.bundleID != ScreenWatcher.ownBundle && s.summary != "Private"
+                && (s.bundleID != ScreenWatcher.ownBundle || s.source == "in-app") && s.summary != "Private"
         }
         guard let last = recent.last else { return "No snapshots since you picked \(running ?? "this")" }
         guard !last.uncertain else { return last.reason ?? "Not enough evidence to suggest a switch" }
@@ -1912,8 +2114,8 @@ final class ScreenCoach {
     private func consider() {
         let say = { [watcher] (s: String) in watcher.coachStatus = s }
         guard settings.screenSuggest else { return say("Suggestions are off") }
-        // Switching without asking includes opening the day once real work shows.
-        if !days.isDayStarted, settings.screenAutoAlways, !days.isDayEnded, Calendar.current.component(.hour, from: Date()) >= 5,
+        // Switching without asking includes opening the day once real work shows (even late night).
+        if !days.isDayStarted, settings.screenAutoAlways, !days.isDayEnded,
            let run = trailingRun(notBefore: nil, running: nil), !FocusCategories.isLife(run.category) {
             days.startDay()
             SyncLog.event("autoStartDay", ["category": run.category])
@@ -1926,6 +2128,22 @@ final class ScreenCoach {
             if let start = timer.sessionStartTime, let ended = ClassCalendar.shared.endedClass(since: start),
                !classExitAsked.contains(Self.classKey(ended)) {
                 say("Class ended on your calendar: \(ended.title ?? "")")
+                if settings.screenAutoAlways,
+                   let postRun = trailingRun(notBefore: ended.endDate, running: "Class"),
+                   !FocusCategories.isLife(postRun.category) {
+                    let key = Self.classKey(ended)
+                    classExitAsked.insert(key)
+                    timer.switchTo(postRun.category, at: ended.endDate)
+                    let clock = ended.endDate.formatted(date: .omitted, time: .shortened)
+                    AutopilotToast.shared.show(
+                        from: "Class", to: postRun.category,
+                        reason: "Class ended at \(clock)",
+                        detail: "Switched from Class since \(clock)"
+                    ) { [weak self] in
+                        self?.timer.relabelRunning("Class")
+                    }
+                    return
+                }
                 suggestClassExit(ended)
                 return
             }
@@ -1935,6 +2153,28 @@ final class ScreenCoach {
         // SWE on all four), so the screen gets its say again.
         if let lecture = ClassCalendar.shared.currentClass(), !classDeclined.contains(Self.classKey(lecture)) {
             say("In class on your calendar: \(lecture.title ?? "")")
+            let key = Self.classKey(lecture)
+            if settings.screenAutoAlways, !classPrompted.contains(key), settings.tags.contains("Class") {
+                classPrompted.insert(key)
+                let prev: String? = timer.isActive ? (timer.isOnBreak ? "Break" : timer.currentLabel) : nil
+                guard let startAt = lecture.startDate else { return }
+                timer.switchTo("Class", at: startAt)
+                let clock = startAt.formatted(date: .omitted, time: .shortened)
+                AutopilotToast.shared.show(
+                    from: prev, to: "Class",
+                    reason: lecture.title ?? "Calendar class",
+                    detail: "Since \(clock) · calendar"
+                ) { [weak self] in
+                    guard let self else { return }
+                    self.classDeclined.insert(key)
+                    switch prev {
+                    case nil: self.timer.stop(at: startAt)
+                    case "Break": self.timer.startManualBreak(minutes: 0, at: startAt)
+                    case let label?: self.timer.relabelRunning(label)
+                    }
+                }
+                return
+            }
             suggestClass(lecture)
             return
         }
@@ -2187,19 +2427,27 @@ final class ScreenCoach {
         let why = from == "Break" && Self.endsBreak(running: from, category: run.category) ? "back from your break"
             : run.projectAdmin ? "your Focus project rule"
             : run.trusted ? "windows you've labeled \(run.category)" : "what's on screen"
-        let m = AwayPromptModel(
+        let clock = run.start.formatted(date: .omitted, time: .shortened)
+        let logModel = AwayPromptModel(
             icon: "arrow.triangle.swap",
             title: "Switched to \(run.category)",
-            subtitle: "since \(run.start.formatted(date: .omitted, time: .shortened)) · \(why)",
+            subtitle: "since \(clock) · \(why)",
             question: run.summary,
             keep: from.map { "Undo, still \($0)" } ?? "Undo",
             options: [], tags: settings.tags
         )
-        let logID = PromptLog.screenPrompt(model: m, running: from, suggested: run.category, since: run.start,
+        let logID = PromptLog.screenPrompt(model: logModel, running: from, suggested: run.category, since: run.start,
                                            samples: watcher.samples, pages: watcher.pages(since: run.start),
                                            reason: "auto-switch")
-        m.onKeep = { [weak self] in
+        Self.bump(Self.acceptedKey)
+        var answered = false
+        AutopilotToast.shared.show(
+            from: from, to: run.category,
+            reason: why,
+            detail: "Since \(clock) · \(why)"
+        ) { [weak self] in
             guard let self else { return }
+            answered = true
             PromptLog.answer(logID, "undid, kept \(from ?? "nothing")")
             switch from {
             case nil:
@@ -2214,24 +2462,10 @@ final class ScreenCoach {
             }
             Self.bump(Self.declinedKey)
             self.snoozed[run.category] = Date().addingTimeInterval(20 * 60)
-            self.panel.dismiss()
         }
-        m.onPick = { [weak self] label in
-            guard let self else { return }
-            PromptLog.answer(logID, "changed to \(label ?? "Break")")
-            if let label { self.timer.relabelRunning(label) } else { self.timer.startManualBreak(minutes: 0, at: run.start) }
-            self.panel.dismiss()
-        }
-        Self.bump(Self.acceptedKey)
-        panel.show(m)
-        let close = m.onClose
-        m.onClose = {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
+            guard !answered else { return }
             PromptLog.answer(logID, "kept the switch")
-            close?()
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 45) { [weak self] in
-            guard let self, self.panel.isBusy else { return }
-            m.onClose?()
         }
     }
 

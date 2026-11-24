@@ -39,6 +39,8 @@ public final class SyncedDefaults {
         "quantWeeklyGoal",
         "leetCodeDailyGoal",
         "goals.v1",
+        "courses.v1",
+        "prep.mobileSummary.v1",
         "leetCodeMinutesGoal",
         "sweGoal",
         "sweWeeklyGoal",

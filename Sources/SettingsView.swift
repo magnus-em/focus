@@ -18,8 +18,10 @@ struct SettingsView: View {
     @ObservedObject var prep: PrepStore
     @ObservedObject private var bridge = BrowserBridge.shared
     @ObservedObject private var reader = ReaderStore.shared
+    @ObservedObject private var roster = CourseRosterStore.shared
     @AppStorage("settingsTab") private var selectedTab: SettingsTab = .general
     @State private var readerToken = ""
+    @State private var showCourseRoster = false
     var openOnboarding: (() -> Void)? = nil
     @Environment(\.modelContext) private var modelContext
     @State private var showResetConfirm = false
@@ -100,6 +102,9 @@ struct SettingsView: View {
         }
         .onChange(of: settings.workMinutes)       { _, _ in timer.applySettings() }
         .onChange(of: settings.shortBreakMinutes) { _, _ in timer.applySettings() }
+        .sheet(isPresented: $showCourseRoster) {
+            CourseRosterSheet()
+        }
     }
 
     @ViewBuilder
@@ -107,6 +112,26 @@ struct SettingsView: View {
         SettingsCard("Focus") {
             IntervalRow(label: "Focus block length", value: $settings.workMinutes, range: 5...90, step: 5, unit: "min")
             IntRow(label: "Daily goal", value: $settings.dailyGoal, range: 0...12, suffix: "h", zeroLabel: "Off")
+        }
+
+        SettingsCard("Courses & semester") {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(roster.doc.currentSemester)
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(roster.activeEntries.map(\.code).joined(separator: " · "))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.secondaryText)
+                        .lineLimit(2)
+                }
+                Spacer()
+                Button("Manage courses…") { showCourseRoster = true }
+                    .controlSize(.small)
+            }
+            Text("Drives course recognition on screen, calendar lecture/exam matching, and the Courses hub. Syncs over iCloud.")
+                .font(.system(size: 11))
+                .foregroundStyle(Color.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
         }
 
         SettingsCard("Categories") {
@@ -175,6 +200,10 @@ struct SettingsView: View {
     private var trackingTab: some View {
         SettingsCard("Screen") {
             ScreenSettings(settings: settings)
+        }
+
+        SettingsCard("Comms gate & autopilot") {
+            CommsGateAndAutopilotSettings()
         }
 
         SettingsCard("Cloud AI") {
@@ -354,6 +383,10 @@ struct SettingsView: View {
                 .font(.system(size: 11))
                 .foregroundStyle(Color.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+
+        SettingsCard("YouTube feed compiler") {
+            YouTubeCompilerSettings()
         }
 
         DisclosureGroup("Optional modules (Commitment, Recall, Stat 110)", isExpanded: $showOptionalModules) {
@@ -1265,6 +1298,185 @@ struct AIChatSettingsRows: View {
             }
             Text("Only your own messages are kept, on this Mac, in Focus/ai-chats. Temporary and incognito chats are skipped.")
                 .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
+        }
+    }
+}
+
+/// Settings → Tracking: surgical native-app comms gate + recent Autopilot switches with Undo.
+struct CommsGateAndAutopilotSettings: View {
+    @ObservedObject private var gate = CommsGateManager.shared
+    @ObservedObject private var autopilot = AutopilotToast.shared
+
+    private let appChoices: [(bundle: String, name: String)] = [
+        ("com.apple.MobileSMS", "Messages"),
+        ("com.apple.mail", "Mail"),
+        ("com.hnc.Discord", "Discord"),
+        ("com.tinyspeck.slackmacgap", "Slack"),
+        ("net.whatsapp.WhatsApp", "WhatsApp"),
+    ]
+
+    var body: some View {
+        ToggleRow(label: "Comms gate during focus blocks", isOn: $gate.config.enabled)
+        if gate.config.enabled {
+            HStack(spacing: 6) {
+                Text("Gated apps")
+                    .font(.system(size: 12, weight: .medium))
+                Spacer()
+                ForEach(appChoices, id: \.bundle) { app in
+                    let on = gate.config.gatedBundles.contains(app.bundle)
+                    Button {
+                        gate.toggleGatedBundle(app.bundle)
+                    } label: {
+                        Text(app.name)
+                            .font(.system(size: 11, weight: on ? .semibold : .regular))
+                            .foregroundStyle(on ? Color.accentColor : Color.secondaryText)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(Capsule().fill(on ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05)))
+                    }
+                    .buttonStyle(.plainHit)
+                }
+            }
+
+            HStack {
+                Text("Quick check window")
+                    .font(.system(size: 12, weight: .medium))
+                Spacer()
+                Picker("", selection: $gate.config.peepSeconds) {
+                    Text("1 min").tag(60)
+                    Text("2 min").tag(120)
+                    Text("5 min").tag(300)
+                }
+                .labelsHidden().controlSize(.small).fixedSize()
+            }
+
+            HStack {
+                Text("Scheduled comms window")
+                    .font(.system(size: 12, weight: .medium))
+                Spacer()
+                Picker("", selection: $gate.config.scheduledIntervalMinutes) {
+                    Text("Off").tag(0)
+                    Text("Every 45 min").tag(45)
+                    Text("Every 60 min").tag(60)
+                }
+                .labelsHidden().controlSize(.small).fixedSize()
+            }
+
+            let summary = gate.weekSummary
+            if summary.deflected + summary.peeps + summary.snoozed > 0 {
+                Text("Last 7 days: \(Int((summary.deflectionRate * 100).rounded()))% deflected (\(summary.deflected) returned right away · \(summary.peeps) quick checks · \(summary.snoozed) snoozed).")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("When you alt-tab to Messages mid-focus, a calm corner card lets you bounce straight back or take a timed 2-minute check.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+
+        if !autopilot.recentSwitches.isEmpty {
+            Divider()
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Recent autopilot switches")
+                    .font(.system(size: 11.5, weight: .semibold))
+                ForEach(autopilot.recentSwitches.prefix(5)) { sw in
+                    HStack(spacing: 8) {
+                        Circle().fill(categoryColor(sw.to)).frame(width: 7, height: 7)
+                        Text("\(sw.from ?? "Idle") → \(sw.to)")
+                            .font(.system(size: 12, weight: .medium))
+                        Text(sw.at.formatted(date: .omitted, time: .shortened))
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(Color.secondaryText)
+                        Spacer()
+                        if sw.undone {
+                            Text("Undone").font(.system(size: 11)).foregroundStyle(Color.secondaryText)
+                        } else {
+                            Button("Undo") { autopilot.undo(id: sw.id) }
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .buttonStyle(.plainHit)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Settings → Tools: compile `Focus/youtube/feed-log.jsonl` into a backtested personal taste profile.
+struct YouTubeCompilerSettings: View {
+    @ObservedObject private var compiler = YouTubeFilterCompiler.shared
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(compiler.datasetCounts.hides) hides · \(compiler.datasetCounts.opens) opens · \(compiler.datasetCounts.channels) hidden channels")
+                    .font(.system(size: 12, weight: .medium))
+                if let active = compiler.activeProfile {
+                    Text("Active profile (\(active.model)) · \(active.hideChannels.count) channels, \(active.hideMarks.count) marks")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.good)
+                } else {
+                    Text("No compiled personal filter yet (using built-in rules).")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.secondaryText)
+                }
+            }
+            Spacer()
+            Button {
+                Task { await compiler.compile() }
+            } label: {
+                if compiler.compiling {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text("Compile from hides")
+                }
+            }
+            .controlSize(.small)
+            .disabled(compiler.compiling)
+        }
+        .onAppear { compiler.refreshCounts() }
+
+        if let candidate = compiler.candidateProfile {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Ready to apply: \(candidate.rubric)")
+                    .font(.system(size: 11.5))
+                    .fixedSize(horizontal: false, vertical: true)
+                if let bt = candidate.backtest {
+                    Text("Backtest: caught \(bt.caughtHides)/\(bt.heldOutHides) held-out hides · \(bt.falsePositives.count) false positives on \(bt.heldOutOpens) opens.")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(bt.falsePositives.isEmpty ? Color.good : Color.orange)
+                }
+                HStack(spacing: 8) {
+                    Button("Apply compiled filter") { compiler.applyCandidate() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    Button("Discard") { compiler.reload() }
+                        .controlSize(.small)
+                }
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
+        } else if compiler.activeProfile != nil {
+            HStack {
+                if let rubric = compiler.activeProfile?.rubric, !rubric.isEmpty {
+                    Text(rubric)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.secondaryText)
+                        .lineLimit(2)
+                }
+                Spacer()
+                Button("Revert to built-in") { compiler.clearProfile() }
+                    .controlSize(.small)
+            }
+        }
+
+        if !compiler.status.isEmpty {
+            Text(compiler.status)
+                .font(.system(size: 11))
+                .foregroundStyle(Color.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

@@ -1,6 +1,8 @@
 import AppKit
 import FocusCore
+import PDFKit
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 /// Reading list window: `focus://reader`, More → Reading list, or Settings → Read later.
@@ -125,6 +127,7 @@ struct ReaderStyle: Equatable {
 
 struct ReaderView: View {
     var embedded = false
+    var openAsk: (String, String?) -> Void = { _, _ in }
     @ObservedObject private var store = ReaderStore.shared
     @ObservedObject private var selection = ReaderSelection.shared
     @State private var section: ReaderSection? = .location(.inbox)
@@ -175,6 +178,16 @@ struct ReaderView: View {
                         embeddedTab(.highlights, title: "Highlights", count: store.items.reduce(0) { $0 + $1.highlights.count })
                     }
                     Spacer(minLength: 4)
+                    Button { importPDFFile() } label: {
+                        Image(systemName: "doc.badge.plus")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(Color.primary.opacity(0.06)))
+                    }
+                    .buttonStyle(.plainHit)
+                    .help("Import PDF paper or notes")
+                    .accessibilityLabel("Import PDF")
+
                     Button { adding = true } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 12, weight: .semibold))
@@ -182,7 +195,7 @@ struct ReaderView: View {
                             .background(Circle().fill(Color.primary.opacity(0.06)))
                     }
                     .buttonStyle(.plainHit)
-                    .help("Save a link")
+                    .help("Save a link or arXiv URL")
                     .accessibilityLabel("Save a link")
                     .popover(isPresented: $adding, arrowEdge: .bottom) { addLinkPopover }
                 }
@@ -240,7 +253,7 @@ struct ReaderView: View {
 
             Group {
                 if let item = current {
-                    ArticleDetail(item: item, style: style, showHighlights: $showHighlights, next: selectNext)
+                    ArticleDetail(item: item, style: style, showHighlights: $showHighlights, openAsk: openAsk, next: selectNext)
                         .id(item.id)
                 } else {
                     ContentUnavailableView("Nothing open", systemImage: "book",
@@ -282,7 +295,7 @@ struct ReaderView: View {
             .navigationSplitViewColumnWidth(min: 360, ideal: 400, max: 520)
         } detail: {
             if let item = current {
-                ArticleDetail(item: item, style: style, showHighlights: $showHighlights, next: selectNext)
+                ArticleDetail(item: item, style: style, showHighlights: $showHighlights, openAsk: openAsk, next: selectNext)
                     .id(item.id)
             } else {
                 ContentUnavailableView("Nothing open", systemImage: "book",
@@ -333,12 +346,16 @@ struct ReaderView: View {
 
     private var addLinkPopover: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Save a link").font(.system(size: 13, weight: .semibold))
-            TextField("https://", text: $newLink)
+            Text("Save a link or arXiv paper").font(.system(size: 13, weight: .semibold))
+            TextField("https:// (supports arxiv.org/abs/… and PDFs)", text: $newLink)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 320)
                 .onSubmit(addLink)
             HStack {
+                Button("Import PDF…") {
+                    adding = false
+                    importPDFFile()
+                }
                 Spacer()
                 Button("Cancel") { adding = false }
                 Button("Save", action: addLink)
@@ -347,6 +364,17 @@ struct ReaderView: View {
             }
         }
         .padding(16)
+    }
+
+    private func importPDFFile() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let url = panel.url, let id = store.importPDF(from: url) {
+            section = .location(.inbox)
+            selection.selected = id
+        }
     }
 
     // MARK: Article list
@@ -586,10 +614,12 @@ private struct ArticleDetail: View {
     let item: ReadingItem
     let style: ReaderStyle
     @Binding var showHighlights: Bool
+    var openAsk: (String, String?) -> Void = { _, _ in }
     let next: (UUID) -> Void
     @ObservedObject private var store = ReaderStore.shared
     @StateObject private var bridge = ReaderBridge()
     @State private var showStyle = false
+    @State private var pdfSelectionText: String = ""
     @AppStorage("reader.theme") private var theme = ReaderStyle.Theme.auto.rawValue
     @AppStorage("reader.font") private var font = ReaderStyle.Font.newYork.rawValue
     @AppStorage("reader.size") private var size = 19
@@ -616,7 +646,14 @@ private struct ArticleDetail: View {
         .navigationSubtitle(subtitle)
         .onAppear {
             store.markOpened(item.id)
-            if !item.hasContent || store.articleHTML(item.id) == nil { store.refetch(item.id) }
+            let missingFile = (item.isPDF == true) ? !store.hasPDF(item.id) : (store.articleHTML(item.id) == nil)
+            if !item.hasContent || missingFile { store.refetch(item.id) }
+            FocusActivityTracker.shared.set(.init(
+                category: FocusActivityTracker.category(forReadingItem: item),
+                title: item.title,
+                summary: "Reading \(item.title)",
+                source: "in-app:reader"
+            ))
             bridge.onKey = { key in
                 switch key {
                 case "e": move(to: item.location == .archive ? .inbox : .archive)
@@ -626,11 +663,18 @@ private struct ArticleDetail: View {
                 }
             }
         }
+        .onDisappear {
+            FocusActivityTracker.shared.clear(source: "in-app:reader")
+        }
         .onChange(of: style) { _, s in bridge.apply(s) }
     }
 
     @ViewBuilder private var content: some View {
-        if item.hasContent, let html = store.articleHTML(item.id) {
+        if item.isPDF == true, store.hasPDF(item.id) {
+            PDFReaderView(url: store.pdfURL(item.id), itemID: item.id, initialProgress: item.progress) { sel in
+                pdfSelectionText = sel
+            }
+        } else if item.hasContent, let html = store.articleHTML(item.id) {
             ArticleWebView(item: item, body: html, style: style, bridge: bridge)
         } else if store.fetching.contains(item.id) {
             ProgressView("Getting the article…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -658,10 +702,29 @@ private struct ArticleDetail: View {
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
+            Button {
+                let hl = item.highlights.map { "- \"\($0.text)\"" + ($0.note.map { " (Note: \($0))" } ?? "") }.joined(separator: "\n")
+                let prompt = item.highlights.isEmpty
+                    ? "Quiz me on the key ideas and technical takeaways from \"\(item.title)\"."
+                    : "Quiz me with 3 concrete retrieval questions based on my highlights from \"\(item.title)\", one question at a time."
+                let ctx = "Reading List article: \(item.title) (\(item.url))\nSummary: \(item.summary ?? "")\nHighlights:\n\(hl)"
+                openAsk(prompt, ctx)
+            } label: {
+                Label("Quiz / Ask Focus", systemImage: "sparkles")
+            }
+            .help("Ask Focus or get quizzed on this article and its highlights")
+
             Button { showStyle.toggle() } label: { Label("Appearance", systemImage: "textformat.size") }
                 .help("Theme, typeface and text size")
                 .popover(isPresented: $showStyle, arrowEdge: .bottom) { stylePopover }
-            Button { bridge.highlightSelection() } label: { Label("Highlight", systemImage: "highlighter") }
+            Button {
+                if item.isPDF == true {
+                    let t = pdfSelectionText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !t.isEmpty { _ = store.addHighlight(item.id, text: t) }
+                } else {
+                    bridge.highlightSelection()
+                }
+            } label: { Label("Highlight", systemImage: "highlighter") }
                 .help("Highlight the selected text (H)")
                 .disabled(!item.hasContent)
             Button { showHighlights.toggle() } label: { Label("Highlights", systemImage: "sidebar.right") }
@@ -1145,4 +1208,76 @@ private struct ArticleWebView: NSViewRepresentable {
       });
     })();
     """#
+}
+
+
+// MARK: - Native PDF Viewer (arXiv / Imported PDFs)
+
+private struct PDFReaderView: NSViewRepresentable {
+    let url: URL
+    let itemID: UUID
+    let initialProgress: Double
+    let onSelectionChanged: (String) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(itemID: itemID, onSelectionChanged: onSelectionChanged)
+    }
+
+    func makeNSView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.displayMode = .singlePageContinuous
+        view.displaysPageBreaks = true
+        view.backgroundColor = .windowBackgroundColor
+        if let doc = PDFDocument(url: url) {
+            view.document = doc
+            if initialProgress > 0.02, doc.pageCount > 1 {
+                let target = min(doc.pageCount - 1, max(0, Int((initialProgress * Double(doc.pageCount - 1)).rounded())))
+                if let page = doc.page(at: target) { view.go(to: page) }
+            }
+        }
+        NotificationCenter.default.addObserver(
+            context.coordinator, selector: #selector(Coordinator.pageChanged(_:)),
+            name: .PDFViewPageChanged, object: view
+        )
+        NotificationCenter.default.addObserver(
+            context.coordinator, selector: #selector(Coordinator.selectionChanged(_:)),
+            name: .PDFViewSelectionChanged, object: view
+        )
+        return view
+    }
+
+    func updateNSView(_ nsView: PDFView, context: Context) {
+        if nsView.document?.documentURL != url, let doc = PDFDocument(url: url) {
+            nsView.document = doc
+        }
+    }
+
+    final class Coordinator: NSObject {
+        let itemID: UUID
+        let onSelectionChanged: (String) -> Void
+
+        init(itemID: UUID, onSelectionChanged: @escaping (String) -> Void) {
+            self.itemID = itemID
+            self.onSelectionChanged = onSelectionChanged
+        }
+
+        @objc func pageChanged(_ note: Notification) {
+            guard let view = note.object as? PDFView,
+                  let doc = view.document, doc.pageCount > 1,
+                  let page = view.currentPage else { return }
+            let idx = doc.index(for: page)
+            let progress = Double(idx) / Double(max(1, doc.pageCount - 1))
+            let id = itemID
+            Task { @MainActor in
+                ReaderStore.shared.setProgress(id, progress)
+            }
+        }
+
+        @objc func selectionChanged(_ note: Notification) {
+            guard let view = note.object as? PDFView else { return }
+            let text = view.currentSelection?.string ?? ""
+            DispatchQueue.main.async { self.onSelectionChanged(text) }
+        }
+    }
 }
