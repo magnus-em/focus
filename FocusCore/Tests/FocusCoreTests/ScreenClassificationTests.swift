@@ -600,6 +600,8 @@ final class SocialFeedPolicyTests: XCTestCase {
             title: "Opinion | The Rise and Fall of …mphal Arch - The New York Times",
             text: "The history of the arch, for example, explains because it was built").category, "Leisure")
         XCTAssertEqual(ScreenClassificationPolicy.readingAlternative(title: "Markets slide on rate fears - Reuters"), "Leisure")
+        XCTAssertEqual(ScreenClassificationPolicy.readingAlternative(title: "The Wall Street Journal - Brea…mic News, World News and Video"), "Leisure")
+        XCTAssertEqual(ScreenClassificationPolicy.readingAlternative(title: "The New York Times - Breaking… News, World News and Videos"), "Leisure")
         XCTAssertNil(ScreenClassificationPolicy.readingAlternative(title: "I Spent a Week in a Hacker House - The Atlantic"))
         XCTAssertNil(ScreenClassificationPolicy.readingAlternative(title: "The CNN architecture explained - Towards Data Science"))
     }

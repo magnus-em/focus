@@ -554,7 +554,9 @@ public enum ScreenClassificationPolicy {
                       "the guardian", "bbc news", "cnn", "reuters", "bloomberg", "politico", "axios", "financial times",
                       "the economist", "los angeles times", "usa today", "nbc news", "abc news", "cbs news", "fox news", "ap news",
                       "the verge", "the new york post", "yale daily news"]
-        return papers.contains { title.hasSuffix(" - \($0)") || title.hasSuffix(" | \($0)") || title.hasSuffix(" — \($0)") }
+        // 11/23: WSJ's front page, Chrome-cut to "The Wall Street Journal - Brea…mic News…", was Reading.
+        return papers.contains { title.hasSuffix(" - \($0)") || title.hasSuffix(" | \($0)") || title.hasSuffix(" — \($0)")
+            || title.hasPrefix("\($0) - ") || title.hasPrefix("\($0) | ") }
     }
 
     public static func readingAlternative(title: String) -> String? {
