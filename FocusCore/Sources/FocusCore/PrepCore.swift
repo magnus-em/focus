@@ -209,11 +209,22 @@ public struct PrepRep: Identifiable, Equatable, Sendable {
     public var notes: String
     /// Historical bulk-imported accepts that were never self-rated; kept for coverage, excluded from clean-rate stats.
     public var unrated: Bool
+    /// Interview habits telemetry (all optional for backward compatibility).
+    public var assertsFirst: Bool?
+    /// 0 = none, 1 = small nudge, 2 = approach hint, 3 = saw solution.
+    public var hintLevel: Int?
+    public var selfCaughtBugs: Int?
+    public var externalBugs: Int?
+    public var statedComplexity: Bool?
+    public var fromBlank: Bool?
 
     public init(id: UUID = UUID(), itemID: String, title: String, track: ProblemDomain, topic: String,
                 difficulty: ProblemDifficulty, date: Date, rating: Confidence, seconds: Double?,
                 targetMinutes: Int, usedHelp: Bool, failureMode: PrepFailureMode? = nil,
-                notes: String = "", unrated: Bool = false) {
+                notes: String = "", unrated: Bool = false,
+                assertsFirst: Bool? = nil, hintLevel: Int? = nil,
+                selfCaughtBugs: Int? = nil, externalBugs: Int? = nil,
+                statedComplexity: Bool? = nil, fromBlank: Bool? = nil) {
         self.id = id
         self.itemID = itemID
         self.title = title
@@ -224,14 +235,21 @@ public struct PrepRep: Identifiable, Equatable, Sendable {
         self.rating = rating
         self.seconds = seconds
         self.targetMinutes = max(1, targetMinutes)
-        self.usedHelp = usedHelp
+        self.usedHelp = usedHelp || ((hintLevel ?? 0) > 0)
         self.failureMode = failureMode
         self.notes = notes
         self.unrated = unrated
+        self.assertsFirst = assertsFirst
+        self.hintLevel = hintLevel
+        self.selfCaughtBugs = selfCaughtBugs
+        self.externalBugs = externalBugs
+        self.statedComplexity = statedComplexity
+        self.fromBlank = fromBlank
     }
 
     public var targetSeconds: Double { Double(targetMinutes * 60) }
-    public var isClean: Bool { !unrated && rating == .solid && !usedHelp }
+    public var effectiveHintLevel: Int { hintLevel ?? (usedHelp ? 2 : 0) }
+    public var isClean: Bool { !unrated && rating == .solid && !usedHelp && effectiveHintLevel == 0 }
     public var onPace: Bool? { seconds.map { $0 <= targetSeconds } }
     public var isInterviewReady: Bool { isClean && (onPace ?? true) }
     var score: Int { rating == .solid ? 2 : rating == .shaky ? 1 : 0 }
@@ -243,14 +261,29 @@ public struct PrepRepMeta: Codable, Equatable, Sendable {
     public var targetMinutes: Int?
     public var failureMode: PrepFailureMode?
     public var unrated: Bool
+    public var assertsFirst: Bool?
+    public var hintLevel: Int?
+    public var selfCaughtBugs: Int?
+    public var externalBugs: Int?
+    public var statedComplexity: Bool?
+    public var fromBlank: Bool?
 
     public init(itemID: String, seconds: Double? = nil, targetMinutes: Int? = nil,
-                failureMode: PrepFailureMode? = nil, unrated: Bool = false) {
+                failureMode: PrepFailureMode? = nil, unrated: Bool = false,
+                assertsFirst: Bool? = nil, hintLevel: Int? = nil,
+                selfCaughtBugs: Int? = nil, externalBugs: Int? = nil,
+                statedComplexity: Bool? = nil, fromBlank: Bool? = nil) {
         self.itemID = itemID
         self.seconds = seconds
         self.targetMinutes = targetMinutes
         self.failureMode = failureMode
         self.unrated = unrated
+        self.assertsFirst = assertsFirst
+        self.hintLevel = hintLevel
+        self.selfCaughtBugs = selfCaughtBugs
+        self.externalBugs = externalBugs
+        self.statedComplexity = statedComplexity
+        self.fromBlank = fromBlank
     }
 }
 
@@ -434,6 +467,8 @@ public enum PrepScheduler {
         public let lastOnPace: Bool?
         public let lastFailureMode: PrepFailureMode?
         public let mastery: PrepMastery
+        public let distinctCleanDays: Int
+        public var hasDistinctDayCleanRedo: Bool { distinctCleanDays >= 2 }
 
         public func isDue(at now: Date, calendar: Calendar = .current) -> Bool {
             calendar.startOfDay(for: now) >= calendar.startOfDay(for: nextDue)
@@ -448,6 +483,9 @@ public enum PrepScheduler {
         let rated = reps.filter { !$0.unrated }.sorted { $0.date < $1.date }
         guard let latest = rated.last else { return nil }
 
+        let cleanDays = Set(rated.filter(\.isInterviewReady).map { calendar.startOfDay(for: $0.date) })
+        let distinctCleanDays = cleanDays.count
+
         var interval: Double = 0
         for rep in rated {
             interval = nextInterval(current: interval, rating: rep.rating, usedHelp: rep.usedHelp,
@@ -458,7 +496,7 @@ public enum PrepScheduler {
         let mastery: PrepMastery
         if latest.rating == .struggled || (latest.rating == .shaky && latest.usedHelp) {
             mastery = .shaky
-        } else if interval >= 30 && latest.isInterviewReady {
+        } else if interval >= 30 && latest.isInterviewReady && distinctCleanDays >= 2 {
             mastery = .mastered
         } else if interval >= 7 && latest.isClean {
             mastery = .solid
@@ -469,7 +507,8 @@ public enum PrepScheduler {
         return ReviewState(itemID: latest.itemID, ratedReps: rated.count, intervalDays: interval,
                            lastDate: latest.date, nextDue: due, lastRating: latest.rating,
                            lastUsedHelp: latest.usedHelp, lastOnPace: latest.onPace,
-                           lastFailureMode: latest.failureMode, mastery: mastery)
+                           lastFailureMode: latest.failureMode, mastery: mastery,
+                           distinctCleanDays: distinctCleanDays)
     }
 
     public static func nextInterval(current: Double, rating: Confidence, usedHelp: Bool,
@@ -542,10 +581,11 @@ public enum PrepScheduler {
 
 public enum PrepPlanner {
     public enum SlotKind: String, Equatable, Sendable {
-        case coldRedo   = "Cold redo"
-        case primary    = "Core timed"
-        case secondary  = "Interleaved"
-        case quickDrill = "Recall / drill"
+        case companyTarget = "Company final"
+        case coldRedo      = "Cold redo"
+        case primary       = "Core timed"
+        case secondary     = "Interleaved"
+        case quickDrill    = "Recall / drill"
     }
 
     public struct Slot: Identifiable, Equatable, Sendable {
@@ -598,8 +638,46 @@ public enum PrepPlanner {
     public static func plan(budgetMinutes: Int, config: PrepConfig, catalog: [PrepItem], reps: [PrepRep],
                             weeklyTrackMinutes: [ProblemDomain: Double], todayDoneIDs: Set<String>,
                             skippedIDs: Set<String> = [], swapOffsets: [String: Int] = [:],
+                            activeTargetList: PrepTargetList? = nil,
                             now: Date = Date(), calendar: Calendar = .current) -> Plan {
         let catalogByID = Dictionary(catalog.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+
+        // Company Final Mode: when an active target list is inside the final window,
+        // rank strictly by company frequency × need (bypassing broad coverage & premium filters).
+        if let targetList = activeTargetList, targetList.isInFinalWindow(at: now) {
+            let states = PrepScheduler.allStates(reps, calendar: calendar)
+            let ranked = PrepTargetPlanner.rankedQueue(
+                list: targetList, catalogByID: catalogByID, reps: reps, states: states,
+                todayDoneIDs: todayDoneIDs, skippedIDs: skippedIDs, now: now, calendar: calendar
+            )
+            if !ranked.isEmpty {
+                var slots: [Slot] = []
+                var usedIDs = Set<String>()
+                var remaining = max(30, budgetMinutes)
+                let maxSlots = budgetMinutes >= 105 ? 4 : 3
+                for idx in 0..<maxSlots {
+                    let candidates = ranked.filter { !usedIDs.contains($0.item.id) }
+                    guard !candidates.isEmpty else { break }
+                    let slotID = "target-\(idx)"
+                    let offset = (swapOffsets[slotID] ?? 0) % candidates.count
+                    let pick = candidates[offset]
+                    let est = max(15, min(35, pick.item.targetMinutes))
+                    if idx > 0 && remaining < 15 { break }
+                    slots.append(Slot(
+                        id: slotID, kind: .companyTarget, item: pick.item,
+                        estimatedMinutes: est, reason: pick.reason,
+                        candidateCount: candidates.count
+                    ))
+                    usedIDs.insert(pick.item.id)
+                    remaining -= est
+                }
+                let t1Total = targetList.tier1Items.filter { !$0.alreadyAsked }.count
+                let t1Clean = ranked.filter { $0.target.tier == 1 && $0.isCleanlyMastered }.count
+                let summary = "\(targetList.company) Final Mode · \(t1Clean)/\(t1Total) Tier-1 clean + follow-ups coded · ranked by frequency × need."
+                return Plan(budgetMinutes: budgetMinutes, slots: slots, summary: summary, trackOrder: [targetList.track])
+            }
+        }
+
         let weights = config.normalizedWeights(now: now)
         let totalWeek = max(1.0, weeklyTrackMinutes.values.reduce(0, +))
         let hasWeekData = weeklyTrackMinutes.values.reduce(0, +) >= 15
@@ -966,6 +1044,85 @@ public enum PrepAnalytics {
             .sorted { $0.0 > $1.0 }
     }
 
+    public struct HabitsSummary: Equatable, Sendable {
+        public struct WeekPoint: Equatable, Identifiable, Sendable {
+            public var weekStart: Date
+            public var logged: Int
+            public var assertsRate: Double?
+            public var zeroHintRate: Double?
+            public var cleanComplexityRate: Double?
+            public var id: Date { weekStart }
+        }
+
+        public var totalLogged: Int
+        public var assertsLogged: Int
+        public var assertsYes: Int
+        public var hintLogged: Int
+        public var zeroHintCount: Int
+        public var avgHintLevel: Double?
+        public var selfCaughtBugs: Int
+        public var externalBugs: Int
+        public var complexityLogged: Int
+        public var complexityClean: Int
+        public var weekly: [WeekPoint]
+
+        public var assertsRate: Double? { assertsLogged > 0 ? Double(assertsYes) / Double(assertsLogged) : nil }
+        public var zeroHintRate: Double? { hintLogged > 0 ? Double(zeroHintCount) / Double(hintLogged) : nil }
+        public var selfCaughtBugShare: Double? {
+            let total = selfCaughtBugs + externalBugs
+            return total > 0 ? Double(selfCaughtBugs) / Double(total) : nil
+        }
+        public var cleanComplexityRate: Double? { complexityLogged > 0 ? Double(complexityClean) / Double(complexityLogged) : nil }
+    }
+
+    public static func habits(_ reps: [PrepRep], days: Int = 28, now: Date = Date(),
+                              calendar: Calendar = .current) -> HabitsSummary {
+        let cutoff = calendar.date(byAdding: .day, value: -days, to: calendar.startOfDay(for: now)) ?? .distantPast
+        let scoped = reps.filter { !$0.unrated && $0.date >= cutoff }
+
+        let aLogged = scoped.filter { $0.assertsFirst != nil }
+        let aYes = aLogged.filter { $0.assertsFirst == true }.count
+        let hLogged = scoped.filter { $0.hintLevel != nil }
+        let zeroH = hLogged.filter { ($0.hintLevel ?? 0) == 0 }.count
+        let avgH = hLogged.isEmpty ? nil : Double(hLogged.reduce(0) { $0 + ($1.hintLevel ?? 0) }) / Double(hLogged.count)
+        let selfB = scoped.reduce(0) { $0 + max(0, $1.selfCaughtBugs ?? 0) }
+        let extB = scoped.reduce(0) { $0 + max(0, $1.externalBugs ?? 0) }
+        let cLogged = scoped.filter { $0.statedComplexity != nil }
+        let cClean = cLogged.filter { $0.statedComplexity == true }.count
+
+        let todayStart = calendar.startOfDay(for: now)
+        var weekly: [HabitsSummary.WeekPoint] = []
+        for w in (0..<4).reversed() {
+            let end = calendar.date(byAdding: .day, value: -w * 7 + 1, to: todayStart)!
+            let start = calendar.date(byAdding: .day, value: -7, to: end)!
+            let slice = scoped.filter { $0.date >= start && $0.date < end }
+            let sa = slice.filter { $0.assertsFirst != nil }
+            let sh = slice.filter { $0.hintLevel != nil }
+            let sc = slice.filter { $0.statedComplexity != nil }
+            weekly.append(.init(
+                weekStart: start,
+                logged: slice.count,
+                assertsRate: sa.isEmpty ? nil : Double(sa.filter { $0.assertsFirst == true }.count) / Double(sa.count),
+                zeroHintRate: sh.isEmpty ? nil : Double(sh.filter { ($0.hintLevel ?? 0) == 0 }.count) / Double(sh.count),
+                cleanComplexityRate: sc.isEmpty ? nil : Double(sc.filter { $0.statedComplexity == true }.count) / Double(sc.count)
+            ))
+        }
+
+        return HabitsSummary(
+            totalLogged: scoped.count,
+            assertsLogged: aLogged.count,
+            assertsYes: aYes,
+            hintLogged: hLogged.count,
+            zeroHintCount: zeroH,
+            avgHintLevel: avgH,
+            selfCaughtBugs: selfB,
+            externalBugs: extB,
+            complexityLogged: cLogged.count,
+            complexityClean: cClean,
+            weekly: weekly
+        )
+    }
+
     static func median(_ xs: [Double]) -> Double? {
         let s = xs.sorted()
         guard !s.isEmpty else { return nil }
@@ -975,7 +1132,19 @@ public enum PrepAnalytics {
 
 // MARK: - Timed Mock Interviews & Starter Code
 
+public struct PrepMockCheckpoint: Equatable, Identifiable, Sendable {
+    public var minute: Int
+    public var title: String
+    public var detail: String
+    public var id: Int { minute }
+
+    public init(minute: Int, title: String, detail: String) {
+        self.minute = minute; self.title = title; self.detail = detail
+    }
+}
+
 public enum PrepMockPreset: String, Codable, CaseIterable, Identifiable, Sendable {
+    case swe60 = "SWE 60m Final"
     case swe45 = "SWE Technical (45m)"
     case quant45 = "Quant Screen (45m)"
     case ml45 = "ML Coding + Theory (45m)"
@@ -985,13 +1154,14 @@ public enum PrepMockPreset: String, Codable, CaseIterable, Identifiable, Sendabl
 
     public var totalMinutes: Int {
         switch self {
+        case .swe60, .mixed60: 60
         case .swe45, .quant45, .ml45: 45
-        case .mixed60: 60
         }
     }
 
     public var subtitle: String {
         switch self {
+        case .swe60: "1 target-list problem + follow-ups · 5m/20m/45m checkpoints"
         case .swe45: "2 unseen SWE Mediums · strict clock, hints locked"
         case .quant45: "3 Quant probability & market-making problems · strict clock"
         case .ml45: "1 ML Coding from scratch + 2 ML Theory deep dives"
@@ -1001,9 +1171,34 @@ public enum PrepMockPreset: String, Codable, CaseIterable, Identifiable, Sendabl
 
     public var primaryTrack: ProblemDomain {
         switch self {
-        case .swe45, .mixed60: .swe
+        case .swe60, .swe45, .mixed60: .swe
         case .quant45: .quant
         case .ml45: .ml
+        }
+    }
+
+    public var checkpoints: [PrepMockCheckpoint] {
+        switch self {
+        case .swe60:
+            return [
+                PrepMockCheckpoint(minute: 5, title: "Clarified & asserts typed?", detail: "Example + edge + hard-path asserts before coding"),
+                PrepMockCheckpoint(minute: 20, title: "Is base code green?", detail: "Aim for a working tested base solution by min 20"),
+                PrepMockCheckpoint(minute: 45, title: "Follow-up & O(__) clean?", detail: "Wrap follow-up code and state exact time/space complexity"),
+            ]
+        case .swe45:
+            return [
+                PrepMockCheckpoint(minute: 5, title: "Clarified & asserts typed?", detail: "Lock down edge cases before coding Q1"),
+                PrepMockCheckpoint(minute: 22, title: "Move to Q2", detail: "Wrap Q1 and transition to second problem"),
+            ]
+        case .quant45, .ml45:
+            return [
+                PrepMockCheckpoint(minute: 20, title: "Midpoint pace check", detail: "Verify you're on schedule for remaining slots"),
+            ]
+        case .mixed60:
+            return [
+                PrepMockCheckpoint(minute: 20, title: "SWE slot done?", detail: "Transition cleanly to Quant + ML slots"),
+                PrepMockCheckpoint(minute: 45, title: "Final 15 min", detail: "Wrap ML Theory + review edge cases"),
+            ]
         }
     }
 }
@@ -1049,6 +1244,24 @@ public struct PrepMockSession: Codable, Equatable, Identifiable, Sendable {
         max(0, totalSeconds - now.timeIntervalSince(startedAt))
     }
 
+    public func elapsedTotal(at now: Date) -> TimeInterval {
+        max(0, now.timeIntervalSince(startedAt))
+    }
+
+    /// The next upcoming pacing checkpoint, or the most recently crossed one (within 90s).
+    public func nextCheckpoint(at now: Date) -> PrepMockCheckpoint? {
+        let mins = elapsedTotal(at: now) / 60.0
+        return preset.checkpoints.first { Double($0.minute) > mins }
+    }
+
+    public func activeCheckpointAlert(at now: Date) -> PrepMockCheckpoint? {
+        let secs = elapsedTotal(at: now)
+        return preset.checkpoints.last { cp in
+            let target = Double(cp.minute * 60)
+            return secs >= target && secs <= target + 90
+        }
+    }
+
     public func currentSlotElapsed(at now: Date) -> TimeInterval {
         guard slots.indices.contains(activeIndex) else { return 0 }
         return slots[activeIndex].elapsedSeconds + max(0, now.timeIntervalSince(slotStartedAt))
@@ -1073,8 +1286,24 @@ public struct PrepMockSession: Codable, Equatable, Identifiable, Sendable {
 
 public enum PrepMockPlanner {
     public static func build(preset: PrepMockPreset, catalog: [PrepItem], solvedIDs: Set<String>,
-                             dueQueue: [PrepScheduler.ReviewState], seed: Int = 0) -> PrepMockSession {
+                             dueQueue: [PrepScheduler.ReviewState],
+                             targetList: PrepTargetList? = nil, reps: [PrepRep] = [],
+                             seed: Int = 0) -> PrepMockSession {
         var used = Set<String>()
+        let catalogByID = Dictionary(catalog.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+
+        func pickFromTarget() -> PrepItem? {
+            guard let targetList else { return nil }
+            let states = PrepScheduler.allStates(reps)
+            let ranked = PrepTargetPlanner.rankedQueue(
+                list: targetList, catalogByID: catalogByID, reps: reps, states: states
+            ).filter { !used.contains($0.item.id) }
+            guard !ranked.isEmpty else { return nil }
+            let chosen = ranked[abs(seed) % min(ranked.count, 5)].item
+            used.insert(chosen.id)
+            return chosen
+        }
+
         func pick(track: ProblemDomain, format: PrepFormat? = nil, difficulty: ProblemDifficulty? = nil) -> PrepItem? {
             let candidates = catalog.filter { item in
                 guard item.track == track, !used.contains(item.id), !item.lcPaidOnly else { return false }
@@ -1095,11 +1324,15 @@ public enum PrepMockPlanner {
 
         var slots: [PrepMockSlot] = []
         switch preset {
+        case .swe60:
+            if let a = pickFromTarget() ?? pick(track: .swe, format: .algorithm, difficulty: .medium) ?? pick(track: .swe) {
+                slots.append(PrepMockSlot(item: a, allocatedMinutes: 60))
+            }
         case .swe45:
-            if let a = pick(track: .swe, format: .algorithm, difficulty: .medium) ?? pick(track: .swe) {
+            if let a = pickFromTarget() ?? pick(track: .swe, format: .algorithm, difficulty: .medium) ?? pick(track: .swe) {
                 slots.append(PrepMockSlot(item: a, allocatedMinutes: 22))
             }
-            if let b = pick(track: .swe, format: .algorithm, difficulty: .medium) ?? pick(track: .swe, format: .practical) ?? pick(track: .swe) {
+            if let b = pickFromTarget() ?? pick(track: .swe, format: .algorithm, difficulty: .medium) ?? pick(track: .swe, format: .practical) ?? pick(track: .swe) {
                 slots.append(PrepMockSlot(item: b, allocatedMinutes: 23))
             }
         case .quant45:

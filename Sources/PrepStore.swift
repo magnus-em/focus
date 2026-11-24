@@ -28,6 +28,7 @@ final class PrepStore: ObservableObject {
     @Published var activeMock: PrepMockSession?
     @Published var finishedMockForDebrief: PrepMockSession?
     @Published var ideLaunchStatus: String?
+    @Published private(set) var targetLists: [PrepTargetList] = []
     @Published var selectedBudget: Int = 90 {
         didSet {
             if selectedBudget != oldValue {
@@ -67,11 +68,16 @@ final class PrepStore: ObservableObject {
     private var screenAt: Date?
     private var ticker: Timer?
     private var syncTimer: Timer?
+    private var firedMockCheckpoints: Set<String> = []
     private var cancellables = Set<AnyCancellable>()
 
     private static let stateURL: URL = FileManager.default
         .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Focus/prep/state.json")
+
+    private static let targetsURL: URL = FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Focus/prep/targets.json")
 
     init(lcCatalog: LeetCodeCatalog, problemStore: ProblemStore, sessionStore: SessionStore, settings: AppSettings) {
         self.lcCatalog = lcCatalog
@@ -80,6 +86,7 @@ final class PrepStore: ObservableObject {
         self.settings = settings
 
         loadState()
+        loadTargets()
         selectedBudget = state.config.dailyTargetMinutes
         rebuildCatalog()
         migrateLegacyAttemptsIfNeeded()
@@ -143,6 +150,116 @@ final class PrepStore: ObservableObject {
         if let data = try? JSONEncoder().encode(state) {
             try? data.write(to: Self.stateURL, options: .atomic)
         }
+    }
+
+    // MARK: - Company Target Lists & Follow-Ups
+
+    var activeTargetList: PrepTargetList? {
+        targetLists.first { $0.isInFinalWindow() }
+    }
+
+    private func loadTargets() {
+        if let data = try? Data(contentsOf: Self.targetsURL) {
+            let dec = JSONDecoder()
+            dec.dateDecodingStrategy = .iso8601
+            if let decoded = try? dec.decode([PrepTargetList].self, from: data) {
+                targetLists = decoded
+                return
+            }
+        }
+        // First-run editable seed from the user's Nov 23 Anduril SWE Intern Final tracker.
+        targetLists = [PrepTargetSeeds.andurilFinal()]
+        saveTargets()
+    }
+
+    private func saveTargets() {
+        let dir = Self.targetsURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? enc.encode(targetLists) {
+            try? data.write(to: Self.targetsURL, options: .atomic)
+        }
+    }
+
+    func rankedTargets(for list: PrepTargetList, now: Date = Date()) -> [PrepTargetPlanner.RankedTarget] {
+        PrepTargetPlanner.rankedQueue(
+            list: list, catalogByID: byID, reps: reps, states: reviewStates, now: now
+        )
+    }
+
+    func targetItem(for itemID: String) -> (list: PrepTargetList, item: PrepTargetItem)? {
+        for list in targetLists {
+            if let hit = list.items.first(where: { $0.itemID == itemID }) {
+                return (list, hit)
+            }
+        }
+        return nil
+    }
+
+    func nextFollowUp(for itemID: String) -> (list: PrepTargetList, item: PrepTargetItem, followUp: PrepFollowUp)? {
+        PrepTargetPlanner.nextFollowUp(for: itemID, in: targetLists)
+    }
+
+    func setTargetListActive(_ id: String, active: Bool) {
+        for i in targetLists.indices {
+            if targetLists[i].id == id {
+                targetLists[i].active = active
+                targetLists[i].updatedAt = Date()
+            } else if active {
+                targetLists[i].active = false
+            }
+        }
+        saveTargets()
+        rebuildPlan()
+    }
+
+    func cycleFollowUpStatus(listID: String, itemID: String, followUpID: String) {
+        guard let li = targetLists.firstIndex(where: { $0.id == listID }),
+              let ii = targetLists[li].items.firstIndex(where: { $0.itemID == itemID }),
+              let fi = targetLists[li].items[ii].followUps.firstIndex(where: { $0.id == followUpID }) else { return }
+        targetLists[li].items[ii].followUps[fi].status = targetLists[li].items[ii].followUps[fi].status.next
+        targetLists[li].items[ii].followUps[fi].updatedAt = Date()
+        targetLists[li].updatedAt = Date()
+        saveTargets()
+        rebuildPlan()
+    }
+
+    func setFollowUpStatus(listID: String, itemID: String, followUpID: String, status: PrepFollowUp.Status) {
+        guard let li = targetLists.firstIndex(where: { $0.id == listID }),
+              let ii = targetLists[li].items.firstIndex(where: { $0.itemID == itemID }),
+              let fi = targetLists[li].items[ii].followUps.firstIndex(where: { $0.id == followUpID }) else { return }
+        targetLists[li].items[ii].followUps[fi].status = status
+        targetLists[li].items[ii].followUps[fi].updatedAt = Date()
+        targetLists[li].updatedAt = Date()
+        saveTargets()
+        rebuildPlan()
+    }
+
+    func addFollowUp(listID: String, itemID: String, prompt: String) {
+        guard let li = targetLists.firstIndex(where: { $0.id == listID }),
+              let ii = targetLists[li].items.firstIndex(where: { $0.itemID == itemID }) else { return }
+        targetLists[li].items[ii].followUps.append(PrepFollowUp(prompt: prompt))
+        targetLists[li].updatedAt = Date()
+        saveTargets()
+        rebuildPlan()
+    }
+
+    @discardableResult
+    func importTargetCSV(_ csv: String, company: String, role: String, track: ProblemDomain) -> PrepTargetImporter.ImportResult {
+        let res = PrepTargetImporter.parseCSV(csv, company: company, role: role, track: track, catalog: catalog)
+        if res.matchedCount > 0 {
+            for i in targetLists.indices { targetLists[i].active = false }
+            targetLists.insert(res.list, at: 0)
+            saveTargets()
+            rebuildPlan()
+        }
+        return res
+    }
+
+    var habitsSummary: PrepAnalytics.HabitsSummary {
+        PrepAnalytics.habits(reps, days: 28)
     }
 
     /// One-time migration of exact stopwatch seconds from the retired `leetCode.attempts.v1` UserDefaults blob.
@@ -251,7 +368,13 @@ final class PrepStore: ObservableObject {
                 usedHelp: e.needsReview,
                 failureMode: meta?.failureMode,
                 notes: e.notes,
-                unrated: unrated
+                unrated: unrated,
+                assertsFirst: meta?.assertsFirst,
+                hintLevel: meta?.hintLevel,
+                selfCaughtBugs: meta?.selfCaughtBugs,
+                externalBugs: meta?.externalBugs,
+                statedComplexity: meta?.statedComplexity,
+                fromBlank: meta?.fromBlank
             ))
             solved.insert(itemID)
         }
@@ -453,18 +576,42 @@ final class PrepStore: ObservableObject {
         }
         guard ticker == nil else { return }
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.now = Date() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let now = Date()
+                self.now = now
+                self.checkMockCheckpoints(at: now)
+            }
         }
         RunLoop.main.add(t, forMode: .common)
         ticker = t
+    }
+
+    private func checkMockCheckpoints(at now: Date) {
+        guard let mock = activeMock, mock.finishedAt == nil,
+              let cp = mock.activeCheckpointAlert(at: now) else { return }
+        let key = "\(mock.id.uuidString):\(cp.minute)"
+        guard !firedMockCheckpoints.contains(key) else { return }
+        firedMockCheckpoints.insert(key)
+        if settings.soundEnabled { NSSound(named: "Tink")?.play() }
+        AutopilotToast.shared.show(
+            from: nil,
+            to: mock.preset.primaryTrack.timerCategory,
+            reason: "\(cp.minute)m checkpoint: \(cp.title)",
+            detail: cp.detail
+        ) {}
     }
 
     // MARK: - Timed Mock Interviews, IDE Launcher & Mobile Sync
 
     func startMock(preset: PrepMockPreset) {
         let seed = Int(Date().timeIntervalSince1970 / 60)
-        let session = PrepMockPlanner.build(preset: preset, catalog: catalog, solvedIDs: solvedItemIDs, dueQueue: dueQueue, seed: seed)
+        let session = PrepMockPlanner.build(
+            preset: preset, catalog: catalog, solvedIDs: solvedItemIDs, dueQueue: dueQueue,
+            targetList: activeTargetList, reps: reps, seed: seed
+        )
         guard !session.slots.isEmpty else { return }
+        firedMockCheckpoints.removeAll()
         activeMock = session
         switchFocusTimerIfNeeded(to: preset.primaryTrack.timerCategory)
         updateTicker()
@@ -568,7 +715,11 @@ final class PrepStore: ObservableObject {
     @discardableResult
     func logRep(item: PrepItem, rating: Confidence, seconds: Double?, usedHelp: Bool,
                 failureMode: PrepFailureMode?, notes: String, at date: Date = Date(),
-                stopwatchID: UUID? = nil) -> Bool {
+                stopwatchID: UUID? = nil,
+                assertsFirst: Bool? = nil, hintLevel: Int? = nil,
+                selfCaughtBugs: Int? = nil, externalBugs: Int? = nil,
+                statedComplexity: Bool? = nil, fromBlank: Bool? = nil) -> Bool {
+        let effectiveUsedHelp = usedHelp || ((hintLevel ?? 0) > 0)
         let entryID = UUID()
         let minutes = seconds.map { max(1, Int(($0 / 60).rounded())) }
         let source = item.lcSlug != nil ? "LeetCode" : (item.sourceLabel.isEmpty ? item.track.rawValue : item.sourceLabel)
@@ -580,7 +731,7 @@ final class PrepStore: ObservableObject {
             categories: item.topic.isEmpty ? [] : [item.topic],
             difficulty: item.difficulty,
             source: source,
-            needsReview: usedHelp,
+            needsReview: effectiveUsedHelp,
             confidence: rating,
             notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
             url: item.url,
@@ -593,7 +744,13 @@ final class PrepStore: ObservableObject {
             seconds: seconds,
             targetMinutes: item.targetMinutes,
             failureMode: failureMode,
-            unrated: false
+            unrated: false,
+            assertsFirst: assertsFirst,
+            hintLevel: hintLevel,
+            selfCaughtBugs: selfCaughtBugs,
+            externalBugs: externalBugs,
+            statedComplexity: statedComplexity,
+            fromBlank: fromBlank
         )
         if let stopwatchID {
             state.unloggedStopwatches.removeAll { $0.id == stopwatchID }
@@ -691,6 +848,7 @@ final class PrepStore: ObservableObject {
             todayDoneIDs: todayDone,
             skippedIDs: skippedToday,
             swapOffsets: swapOffsets,
+            activeTargetList: activeTargetList,
             now: now
         )
     }

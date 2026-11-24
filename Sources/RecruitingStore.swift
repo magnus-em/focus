@@ -30,7 +30,28 @@ final class RecruitingStore: ObservableObject {
     private init() {
         applications = Self.load()
         doc = Self.loadPipeline()
+        seedAndurilIfMissing()
         stats = RecruitingPipeline.stats(for: doc.entries)
+    }
+
+    private func seedAndurilIfMissing() {
+        let seedID = "seed-anduril-lattice-2026"
+        guard !doc.tombstones.contains(seedID),
+              !doc.entries.contains(where: { $0.company.lowercased().contains("anduril") }) else { return }
+        let provisional = Calendar.current.date(byAdding: .day, value: 11, to: Calendar.current.startOfDay(for: Date()))
+        let entry = RecruitingPipeline.Entry(
+            id: seedID,
+            company: "Anduril (Lattice)",
+            role: "SWE Intern — Software Platform",
+            track: .swe,
+            stage: .onsite,
+            url: "https://www.anduril.com/careers/",
+            nextDate: provisional,
+            notes: "Tech screen (Nov 19, Dennis) DONE: Heaters ('towers & border crossings'). Awaiting final round: 60m coding + 30m HM behavioral.",
+            source: .manual
+        )
+        doc.entries.insert(entry, at: 0)
+        savePipeline()
     }
 
     var entries: [RecruitingPipeline.Entry] { doc.entries }

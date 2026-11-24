@@ -99,7 +99,7 @@ struct PrepHubView: View {
     var initialTab: Tab = .today
 
     enum Tab: String, CaseIterable, Identifiable {
-        case today = "Today", bank = "Bank", readiness = "Readiness"
+        case today = "Today", targets = "Targets", bank = "Bank", readiness = "Readiness"
         var id: String { rawValue }
     }
 
@@ -141,6 +141,13 @@ struct PrepHubView: View {
                     .frame(maxWidth: 960, alignment: .leading)
                     .frame(maxWidth: .infinity)
                 }
+            case .targets:
+                PrepTargetsTabView(
+                    store: store,
+                    startAndOpen: startAndOpen,
+                    onLogItem: { logTarget = $0 },
+                    openAsk: openAsk
+                )
             case .bank:
                 bankTab
             case .readiness:
@@ -193,7 +200,7 @@ struct PrepHubView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 280)
+            .frame(width: 340)
             Spacer()
             Button {
                 showAddCustom = true
@@ -231,6 +238,9 @@ struct PrepHubView: View {
     @ViewBuilder
     private var todayTab: some View {
         todayBudgetHero
+        if let activeList = store.activeTargetList {
+            CompanyFinalBanner(store: store, list: activeList, openTargetsTab: { tab = .targets })
+        }
         if let mock = store.activeMock {
             PrepActiveMockCard(store: store, mock: mock)
         }
@@ -588,7 +598,7 @@ struct PrepHubView: View {
                 HStack(spacing: 6) {
                     Text(slot.kind.rawValue)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(slot.kind == .coldRedo ? Color.orange : Color.secondaryText)
+                        .foregroundStyle(slot.kind == .companyTarget ? item.track.color : (slot.kind == .coldRedo ? Color.orange : Color.secondaryText))
                     prepPill(item.track.rawValue, color: item.track.color)
                     prepPill(item.difficulty.rawValue, color: item.difficulty.color)
                     Text("\(slot.estimatedMinutes)m")
@@ -1278,6 +1288,9 @@ struct PrepHubView: View {
             )
         }
 
+        // 3b. Interview process habits (asserts first, hint level, self-caught bugs, complexity)
+        PrepHabitsCard(summary: store.habitsSummary)
+
         // 4. Topic readiness per track
         let topics = PrepAnalytics.topics(store.reps, track: readinessTrack)
         let untouched = readinessTrack.categories.filter { c in !topics.contains { $0.topic == c } }
@@ -1527,6 +1540,11 @@ struct PrepDebriefSheet: View {
     @State private var timed: Bool
     @State private var notes = ""
     @State private var error: String? = nil
+    @State private var assertsFirst: Bool = false
+    @State private var hintLevel: Int
+    @State private var selfCaughtBugs: Int = 0
+    @State private var externalBugs: Int = 0
+    @State private var statedComplexity: Bool = false
 
     init(store: PrepStore, item: PrepItem?, stopwatch: CompletedStopwatch?, previewRating: Confidence? = nil,
          openAsk: @escaping (String, String?) -> Void = { _, _ in }) {
@@ -1536,7 +1554,9 @@ struct PrepDebriefSheet: View {
         self.openAsk = openAsk
         _chosenItem = State(initialValue: item)
         _rating = State(initialValue: previewRating)
-        _usedHelp = State(initialValue: stopwatch?.peekedHelp ?? false)
+        let peeked = stopwatch?.peekedHelp ?? false
+        _usedHelp = State(initialValue: peeked)
+        _hintLevel = State(initialValue: peeked ? 1 : 0)
         let exactMin = stopwatch.map { max(1, Int(($0.seconds / 60).rounded())) }
         _minutes = State(initialValue: exactMin ?? item?.targetMinutes ?? 20)
         _timed = State(initialValue: stopwatch != nil)
@@ -1641,8 +1661,73 @@ struct PrepDebriefSheet: View {
                 }
             }
 
-            Toggle("Used hints, AI, or the solution", isOn: $usedHelp)
-                .font(.system(size: 13))
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Hint level")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Spacer()
+                    Picker("", selection: $hintLevel) {
+                        Text("0 None").tag(0)
+                        Text("1 Nudge").tag(1)
+                        Text("2 Approach").tag(2)
+                        Text("3 Solution").tag(3)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: 280)
+                    .onChange(of: hintLevel) { _, lvl in usedHelp = lvl > 0 }
+                }
+
+                HStack(spacing: 14) {
+                    Toggle("Asserts before coding", isOn: $assertsFirst)
+                        .font(.system(size: 12))
+                    Toggle("Complexity O(__) clean", isOn: $statedComplexity)
+                        .font(.system(size: 12))
+                }
+
+                HStack(spacing: 14) {
+                    Stepper("Self-caught bugs: \(selfCaughtBugs)", value: $selfCaughtBugs, in: 0...20)
+                        .font(.system(size: 11.5)).controlSize(.small)
+                    Stepper("External bugs: \(externalBugs)", value: $externalBugs, in: 0...20)
+                        .font(.system(size: 11.5)).controlSize(.small)
+                }
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
+
+            if let item = activeItem, let next = store.nextFollowUp(for: item.id) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.turn.down.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                        Text("Next \(next.list.company) follow-up")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                        Spacer()
+                        Button("Can explain") {
+                            store.setFollowUpStatus(listID: next.list.id, itemID: next.item.itemID,
+                                                    followUpID: next.followUp.id, status: .canExplain)
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .buttonStyle(.plainHit)
+                        .foregroundStyle(Color.accentColor)
+                        Button("Coded ✓") {
+                            store.setFollowUpStatus(listID: next.list.id, itemID: next.item.itemID,
+                                                    followUpID: next.followUp.id, status: .coded)
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .buttonStyle(.plainHit)
+                        .foregroundStyle(Color.good)
+                    }
+                    Text(next.followUp.prompt)
+                        .font(.system(size: 12))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.accentColor.opacity(0.08)))
+            }
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("What slowed you down? (optional)")
@@ -1730,11 +1815,17 @@ struct PrepDebriefSheet: View {
             item: item,
             rating: rating,
             seconds: effectiveSeconds,
-            usedHelp: usedHelp,
+            usedHelp: usedHelp || hintLevel > 0,
             failureMode: failureMode,
             notes: notes,
             at: stopwatch?.endedAt ?? Date(),
-            stopwatchID: stopwatch?.id
+            stopwatchID: stopwatch?.id,
+            assertsFirst: assertsFirst,
+            hintLevel: hintLevel,
+            selfCaughtBugs: selfCaughtBugs,
+            externalBugs: externalBugs,
+            statedComplexity: statedComplexity,
+            fromBlank: true
         )
         if ok { dismiss() } else { error = "Couldn't save right now — try again." }
     }

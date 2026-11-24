@@ -18,7 +18,7 @@ struct PrepMockLauncherCard: View {
                 Spacer()
             }
 
-            HStack(spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 10)], spacing: 10) {
                 ForEach(PrepMockPreset.allCases) { preset in
                     Button { store.startMock(preset: preset) } label: {
                         VStack(alignment: .leading, spacing: 4) {
@@ -152,10 +152,53 @@ struct PrepActiveMockCard: View {
                         .buttonStyle(.plainHit)
                     }
                 }
+                if !mock.preset.checkpoints.isEmpty {
+                    let elapsedMins = mock.elapsedTotal(at: store.now) / 60.0
+                    HStack(spacing: 8) {
+                        ForEach(mock.preset.checkpoints) { cp in
+                            let reached = elapsedMins >= Double(cp.minute)
+                            let activeAlert = mock.activeCheckpointAlert(at: store.now)?.minute == cp.minute
+                            HStack(spacing: 5) {
+                                Image(systemName: reached ? "checkmark.circle.fill" : "clock")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(activeAlert ? Color.orange : (reached ? Color.good : Color.secondaryText))
+                                Text("\(cp.minute)m · \(cp.title)")
+                                    .font(.system(size: 11.5, weight: activeAlert ? .semibold : .medium))
+                                    .foregroundStyle(activeAlert ? Color.orange : (reached ? .primary : Color.secondaryText))
+                            }
+                            .padding(.horizontal, 9).padding(.vertical, 5)
+                            .background(Capsule().fill(activeAlert ? Color.orange.opacity(0.16) : Color.primary.opacity(0.05)))
+                            .help(cp.detail)
+                        }
+                        Spacer()
+                    }
+                }
+
                 if item.hasInlinePrompt {
                     AutoSizingMathView(content: item.prompt, fontSize: 13.5)
                         .padding(12)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.03)))
+                }
+
+                if let targetMatch = store.targetItem(for: item.id), !targetMatch.item.followUps.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("\(targetMatch.list.company) follow-ups (save for minute 20–60 after base code is green)")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Color.secondaryText)
+                        ForEach(targetMatch.item.followUps) { fu in
+                            HStack(spacing: 6) {
+                                Image(systemName: fu.status == .coded ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(fu.status == .coded ? Color.good : Color.orange)
+                                Text(fu.prompt)
+                                    .font(.system(size: 12))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.035)))
                 }
             }
         }

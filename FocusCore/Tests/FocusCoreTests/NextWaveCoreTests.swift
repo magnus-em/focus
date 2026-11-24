@@ -308,4 +308,88 @@ final class NextWaveCoreTests: XCTestCase {
         XCTAssertEqual(checkIn?.nextBlockCategory, "Recruiting")
         XCTAssertEqual(checkIn?.nextBlockMinutes, 30)
     }
+
+    // MARK: - Company Target Mode, Follow-Ups, Habits & CSV Importer
+
+    func testCompanyTargetModeRanksByFrequencyAndNeedAndSkipsAlreadyAsked() {
+        let cal = Calendar(identifier: .gregorian)
+        let now = cal.date(from: DateComponents(year: 2026, month: 11, day: 23, hour: 15))!
+        let seed = PrepTargetSeeds.andurilFinal(now: now)
+
+        let catalog: [PrepItem] = [
+            PrepItem(id: "lc:number-of-islands", track: .swe, format: .algorithm, title: "Number of Islands", topic: "Graphs", difficulty: .medium, frequency: 5, lcNumber: 200, lcSlug: "number-of-islands", lcListMask: 3),
+            PrepItem(id: "lc:course-schedule-ii", track: .swe, format: .algorithm, title: "Course Schedule II", topic: "Graphs", difficulty: .medium, frequency: 5, lcNumber: 210, lcSlug: "course-schedule-ii", lcListMask: 3),
+            PrepItem(id: "lc:video-stitching", track: .swe, format: .algorithm, title: "Video Stitching", topic: "Greedy", difficulty: .medium, frequency: 4, lcNumber: 1024, lcSlug: "video-stitching", lcListMask: 0),
+            PrepItem(id: "lc:heaters", track: .swe, format: .algorithm, title: "Heaters", topic: "Binary Search", difficulty: .medium, frequency: 3, lcNumber: 475, lcSlug: "heaters", lcListMask: 0),
+            PrepItem(id: "lc:shortest-word-distance", track: .swe, format: .algorithm, title: "Shortest Word Distance", topic: "Arrays & Hashing", difficulty: .easy, frequency: 3, lcNumber: 243, lcSlug: "shortest-word-distance", lcPaidOnly: true, lcListMask: 0),
+        ]
+
+        let plan = PrepPlanner.plan(
+            budgetMinutes: 90,
+            config: PrepConfig(hidePremium: true),
+            catalog: catalog,
+            reps: [],
+            weeklyTrackMinutes: [:],
+            todayDoneIDs: [],
+            activeTargetList: seed,
+            now: now,
+            calendar: cal
+        )
+
+        // Heaters was already asked in real screen -> excluded!
+        XCTAssertFalse(plan.slots.contains { $0.item.id == "lc:heaters" })
+        // Number of Islands (#1 REDO) takes slot 0!
+        XCTAssertEqual(plan.slots.first?.item.id, "lc:number-of-islands")
+        XCTAssertEqual(plan.slots.first?.kind, .companyTarget)
+        // Premium problem explicitly on target list is NOT hidden by hidePremium!
+        let ranked = PrepTargetPlanner.rankedQueue(list: seed, catalogByID: Dictionary(uniqueKeysWithValues: catalog.map { ($0.id, $0) }), reps: [], states: [:], now: now, calendar: cal)
+        XCTAssertTrue(ranked.contains { $0.item.id == "lc:shortest-word-distance" })
+    }
+
+    func testHabitsAnalyticsCSVImporterAndSwe60Checkpoints() {
+        let cal = Calendar(identifier: .gregorian)
+        let d1 = cal.date(from: DateComponents(year: 2026, month: 11, day: 20, hour: 14))!
+        let d2 = cal.date(from: DateComponents(year: 2026, month: 11, day: 23, hour: 14))!
+
+        let reps = [
+            PrepRep(itemID: "lc:number-of-islands", title: "Number of Islands", track: .swe, topic: "Graphs",
+                    difficulty: .medium, date: d1, rating: .solid, seconds: 1000, targetMinutes: 25, usedHelp: false,
+                    assertsFirst: false, hintLevel: 1, selfCaughtBugs: 1, externalBugs: 2, statedComplexity: false),
+            PrepRep(itemID: "lc:number-of-islands", title: "Number of Islands", track: .swe, topic: "Graphs",
+                    difficulty: .medium, date: d2, rating: .solid, seconds: 900, targetMinutes: 25, usedHelp: false,
+                    assertsFirst: true, hintLevel: 0, selfCaughtBugs: 2, externalBugs: 0, statedComplexity: true),
+        ]
+
+        // Rep 1 had hintLevel: 1 -> usedHelp auto-forced true -> NOT clean -> only 1 distinct clean day so far!
+        let state = PrepScheduler.reviewState(for: reps, calendar: cal)!
+        XCTAssertEqual(state.distinctCleanDays, 1)
+        XCTAssertFalse(state.hasDistinctDayCleanRedo)
+
+        let habits = PrepAnalytics.habits(reps, days: 28, now: d2, calendar: cal)
+        XCTAssertEqual(habits.assertsRate ?? -1, 0.5, accuracy: 0.001)
+        XCTAssertEqual(habits.zeroHintRate ?? -1, 0.5, accuracy: 0.001)
+        XCTAssertEqual(habits.selfCaughtBugShare ?? -1, 0.6, accuracy: 0.001)
+        XCTAssertEqual(habits.cleanComplexityRate ?? -1, 0.5, accuracy: 0.001)
+
+        // CSV importer
+        let csv = """
+        LC #,Problem,Tier,Rank,Status,Notes,Follow-ups
+        200,"Number of Islands",1,1,REDO,"Union-find crashed","Land appears over time; 8-dir diagonals"
+        475,Heaters,1,5,Asked in screen,"Solved with bisect","Tower covering most crossings"
+        """
+        let catalog = [
+            PrepItem(id: "lc:number-of-islands", track: .swe, format: .algorithm, title: "Number of Islands", topic: "Graphs", difficulty: .medium, lcNumber: 200, lcSlug: "number-of-islands"),
+            PrepItem(id: "lc:heaters", track: .swe, format: .algorithm, title: "Heaters", topic: "Binary Search", difficulty: .medium, lcNumber: 475, lcSlug: "heaters"),
+        ]
+        let imported = PrepTargetImporter.parseCSV(csv, company: "Anduril", catalog: catalog)
+        XCTAssertEqual(imported.matchedCount, 2)
+        XCTAssertEqual(imported.list.items[0].followUps.count, 2)
+        XCTAssertTrue(imported.list.items[1].alreadyAsked)
+
+        // 60m final mock checkpoints
+        let mock = PrepMockSession(preset: .swe60, startedAt: d2, slots: [PrepMockSlot(item: catalog[0], allocatedMinutes: 60)])
+        XCTAssertEqual(mock.nextCheckpoint(at: d2.addingTimeInterval(60))?.minute, 5)
+        XCTAssertEqual(mock.activeCheckpointAlert(at: d2.addingTimeInterval(5 * 60 + 15))?.minute, 5)
+        XCTAssertEqual(mock.activeCheckpointAlert(at: d2.addingTimeInterval(20 * 60 + 10))?.minute, 20)
+    }
 }

@@ -73,7 +73,7 @@ final class ScreenWatcher: ObservableObject {
     /// Time in Focus itself is logged (not read: its own text would feed the
     /// model "SWE 1:58:50"), labeled with what's running, and never counts as
     /// evidence for a switch.
-    static let ownBundle = "com.magnus.focus"
+    nonisolated static let ownBundle = "com.magnus.focus"
 
     /// Apps you've told it to skip (ATV Remote, a music player): never
     /// sampled, and dropped from the log, notes and off-task counts, past ones too.

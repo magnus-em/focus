@@ -505,7 +505,7 @@ struct FocusApp: App {
             )
             .modelContainer(focusContainer)
         } label: {
-            if timerManager.isActive || prepStore.isRunning {
+            if timerManager.isActive || prepStore.isRunning || prepStore.activeMock != nil {
                 TimerTicking(clock: timerManager.clock) {
                     MenuBarTitle(timer: timerManager, settings: settings, prep: prepStore)
                 }
@@ -526,7 +526,20 @@ struct MenuBarTitle: View {
     @ObservedObject private var streak = FocusStreakStore.shared
 
     var body: some View {
-        if let r = prep.state.running {
+        if let m = prep.activeMock, m.finishedAt == nil {
+            let elapsed = PrepClock.format(m.elapsedTotal(at: prep.now))
+            let cpText: String = {
+                if let alert = m.activeCheckpointAlert(at: prep.now) {
+                    return "  ·  \(alert.title)"
+                }
+                if let next = m.nextCheckpoint(at: prep.now) {
+                    return "  ·  @\(next.minute)m \(next.title)"
+                }
+                return " / \(m.preset.totalMinutes):00"
+            }()
+            let t = "Mock \(elapsed)\(cpText)"
+            Text(t).accessibilityLabel("Timed mock interview \(t)")
+        } else if let r = prep.state.running {
             let t = "\(r.track.rawValue)  \(PrepClock.format(r.elapsed(at: prep.now))) / \(r.targetMinutes):00"
             Text(t).accessibilityLabel("Interview prep attempt \(t)")
         } else {
