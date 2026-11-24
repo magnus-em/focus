@@ -2,7 +2,15 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-11-24 (Company Final Mode + VS Code from-blank launcher + LeetCode / NeetCode launch bar across all Interview Prep surfaces).
+Last touched: 2026-11-24 (Executive Strategist, Calm Wake-Up Card, Cold-Unassisted Guardrail, CS/Math/Quant Fundamentals Bank + 90% Calibration Arena, and Focus Superintelligence MCP Harness + `focus-coach` Antigravity plugin).
+
+## Executive Strategist, Cold-Unassisted & Superintelligence MCP Harness — 11/24
+
+- **Cold-Unassisted Enforcement** (`PrepCore.swift`, `PrepStore.swift`, `PrepView.swift`, `PrepTargetsView.swift`): 1 Hz AI-window detection during active Prep stopwatches/mocks fires a single calm `AutopilotToast` notice when an AI chat opens, records `aiAssisted` / `aiWindowSeconds` on `PrepRepMeta`, blocks AI-assisted reps from earning `isClean` or `.mastered`, and surfaces **Cold unassisted %** on `PrepHabitsCard` and `PrepDebriefSheet`.
+- **CS / Math / Quant Fundamentals + Course Promotion + Calibration** (`PrepCatalog.swift`, `CoursesView.swift`, `QuantDrills.swift`, `ZetamacView.swift`): added 32 curated fundamentals (12 CS Fundamentals, 12 Math Derivations, 8 Quant Modeling/Stats) under new `PrepFormat` cases; 1-click `"Add to Prep"` on every `CoursesView` shaky item; upgraded Math Sprint to 3 modes (`Arithmetic` · `Quant Flash` · `90% CI` logging to `Focus/coach/quant-calibration.jsonl`).
+- **Life-Aware Strategist & Calm Wake-Up Card** (`Strategist.swift`, `StrategistStore.swift`, `WakeUpCardPanel.swift`, `ClassCalendar.swift`, `LiveBriefingStore.swift`): full-calendar busy-window detection (`nextBusyWindow`), 2-year \$800k `NorthStar`, editable 1-line `LifeContext`, precomputed 5-bucket Contingency Ladder (`30m / 60m / 90m / 120m / 240m` via xAI Grok 4.7 with Claude Opus failover, plus Neon publish support), calm non-stealing Wake-Up Card on return after ≥25m away (`focus://wakeup`, `⌃⌥⌘J` → `Wake-up plan`), and unified Today Strategist card.
+- **Superintelligence MCP Harness & Global Plugin (`focus-coach`)** (`AgentHarness.swift`, `AgentHarnessBridge.swift`, `scripts/focus-mcp.py`, `agent-skills/`, `scripts/sync-agent-skills.sh`): Focus exports `Focus/agent/snapshot.json` every 60s and ingests idempotent write-backs from `Focus/agent/inbox.jsonl`; zero-dependency Python stdio MCP server exposes 8 `focus_*` tools; installed into `~/.gemini/config/plugins/focus-coach/` (and mirrored for Claude/Codex via `--all`) with 5 skills (`focus-briefing`, `jane-street-quant`, `quant-research-math`, `cs-systems-grill`, `frontier-ml-loop`).
+- **Verified**: 394/394 `FocusCore` tests pass, full macOS build clean, MCP stdio test suite passes across all 8 tools.
 
 ## Next-Wave Roadmap & "Shoulder Observer" Autonomous Tracking — 11/23
 

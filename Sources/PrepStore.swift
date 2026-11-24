@@ -69,6 +69,7 @@ final class PrepStore: ObservableObject {
     private var ticker: Timer?
     private var syncTimer: Timer?
     private var firedMockCheckpoints: Set<String> = []
+    private var alertedAIAssistIDs: Set<UUID> = []
     private var cancellables = Set<AnyCancellable>()
 
     private static let stateURL: URL = FileManager.default
@@ -374,7 +375,9 @@ final class PrepStore: ObservableObject {
                 selfCaughtBugs: meta?.selfCaughtBugs,
                 externalBugs: meta?.externalBugs,
                 statedComplexity: meta?.statedComplexity,
-                fromBlank: meta?.fromBlank
+                fromBlank: meta?.fromBlank,
+                aiAssisted: meta?.aiAssisted,
+                aiWindowSeconds: meta?.aiWindowSeconds
             ))
             solved.insert(itemID)
         }
@@ -510,7 +513,8 @@ final class PrepStore: ObservableObject {
             targetMinutes: target,
             startedAt: r.startedAt,
             endedAt: end,
-            peekedHelp: r.peekedHelp
+            peekedHelp: r.peekedHelp,
+            aiWindowSeconds: r.aiWindowSeconds
         )
         state.unloggedStopwatches.append(done)
         if state.unloggedStopwatches.count > 20 {
@@ -580,11 +584,38 @@ final class PrepStore: ObservableObject {
                 guard let self else { return }
                 let now = Date()
                 self.now = now
+                self.trackAIAssistTick()
                 self.checkMockCheckpoints(at: now)
             }
         }
         RunLoop.main.add(t, forMode: .common)
         ticker = t
+    }
+
+    private func trackAIAssistTick() {
+        guard let front = WindowTimelineRecorder.shared.front,
+              let provider = AIUsage.provider(bundle: front.bundle, url: front.url) else { return }
+        if var r = state.running {
+            r.aiWindowSeconds += 1
+            state.running = r
+            if r.aiWindowSeconds >= 5, alertedAIAssistIDs.insert(r.id).inserted {
+                AutopilotToast.shared.showNotice(
+                    title: "\(provider.rawValue) open",
+                    detail: "Timed rep marked AI-assisted — won't count as cold Mastered",
+                    accent: .orange
+                )
+            }
+        } else if var m = activeMock, m.finishedAt == nil {
+            m.aiWindowSeconds += 1
+            activeMock = m
+            if m.aiWindowSeconds >= 5, alertedAIAssistIDs.insert(m.id).inserted {
+                AutopilotToast.shared.showNotice(
+                    title: "\(provider.rawValue) open during mock",
+                    detail: "Close AI chats to keep this mock cold-unassisted",
+                    accent: .orange
+                )
+            }
+        }
     }
 
     private func checkMockCheckpoints(at now: Date) {
@@ -642,12 +673,15 @@ final class PrepStore: ObservableObject {
 
     func commitMockDebrief(_ session: PrepMockSession, ratings: [String: (Confidence, PrepFailureMode?, String)]) {
         let end = session.finishedAt ?? Date()
+        let aiFlag = session.detectedAIAssist
         for slot in session.slots {
             guard let item = byID[slot.itemID], let entry = ratings[slot.itemID] else { continue }
             _ = logRep(item: item, rating: entry.0, seconds: max(60, slot.elapsedSeconds),
                        usedHelp: false, failureMode: entry.1,
                        notes: entry.2.isEmpty ? "Mock: \(session.preset.rawValue)" : entry.2,
-                       at: end)
+                       at: end,
+                       aiAssisted: aiFlag,
+                       aiWindowSeconds: session.aiWindowSeconds)
         }
         finishedMockForDebrief = nil
     }
@@ -808,8 +842,10 @@ final class PrepStore: ObservableObject {
                 stopwatchID: UUID? = nil,
                 assertsFirst: Bool? = nil, hintLevel: Int? = nil,
                 selfCaughtBugs: Int? = nil, externalBugs: Int? = nil,
-                statedComplexity: Bool? = nil, fromBlank: Bool? = nil) -> Bool {
-        let effectiveUsedHelp = usedHelp || ((hintLevel ?? 0) > 0)
+                statedComplexity: Bool? = nil, fromBlank: Bool? = nil,
+                aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil) -> Bool {
+        let effectiveAI = aiAssisted ?? ((aiWindowSeconds ?? 0) >= 10)
+        let effectiveUsedHelp = usedHelp || ((hintLevel ?? 0) > 0) || effectiveAI
         let entryID = UUID()
         let minutes = seconds.map { max(1, Int(($0 / 60).rounded())) }
         let source = item.lcSlug != nil ? "LeetCode" : (item.sourceLabel.isEmpty ? item.track.rawValue : item.sourceLabel)
@@ -840,7 +876,9 @@ final class PrepStore: ObservableObject {
             selfCaughtBugs: selfCaughtBugs,
             externalBugs: externalBugs,
             statedComplexity: statedComplexity,
-            fromBlank: fromBlank
+            fromBlank: fromBlank,
+            aiAssisted: effectiveAI,
+            aiWindowSeconds: aiWindowSeconds
         )
         if let stopwatchID {
             state.unloggedStopwatches.removeAll { $0.id == stopwatchID }
@@ -852,6 +890,146 @@ final class PrepStore: ObservableObject {
         saveState()
         recomputeReps(from: problemStore.problems)
         return true
+    }
+
+    func isCourseShakyPromoted(course: String, text: String) -> Bool {
+        let id = Self.promotedShakyID(course: course, text: text)
+        return byID[id] != nil
+    }
+
+    private static func promotedShakyID(course: String, text: String) -> String {
+        "course:\(CourseHub.stableID(course: course, text: text))"
+    }
+
+    @discardableResult
+    func promoteCourseShakyToFundamental(course: String, text: String, category: String) -> PrepItem {
+        let id = Self.promotedShakyID(course: course, text: text)
+        if let existing = byID[id] { return existing }
+
+        let upper = course.uppercased()
+        let track: ProblemDomain
+        let format: PrepFormat
+        let topic: String
+        if upper.contains("7770") || category == "AI" {
+            track = .ml; format = .mlTheory; topic = "Deep Learning Mechanics"
+        } else if upper.contains("3231") || category == "SWE" {
+            track = .swe; format = .csFundamentals; topic = "CS Fundamentals"
+        } else if upper.contains("4585") {
+            track = .quant; format = .quantModeling; topic = "Statistics"
+        } else {
+            track = .quant; format = .mathDerivation; topic = "Probability"
+        }
+
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = clean.count > 72 ? String(clean.prefix(71)) + "…" : clean
+        let item = PrepItem(
+            id: id,
+            track: track,
+            format: format,
+            title: "\(course): \(title)",
+            topic: topic,
+            difficulty: .medium,
+            targetMinutes: 15,
+            frequency: 5,
+            prompt: "Derive and explain cold (no notes or AI) from \(course):\n\n\(clean)",
+            hints: ["State definitions and invariants first.", "Walk through a concrete example or edge case."],
+            answer: "Promoted from your \(course) shaky notebook. Check your notes or grill yourself with Neon once you've attempted it cold.",
+            sourceLabel: "Promoted · \(course)",
+            isCustom: true
+        )
+        state.customItems.insert(item, at: 0)
+        saveState()
+        rebuildCatalog()
+        rebuildPlan()
+        return item
+    }
+
+    @discardableResult
+    func ingestAgentFundamental(_ p: AgentHarness.InboxCommand.AddFundamentalPayload) -> PrepItem {
+        let track = AgentHarness.parseTrack(p.track)
+        let format = AgentHarness.parseFormat(p.format, track: track)
+        let diff = AgentHarness.parseDifficulty(p.difficulty)
+        let cleanTitle = p.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let slug = Self.norm(cleanTitle).replacingOccurrences(of: " ", with: "-")
+        let id = "agent:\(track.rawValue.lowercased()):\(slug.isEmpty ? UUID().uuidString.prefix(8).lowercased() : slug)"
+        if let existing = byID[id] { return existing }
+        let item = PrepItem(
+            id: id,
+            track: track,
+            format: format,
+            title: cleanTitle,
+            topic: p.topic.isEmpty ? (track.categories.first ?? "") : p.topic,
+            difficulty: diff,
+            targetMinutes: p.targetMinutes,
+            frequency: 5,
+            prompt: p.prompt.trimmingCharacters(in: .whitespacesAndNewlines),
+            hints: p.hints ?? [],
+            answer: p.answer.trimmingCharacters(in: .whitespacesAndNewlines),
+            sourceLabel: p.sourceLabel ?? "Agent Drill",
+            isCustom: true
+        )
+        state.customItems.insert(item, at: 0)
+        saveState()
+        rebuildCatalog()
+        rebuildPlan()
+        return item
+    }
+
+    func ingestAgentRep(_ p: AgentHarness.InboxCommand.LogPrepPayload, at date: Date, sourceAgent: String) {
+        let track = AgentHarness.parseTrack(p.track)
+        let format = AgentHarness.parseFormat(p.format, track: track)
+        let diff = AgentHarness.parseDifficulty(p.difficulty)
+        let rating = AgentHarness.parseRating(p.rating)
+        let fm = AgentHarness.parseFailureMode(p.failureMode)
+
+        let item: PrepItem
+        if let id = p.itemID, let found = byID[id] {
+            item = found
+        } else if let found = byNormalizedTitle["\(track.rawValue)|\(Self.norm(p.title))"] {
+            item = found
+        } else {
+            item = addCustomItem(
+                title: p.title,
+                track: track,
+                format: format,
+                topic: p.topic ?? (track.categories.first ?? ""),
+                difficulty: diff,
+                targetMinutes: PrepTargets.minutes(track: track, format: format, difficulty: diff),
+                url: "",
+                prompt: "Logged from live \(sourceAgent) interview grill."
+            )
+        }
+
+        let notePrefix = "[\(sourceAgent) grill]"
+        let fullNotes = (p.notes?.trimmingCharacters(in: .whitespacesAndNewlines)).map { $0.isEmpty ? notePrefix : "\(notePrefix) \($0)" } ?? notePrefix
+        let hint = p.hintLevel ?? 0
+        _ = logRep(
+            item: item,
+            rating: rating,
+            seconds: p.seconds,
+            usedHelp: hint > 0,
+            failureMode: fm,
+            notes: fullNotes,
+            at: date,
+            assertsFirst: p.assertsFirst,
+            hintLevel: hint,
+            selfCaughtBugs: p.selfCaughtBugs,
+            externalBugs: p.externalBugs,
+            statedComplexity: p.statedComplexity,
+            fromBlank: p.fromBlank ?? true,
+            aiAssisted: p.aiAssisted ?? false,
+            aiWindowSeconds: (p.aiAssisted ?? false) ? 60 : 0
+        )
+
+        if let fuID = p.followUpID, let statusRaw = p.followUpStatus,
+           let status = PrepFollowUp.Status(rawValue: statusRaw) ?? (statusRaw.lowercased().contains("cod") ? .coded : statusRaw.lowercased().contains("exp") ? .canExplain : nil),
+           let match = targetItem(for: item.id) {
+            setFollowUpStatus(listID: match.list.id, itemID: match.item.itemID, followUpID: fuID, status: status)
+        }
+
+        if let drills = p.newDrills {
+            for d in drills { _ = ingestAgentFundamental(d) }
+        }
     }
 
     func deleteRep(id: UUID) {

@@ -584,16 +584,18 @@ struct PrepHabitsCard: View {
                     .foregroundStyle(Color.secondaryText)
             }
 
-            if summary.assertsLogged == 0 && summary.hintLogged == 0 && summary.complexityLogged == 0 {
+            if summary.totalLogged == 0 {
                 Text("Log your next rep using the quick habits row on the debrief sheet to start charting your weekly interview execution.")
                     .font(.system(size: 12.5))
                     .foregroundStyle(Color.secondaryText)
             } else {
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
+                    habitMetric("Cold unassisted", pct: summary.coldRate,
+                                detail: "\(summary.coldUnassistedCount)/\(summary.totalLogged) · \(summary.aiAssistedCount) AI")
                     habitMetric("Asserts first", pct: summary.assertsRate, detail: "\(summary.assertsYes)/\(summary.assertsLogged) reps")
                     habitMetric("Zero hints", pct: summary.zeroHintRate,
                                 detail: summary.avgHintLevel.map { String(format: "avg lvl %.1f", $0) } ?? "—")
-                    habitMetric("Self-caught bugs", pct: summary.selfCaughtBugShare,
+                    habitMetric("Self-caught", pct: summary.selfCaughtBugShare,
                                 detail: "\(summary.selfCaughtBugs) self · \(summary.externalBugs) ext")
                     habitMetric("Clean O(__)", pct: summary.cleanComplexityRate,
                                 detail: "\(summary.complexityClean)/\(summary.complexityLogged) reps")

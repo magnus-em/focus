@@ -1,0 +1,11 @@
+{
+  "name": "focus-coach",
+  "displayName": "Focus Coach & Interview Grills",
+  "version": "1.0.0",
+  "description": "Live Focus.app harness (MCP) plus adversarial interview grills (Jane Street Quant, Quant Research & Math, CS Systems, Frontier ML) and Focus Briefing coach.",
+  "suggestedPrompts": [
+    "What's going on with Focus right now? Give me a clear briefing and my best next block.",
+    "Run a 45-minute Jane Street quant & market-making grill using my weak spots from Focus.",
+    "Grill me cold (zero hints) on CS fundamentals, math derivations, or my active interview targets."
+  ]
+}

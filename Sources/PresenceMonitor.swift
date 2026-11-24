@@ -25,6 +25,16 @@ final class PresenceMonitor: ObservableObject {
 
     /// Fired on return from an away stretch long enough to keep.
     var onReturn: ((AwaySpan) -> Void)?
+    private var returnListeners: [(AwaySpan) -> Void] = []
+    private var awayListeners: [(String) -> Void] = []
+
+    func addReturnListener(_ handler: @escaping (AwaySpan) -> Void) {
+        returnListeners.append(handler)
+    }
+
+    func addAwayListener(_ handler: @escaping (String) -> Void) {
+        awayListeners.append(handler)
+    }
 
     /// Input idle this long counts as away (backdated to the last input).
     static let idleAwaySeconds: TimeInterval = 10 * 60
@@ -101,6 +111,7 @@ final class PresenceMonitor: ObservableObject {
         awayStart = Date().addingTimeInterval(-min(Self.idleSeconds, 6 * 3600))
         awayReason = reason
         isAway = true
+        for listener in awayListeners { listener(reason) }
     }
 
     private func check() {
@@ -123,6 +134,7 @@ final class PresenceMonitor: ObservableObject {
         let span = AwaySpan(start: start, end: date, reason: awayReason)
         merge([span])
         onReturn?(span)
+        for listener in returnListeners { listener(span) }
     }
 
     private func merge(_ new: [AwaySpan]) {

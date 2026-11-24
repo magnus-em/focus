@@ -2,7 +2,7 @@ import Foundation
 
 public enum PrepCatalog {
     public static var builtInNonLC: [PrepItem] {
-        quantClassics + stat110HighYield + mlCoding + mlTheory + practicalSWE
+        quantClassics + stat110HighYield + quantModeling + mathFundamentals + mlCoding + mlTheory + practicalSWE + csFundamentals
     }
 
     public static var stat110HighYield: [PrepItem] {
@@ -1235,6 +1235,469 @@ public enum PrepCatalog {
             ],
             answer: "Checklist:\n- Condition variable timed wait eliminates busy polling.\n- Notify dispatcher whenever an earlier deadline is inserted.\n- Execute callbacks on a worker pool (not the dispatcher thread!) so slow jobs don't delay other due timers.\n- Lazy tombstone set gives $O(1)$ cancellation without $O(n)$ heap removal.",
             sourceLabel: "Practical SWE"
+        ),
+    ]
+
+    // MARK: - CS Fundamentals (HRT / Jump / Jane Street Core Dev / Frontier ML Infra)
+
+    public static let csFundamentals: [PrepItem] = [
+        PrepItem(
+            id: "cs:cache-lines-false-sharing",
+            track: .swe, format: .csFundamentals,
+            title: "Memory Hierarchy Latencies, 64B Cache Lines & False Sharing",
+            topic: "CS Fundamentals", difficulty: .medium, targetMinutes: 15, frequency: 5,
+            prompt: "1. Quote rough latencies for L1, L2, L3, DRAM, NVMe, and a network RTT.\n2. Two threads increment `counters[0]` and `counters[1]` in a tight loop on separate cores. Why is this 10× slower than expected, and how do you fix it in C++?\n3. Contrast Array-of-Structs (AoS) vs Struct-of-Arrays (SoA) for cache utilization.",
+            hints: [
+                "L1 ≈ 1 ns, L2 ≈ 3–4 ns, L3 ≈ 12–20 ns, DRAM ≈ 60–100 ns, NVMe ≈ 10–100 µs.",
+                "Cache coherence (MESI) operates on 64-byte cache lines, not individual integers!",
+                "Pad each thread's counter with `alignas(64)` (or `std::hardware_destructive_interference_size`) so they live on disjoint cache lines."
+            ],
+            answer: "1. L1 ~1 ns, L2 ~4 ns, L3 ~15 ns, DRAM ~70–100 ns, NVMe ~20–100 µs, datacenter RTT ~50–500 µs.\n2. **False sharing**: `counters[0]` and `counters[1]` share one 64B cache line, causing continuous MESI invalidation ping-pong across cores. Fix: `alignas(64)` padding or thread-local accumulators.\n3. **SoA** packs hot fields contiguously so every 64B line fetch and SIMD register load contains 100% useful data instead of cold struct fields.",
+            sourceLabel: "CS Fundamentals"
+        ),
+        PrepItem(
+            id: "cs:virtual-memory-tlb-hugepages",
+            track: .swe, format: .csFundamentals,
+            title: "Virtual Memory: Multi-Level Page Tables, TLB & Huge Pages",
+            topic: "CS Fundamentals", difficulty: .medium, targetMinutes: 15, frequency: 5,
+            prompt: "Trace a single virtual memory load on x86-64 (4-level 4KB paging) when the TLB misses.\n1. How many memory accesses does a page walk cost, and why do we use hierarchical page tables instead of a flat array?\n2. Why do HFT engines and ML runtimes use 2MB/1GB **huge pages**?\n3. Distinguish minor vs major page faults.",
+            hints: [
+                "Flat 4KB page table for a 48-bit VA space would need $2^{36}$ entries (>500 GB per process!).",
+                "Each level index is 9 bits (512 × 8B = 4KB page). 4 levels = up to 4 memory reads before reading the actual data.",
+                "Huge pages shrink the number of TLB entries needed to cover a large working set (1024 entries × 2MB = 2GB vs 4MB with 4KB pages!)."
+            ],
+            answer: "1. A 4-level walk (PML4 → PDPT → PD → PT) takes up to **4 extra memory reads** on a TLB miss (mitigated by page-walk caches). Multi-level tables allocate leaves sparsely for used VA ranges.\n2. **Huge pages** dramatically multiply TLB reach (2MB covers 512× more memory per TLB slot) and cut page-walk depth, eliminating TLB thrashing on large hash tables / order books / model weights.\n3. **Minor fault**: page is already in RAM (e.g. CoW, demand-zero, shared page cache) — just wire PTE. **Major fault**: requires disk I/O.",
+            sourceLabel: "CS Fundamentals"
+        ),
+        PrepItem(
+            id: "cs:fork-cow-mmap",
+            track: .swe, format: .csFundamentals,
+            title: "fork() Copy-on-Write, mmap & Page Cache Mechanics",
+            topic: "CS Fundamentals", difficulty: .medium, targetMinutes: 15, frequency: 4,
+            prompt: "1. Why is `fork()` fast even for a 32GB process, and what happens on the first write after `fork()`?\n2. Why can `fork()` + Python's refcounting blow up memory in PyTorch DataLoader workers?\n3. When does `mmap` beat `read()`/`write()`, and what are its pitfalls?",
+            hints: [
+                "`fork()` duplicates page tables and marks shared pages read-only in both parent and child.",
+                "Python increments `ob_refcnt` on EVERY read of an object — turning reads into writes and triggering Copy-on-Write page copies!",
+                "`mmap` avoids user/kernel buffer copies (zero-copy from page cache), but causes synchronous page-fault stalls and TLB shootdowns on `munmap`."
+            ],
+            answer: "1. `fork()` clones PTEs marked read-only (CoW); writing triggers a minor fault that allocates a private physical page copy.\n2. Python refcounting writes to object headers even during read-only iteration, causing massive CoW page duplication across forked workers (fix: `spawn`, shared tensors, or `gc.freeze()`).\n3. `mmap` avoids syscall/copy overhead for random read-mostly access, but hides unpredictable major-fault latency and complicates error handling (`SIGBUS`).",
+            sourceLabel: "CS Fundamentals"
+        ),
+        PrepItem(
+            id: "cs:mutex-spinlock-futex",
+            track: .swe, format: .csFundamentals,
+            title: "Mutex vs Spinlock vs Futex & Priority Inversion",
+            topic: "CS Fundamentals", difficulty: .medium, targetMinutes: 15, frequency: 5,
+            prompt: "1. Compare **spinlock**, **OS mutex**, and Linux **futex** on uncontended vs contended paths.\n2. When is a spinlock strictly worse than a blocking mutex (think single core, oversubscription, preemption)?\n3. Explain **priority inversion** and how priority inheritance prevents it.",
+            hints: [
+                "A futex does an atomic CAS purely in userspace when uncontended (~10–20 ns, zero syscall!) and only traps to the kernel on contention.",
+                "If the thread holding a spinlock gets preempted by the OS, spinning threads burn 100% CPU waiting for a thread that isn't even scheduled!",
+                "Low-priority thread holds lock, high-priority waits, medium-priority preempts low-priority indefinitely."
+            ],
+            answer: "1. **Spinlock**: burns CPU in userspace; fast for sub-microsecond critical sections on dedicated pinned cores. **Futex**: atomic userspace fast-path + kernel wait queue only on contention (best default).\n2. Spinlocks collapse under oversubscription or preemption (lock-holder preemption wastes entire quanta).\n3. **Priority inversion**: high-priority blocks on low-priority while medium-priority starves low-priority; fixed by **priority inheritance** (temporarily boost lock holder's priority).",
+            sourceLabel: "CS Fundamentals"
+        ),
+        PrepItem(
+            id: "cs:lockfree-cas-aba",
+            track: .swe, format: .csFundamentals,
+            title: "Lock-Free Programming: CAS Loops & The ABA Problem",
+            topic: "CS Fundamentals", difficulty: .hard, targetMinutes: 20, frequency: 5,
+            prompt: "1. Write a lock-free stack `pop()` using Compare-And-Swap (`CAS`) and exhibit the exact interleaving where the **ABA problem** corrupts the stack.\n2. Give two concrete fixes for ABA (tagged pointers vs hazard pointers / epoch reclamation).\n3. Distinguish lock-free vs wait-free progress guarantees.",
+            hints: [
+                "Thread 1 reads `head = A`, `next = B`, then pauses. Thread 2 pops A, pops B, frees/reuses A's address, pushes A back onto `head` (`A -> C`).",
+                "Thread 1 resumes `CAS(&head, A, B)` — succeeds because `head == A`, setting `head = B` (freed garbage!).",
+                "Lock-free: *some* thread makes progress in finite steps (system-wide). Wait-free: *every* thread finishes in bounded steps."
+            ],
+            answer: "1. `head` starts `A -> B`. T1 reads `A` and `B`, pauses. T2 pops `A`, pops `B`, re-pushes `A` (`A -> C`). T1 executes `CAS(head, A, B)` → succeeds and corrupts `head` to dangling `B`.\n2. Fixes: **Double-width CAS with monotonic version tag** `(ptr, gen+1)`, or **deferred reclamation** (Hazard Pointers / Epoch-Based Reclamation) so `A` is never reused while T1 holds a reference.\n3. **Lock-free** guarantees system progress (no deadlock); **wait-free** guarantees per-thread starvation freedom.",
+            sourceLabel: "CS Fundamentals"
+        ),
+        PrepItem(
+            id: "cs:cpp-memory-ordering",
+            track: .swe, format: .csFundamentals,
+            title: "Hardware Store Buffers & C++ Memory Ordering (Acquire/Release)",
+            topic: "CS Fundamentals", difficulty: .hard, targetMinutes: 20, frequency: 5,
+            prompt: "In an SPSC lock-free ring buffer (producer writes `data[i] = val; tail.store(i+1, ...)`, consumer reads `tail.load(...)` then `data[i]`):\n1. Why is `memory_order_relaxed` broken even if both compiler and CPU support atomic ints?\n2. Why is **release/acquire** sufficient (and faster than `seq_cst` on ARM)?\n3. Why do store buffers allow `r1 == 0 && r2 == 0` in store-buffering litmus tests on x86?",
+            hints: [
+                "Both the compiler and out-of-order CPUs (especially ARM) can reorder `tail.store` before `data[i] = val` under `relaxed`.",
+                "`store(release)` prevents prior reads/writes from sinking past the store; `load(acquire)` prevents subsequent reads/writes from hoisting above the load — establishing a happens-before edge.",
+                "Even x86-TSO buffers stores in a per-core FIFO store buffer, so a load can bypass an older store to a *different* address unless a full fence (`mfence`/`lock`) is issued."
+            ],
+            answer: "1. `relaxed` only guarantees atomicity, not ordering — consumer can observe updated `tail` while reading stale `data[i]`.\n2. Producer `tail.store(next, release)` synchronizes-with consumer `tail.load(acquire)`: all writes before release happen-before all reads after acquire, without `seq_cst`'s global total-order fence overhead.\n3. x86 store buffers allow Store→Load reordering across different addresses; `seq_cst` emits `mfence`/`xchg` to drain the store buffer.",
+            sourceLabel: "CS Fundamentals"
+        ),
+        PrepItem(
+            id: "cs:allocator-alignment-padding",
+            track: .swe, format: .csFundamentals,
+            title: "Memory Allocators (Free Lists, Slab, Arena) & Struct Padding",
+            topic: "CS Fundamentals", difficulty: .medium, targetMinutes: 15, frequency: 5,
+            prompt: "1. Compute `sizeof` for `struct A { char a; int b; char c; double d; }` vs reordered fields, and explain hardware alignment rules.\n2. Compare `malloc` (segregated free lists / jemalloc) vs **slab allocator** vs **bump/arena allocator** for a low-latency order engine.\n3. Explain internal vs external fragmentation and boundary-tag coalescing.",
+            hints: [
+                "Each field aligns to its size (up to max alignment); the whole struct pads to a multiple of its largest member's alignment (8 bytes here).",
+                "`A`: `char(1)+pad(3)+int(4)+char(1)+pad(7)+double(8) = 24` bytes vs sorted descending `double(8)+int(4)+char(1)+char(1)+pad(2) = 16` bytes!",
+                "Slab allocators pre-allocate fixed-size object pools ($O(1)$ alloc/free, zero external fragmentation); bump arenas just increment a pointer and free everything at once."
+            ],
+            answer: "1. Original `sizeof(A) == 24`; reordered (`double, int, char, char`) shrinks to **16 bytes** (33% smaller cache footprint!).\n2. Low-latency systems avoid general `malloc` on the hot path (lock contention, syscalls, fragmentation) and pre-allocate **slab/pool allocators** for fixed-size orders or **arenas** for request-scoped state.\n3. **Internal fragmentation**: wasted padding inside allocated blocks; **external**: free memory split into unusable holes (mitigated by boundary-tag coalescing & segregated size classes).",
+            sourceLabel: "CS Fundamentals"
+        ),
+        PrepItem(
+            id: "cs:cpp-move-raii-flat-hash",
+            track: .swe, format: .csFundamentals,
+            title: "C++ Move Semantics, RAII, Virtual Dispatch & Flat Hash Maps",
+            topic: "CS Fundamentals", difficulty: .medium, targetMinutes: 15, frequency: 5,
+            prompt: "1. Why is `std::unordered_map` notoriously slow in HFT / systems benchmarks, and how do **SwissTable / flat open-addressing** maps fix it?\n2. Why should move constructors be marked `noexcept` (hint: `std::vector` reallocation)?\n3. Compare runtime polymorphism (`virtual` vtable) vs static polymorphism (CRTP / templates) on a hot trading loop.",
+            hints: [
+                "The C++ standard guarantees pointer stability on `unordered_map`, forcing separate heap-allocated linked-list nodes (pointer chasing = cache misses!).",
+                "`std::vector::push_back` provides strong exception safety: it will **copy** instead of **move** elements on resize unless the move constructor is `noexcept`!",
+                "Virtual calls prevent inlining and add indirect-branch/vtable cache overhead; templates allow full inlining at the cost of binary size & compile time."
+            ],
+            answer: "1. `std::unordered_map` uses node-based chaining (1 heap alloc + cache miss per lookup); flat open-addressing maps (SwissTable/Robin Hood) store entries inline in contiguous arrays with SIMD metadata probing.\n2. Without `noexcept`, `std::vector` refuses to move during growth to preserve strong exception guarantee and falls back to expensive copies.\n3. Static polymorphism (templates/CRTP) enables inlining, constant propagation, and zero vtable indirection on hot paths.",
+            sourceLabel: "CS Fundamentals"
+        ),
+        PrepItem(
+            id: "cs:python-gil-numpy-strides",
+            track: .swe, format: .csFundamentals,
+            title: "Python Internals: GIL, Reference Counting & NumPy Strides",
+            topic: "CS Fundamentals", difficulty: .easy, targetMinutes: 12, frequency: 4,
+            prompt: "1. Why do Python threads fail to speed up CPU-bound Python loops, yet *do* speed up I/O and NumPy/PyTorch calls?\n2. Explain how NumPy represents an ndarray `(data_ptr, shape, strides)` and why `X.T` is $O(1)$ while subsequent row reductions on `X.T` can be much slower.\n3. When does `x[mask]` vs `x[::2]` return a copy vs a view?",
+            hints: [
+                "The GIL serializes Python bytecode execution, but C extensions (NumPy, PyTorch, socket I/O) explicitly release the GIL before heavy work.",
+                "Transpose only swaps `shape` and `strides` — zero bytes moved! But iterating across non-contiguous strides destroys spatial locality.",
+                "Basic slicing (`x[::2]`) returns a **view** (adjusts offset/strides); fancy/boolean indexing (`x[mask]`) must allocate a **copy**."
+            ],
+            answer: "1. The GIL protects CPython's non-atomic refcounts during bytecode execution, blocking multi-core Python loops; I/O and C/CUDA kernels release the GIL.\n2. `X.T` flips `shape` and `strides` in $O(1)$ without copying, turning C-contiguous rows into strided columns (worse cache/SIMD performance until `.copy()` / `.contiguous()`).\n3. Basic slices are views sharing underlying memory (mutating mutates the parent!); boolean/integer-array indexing always allocates a copy.",
+            sourceLabel: "CS Fundamentals"
+        ),
+        PrepItem(
+            id: "cs:tcp-nagle-udp-multicast",
+            track: .swe, format: .csFundamentals,
+            title: "Networking for Trading & Distributed Systems: TCP_NODELAY & UDP Multicast",
+            topic: "CS Fundamentals", difficulty: .medium, targetMinutes: 15, frequency: 5,
+            prompt: "1. Explain **Nagle's algorithm** interacting with **Delayed ACK** — why can this inject 40ms–200ms latency spikes into small RPC/order packets, and what socket flag disables it?\n2. Why do exchanges broadcast market data over **UDP multicast** instead of TCP, and how do subscribers handle dropped packets?\n3. Compare ring vs tree `AllReduce` latency and bandwidth scaling.",
+            hints: [
+                "Nagle buffers small writes while an un-ACKed packet is in flight; Delayed ACK waits ~40ms hoping to piggyback an ACK on a reply → mutual deadlock until timeout!",
+                "TCP head-of-line blocking and per-subscriber unicast blow up tail latency; UDP multicast delivers simultaneously to all listeners with sequence numbers + gap-fill recovery.",
+                "Ring AllReduce is bandwidth-optimal ($2\\frac{P-1}{P}N$) with $O(P)$ latency steps; Tree AllReduce has $O(\\log P)$ latency steps (better for small messages)."
+            ],
+            answer: "1. Nagle + Delayed ACK causes 40–200ms stalls on small request/response packets; disable Nagle with **`TCP_NODELAY`**.\n2. **UDP multicast** avoids unicast fan-out skew and TCP head-of-line blocking; feeds attach monotonic sequence numbers and recover gaps via a separate TCP snapshot/retransmit channel (plus A/B redundant feeds).\n3. **Ring AllReduce**: optimal bandwidth for large tensors (LLM gradients), $2(P-1)$ latency steps; **Tree**: $O(\\log P)$ latency for small tensors.",
+            sourceLabel: "CS Fundamentals"
+        ),
+        PrepItem(
+            id: "cs:amortized-potential-method",
+            track: .swe, format: .csFundamentals,
+            title: "Amortized Analysis (Potential Method): Dynamic Arrays & Union-Find",
+            topic: "CS Fundamentals", difficulty: .medium, targetMinutes: 15, frequency: 4,
+            prompt: "1. Using the **potential method** ($\\hat c_i = c_i + \\Phi(D_i) - \\Phi(D_{i-1})$), prove that `push_back` on a doubling dynamic array has $O(1)$ amortized cost — and explain why shrinking at half-full breaks $O(1)$ amortized cost (and the fix).\n2. State the amortized complexity of Union-Find with path compression + union by rank (vs only one of them).",
+            hints: [
+                "Choose potential $\\Phi(n, cap) = 2n - cap$ (non-negative after the first resize): normal push costs $1 + 2 = 3$; doubling resize copies $n$ items and drops $\\Phi$ from $n$ to $0$, so $\\hat c = (n+1) + (0 - n) = 1$!",
+                "Shrinking at $n = cap/2$ lets alternating push/pop thrash right on the boundary ($O(n)$ per op!). Fix: shrink at $n = cap/4$ down to $cap/2$.",
+                "Both optimizations → $O(\\alpha(n))$ inverse Ackermann; only one → $O(\\log n)$."
+            ],
+            answer: "1. With $\\Phi = 2n - cap$, normal append has amortized cost $1 + 2 = 3$; doubling resize ($n = cap$) has actual cost $n + 1$ and $\\Delta\\Phi = (2(n+1) - 2n) - (2n - n) = 2 - n$, giving amortized cost $3 = O(1)$. Shrink only at **$cap/4$** to leave a $cap/4$ buffer against thrashing.\n2. Union by rank + path compression: **$O(\\alpha(n))$** amortized; union by rank alone or path compression alone: $O(\\log n)$.",
+            sourceLabel: "CS Fundamentals"
+        ),
+        PrepItem(
+            id: "cs:greedy-exchange-proof",
+            track: .swe, format: .csFundamentals,
+            title: "Proving Greedy Algorithms Correct (Exchange Argument & Stays-Ahead)",
+            topic: "CS Fundamentals", difficulty: .medium, targetMinutes: 15, frequency: 4,
+            prompt: "Jane Street and HRT often ask you to *prove* your greedy choice works (not just code it).\n1. Prove via **exchange argument** why Earliest Finish Time maximizes non-overlapping interval scheduling.\n2. Give a concrete counterexample where greedy fails on *weighted* interval scheduling (and state the DP recurrence).\n3. Prove the **cut property** of Minimum Spanning Trees.",
+            hints: [
+                "Take an optimal solution $O$ agreeing with greedy $G$ on the first $k-1$ intervals, and swap $O$'s $k$-th interval with $G$'s earlier-finishing interval — feasibility is preserved without reducing count!",
+                "Weighted counterexample: `[0, 10]` weight 100 vs `[0, 3]` weight 1 and `[4, 7]` weight 1.",
+                "Cut property: if the lightest edge $e$ crossing cut $(S, V\\setminus S)$ is NOT in MST $T$, adding $e$ creates a cycle with another edge $e'$ crossing the cut ($w(e') \\ge w(e)$); swapping $e'$ for $e$ yields a spanning tree of $\\le$ weight."
+            ],
+            answer: "1. **Stays-ahead / exchange**: greedy's $k$-th interval always finishes $\\le$ any optimal solution's $k$-th interval, so swapping preserves non-overlap and matches optimal cardinality.\n2. Weighted scheduling fails greedy (one long high-weight interval beats two short low-weight ones) → sort by end time, $dp[i] = \\max(dp[i-1], w_i + dp[p(i)])$ with binary search for last compatible $p(i)$.\n3. **MST Cut Property**: adding the minimum-weight cut edge $e$ to a tree $T$ closes a cycle containing another cut edge $e'$; exchanging $e'$ for $e$ strictly reduces (or preserves) total weight.",
+            sourceLabel: "CS Fundamentals"
+        ),
+    ]
+
+    // MARK: - Math Fundamentals (Shared Bedrock for Quant Research & Frontier ML)
+
+    public static let mathFundamentals: [PrepItem] = [
+        PrepItem(
+            id: "math:svd-eckart-young-pinv",
+            track: .quant, format: .mathDerivation,
+            title: "SVD Geometry, Eckart-Young Low-Rank Approx & Min-Norm Pseudoinverse",
+            topic: "Linear Algebra", difficulty: .medium, targetMinutes: 18, frequency: 5,
+            prompt: "Let $A = U\\Sigma V^\\top \\in \\mathbb{R}^{m \\times n}$.\n1. Identify the orthonormal bases for all 4 fundamental subspaces of $A$ directly from $U$ and $V$.\n2. State the **Eckart-Young-Mirsky** theorem (Frobenius & spectral norm error of the best rank-$k$ approximation).\n3. For underdetermined $Ax = y$ ($m < n$), prove that $x^+ = A^+ y = V\\Sigma^+ U^\\top y$ is the **minimum $\\ell_2$-norm** solution (and connect this to overparameterized ML).",
+            hints: [
+                "First $r$ columns of $U$: $\\text{Col}(A)$; remaining $m-r$: $\\text{Null}(A^\\top)$. First $r$ columns of $V$: $\\text{Row}(A)$; remaining $n-r$: $\\text{Null}(A)$.",
+                "Truncating to top $k$ singular values gives error $\\sigma_{k+1}$ (spectral) and $\\sqrt{\\sum_{i>k} \\sigma_i^2}$ (Frobenius).",
+                "Any other solution has form $x = x^+ + z$ with $z \\in \\text{Null}(A) \\perp \\text{Row}(A) \\ni x^+$, so $\\|x\\|_2^2 = \\|x^+\\|_2^2 + \\|z\\|_2^2$ by Pythagoras!"
+            ],
+            answer: "1. $U_{1:r} = \\text{Col}(A)$, $U_{r+1:m} = \\text{Null}(A^\\top)$, $V_{1:r} = \\text{Row}(A)$, $V_{r+1:n} = \\text{Null}(A)$.\n2. Best rank-$k$ approx is $A_k = \\sum_{i=1}^k \\sigma_i u_i v_i^\\top$, with $\\|A - A_k\\|_2 = \\sigma_{k+1}$ and $\\|A - A_k\\|_F = \\sqrt{\\sum_{i=k+1}^r \\sigma_i^2}$.\n3. Since $x^+ \\in \\text{Row}(A)$ and any solution shift $z \\in \\text{Null}(A) \\perp \\text{Row}(A)$, $\\|x^+ + z\\|_2^2 = \\|x^+\\|_2^2 + \\|z\\|_2^2 \\ge \\|x^+\\|_2^2$. Gradient descent initialized at $0$ stays in $\\text{Row}(A)$ and converges to $x^+$ (implicit bias in double descent!).",
+            sourceLabel: "Math Fundamentals"
+        ),
+        PrepItem(
+            id: "math:psd-rayleigh-cholesky",
+            track: .quant, format: .mathDerivation,
+            title: "PSD Characterizations, Spectral Theorem & Rayleigh Quotient",
+            topic: "Linear Algebra", difficulty: .easy, targetMinutes: 12, frequency: 5,
+            prompt: "For a real symmetric matrix $A = A^\\top \\in \\mathbb{R}^{n \\times n}$:\n1. State 4 equivalent characterizations of $A \\succeq 0$ (positive semidefinite).\n2. Express $\\lambda_{\\max}(A)$ and $\\lambda_{\\min}(A)$ via the **Rayleigh quotient** $R(x) = \\frac{x^\\top A x}{x^\\top x}$.\n3. Why must every valid covariance matrix $\\Sigma$ be PSD, and how do you sample $X \\sim \\mathcal{N}(\\mu, \\Sigma)$ from $Z \\sim \\mathcal{N}(0, I)$?",
+            hints: [
+                "Think: quadratic form, eigenvalues, Gram/Cholesky factorization $A = B^\\top B$, principal minors.",
+                "Expand $x$ in the orthonormal eigenbasis $x = \\sum c_i v_i$: $x^\\top A x = \\sum \\lambda_i c_i^2$.",
+                "For any $a \\in \\mathbb{R}^n$, $a^\\top \\Sigma a = \\text{Var}(a^\\top X) \\ge 0$. Factor $\\Sigma = L L^\\top$ (Cholesky) and set $X = \\mu + L Z$."
+            ],
+            answer: "1. $A \\succeq 0 \\iff \\forall x, x^\\top A x \\ge 0 \\iff$ all eigenvalues $\\lambda_i \\ge 0 \\iff A = B^\\top B$ (or Cholesky $LL^\\top$ for PD) $\\iff$ all principal minors $\\ge 0$.\n2. $\\lambda_{\\max} = \\max_{x \\neq 0} \\frac{x^\\top A x}{x^\\top x}$, $\\lambda_{\\min} = \\min_{x \\neq 0} \\frac{x^\\top A x}{x^\\top x}$ (directly explains PCA maximizing variance along top eigenvector!).\n3. $\\text{Var}(a^\\top X) = a^\\top \\Sigma a \\ge 0$; sample via Cholesky $\\Sigma = LL^\\top$ and $X = \\mu + LZ$.",
+            sourceLabel: "Math Fundamentals"
+        ),
+        PrepItem(
+            id: "math:condition-number-gd",
+            track: .quant, format: .mathDerivation,
+            title: "Condition Number κ(A), Ill-Conditioning & Gradient Descent Rate",
+            topic: "Optimization", difficulty: .medium, targetMinutes: 18, frequency: 5,
+            prompt: "Consider minimizing the quadratic $f(x) = \\frac{1}{2} x^\\top A x - b^\\top x$ where $A \\succ 0$ has eigenvalues $0 < \\mu = \\lambda_{\\min} \\le \\dots \\le \\lambda_{\\max} = L$ and condition number $\\kappa = L / \\mu$.\n1. Derive the optimal fixed step size $\\eta^*$ for gradient descent and show the error contraction factor is $\\frac{\\kappa - 1}{\\kappa + 1}$.\n2. Why does feature standardization or preconditioning (Newton / Adam) dramatically accelerate convergence?",
+            hints: [
+                "In eigenbasis coordinates, error evolves independently per axis: $e_{t+1, i} = (1 - \\eta \\lambda_i) e_{t, i}$.",
+                "Minimize $\\max(|1 - \\eta \\mu|, |1 - \\eta L|)$ by equating $1 - \\eta \\mu = \\eta L - 1$.",
+                "Number of iterations to reach $\\varepsilon$ error scales as $O(\\kappa \\log(1/\\varepsilon))$ (or $O(\\sqrt{\\kappa}\\log(1/\\varepsilon))$ with Nesterov/Polyak momentum!)."
+            ],
+            answer: "1. Setting $1 - \\eta \\mu = \\eta L - 1$ gives $\\eta^* = \\frac{2}{L + \\mu}$ and per-step contraction $\\rho = \\frac{L - \\mu}{L + \\mu} = \\frac{\\kappa - 1}{\\kappa + 1}$ (steps $\\sim \\frac{\\kappa}{2}\\ln(1/\\varepsilon)$).\n2. When features have wildly different scales, level sets are skinny ellipses ($\\kappa \\gg 1$) and GD zig-zags across the steep axis while crawling along the flat axis. Standardization / diagonal preconditioning (Adam) / Hessian inversion (Newton) pulls $\\kappa \\to 1$.",
+            sourceLabel: "Math Fundamentals"
+        ),
+        PrepItem(
+            id: "math:sherman-morrison-woodbury",
+            track: .quant, format: .mathDerivation,
+            title: "Sherman-Morrison-Woodbury Rank-1 Inverse Update",
+            topic: "Linear Algebra", difficulty: .medium, targetMinutes: 15, frequency: 5,
+            prompt: "1. State and prove the **Sherman-Morrison formula** for $(A + u v^\\top)^{-1}$ when $A$ is invertible and $1 + v^\\top A^{-1} u \\neq 0$.\n2. Give two high-impact applications in Quant & ML (e.g., online/streaming Ridge regression or leave-one-out cross-validation in $O(n)$ instead of $O(n^3)$!).",
+            hints: [
+                "Multiply $(A + u v^\\top)$ by the candidate $A^{-1} - \\frac{A^{-1} u v^\\top A^{-1}}{1 + v^\\top A^{-1} u}$ and note that $v^\\top A^{-1} u$ is a scalar!",
+                "When a new data row $x_t$ arrives in streaming OLS/Ridge, $(X^\\top X + x_t x_t^\\top)^{-1}$ updates in $O(d^2)$ instead of re-inverting in $O(d^3)$!",
+                "Same trick derives the exact Leave-One-Out OLS residual $e_{i, -i} = e_i / (1 - h_{ii})$."
+            ],
+            answer: "1. $$(A + uv^\\top)^{-1} = A^{-1} - \\frac{A^{-1} u v^\\top A^{-1}}{1 + v^\\top A^{-1} u}.$$ Direct verification: $(A + uv^\\top)(A^{-1} - \\frac{A^{-1}uv^\\top A^{-1}}{1+\\alpha}) = I + uv^\\top A^{-1} - \\frac{(1+\\alpha)uv^\\top A^{-1}}{1+\\alpha} = I$ where $\\alpha = v^\\top A^{-1}u$.\n2. Applications: **Recursive Least Squares (RLS)** $O(d^2)$ online updates, **fast LOO-CV** for OLS/Ridge, and inverting factor-model covariance matrices $\\Sigma = D + B\\Omega B^\\top$ (Woodbury).",
+            sourceLabel: "Math Fundamentals"
+        ),
+        PrepItem(
+            id: "math:trace-trick-quadratic-form",
+            track: .quant, format: .mathDerivation,
+            title: "Cyclic Trace Trick & Expectation of Quadratic Forms",
+            topic: "Linear Algebra", difficulty: .easy, targetMinutes: 12, frequency: 5,
+            prompt: "Let $x \\in \\mathbb{R}^n$ be a random vector with mean $\\mu$ and covariance $\\Sigma$, and $A \\in \\mathbb{R}^{n \\times n}$ a deterministic matrix.\n1. Prove $\\mathbb{E}[x^\\top A x] = \\operatorname{tr}(A\\Sigma) + \\mu^\\top A \\mu$ in 3 lines.\n2. Use it to prove the unbiasedness of the OLS residual variance estimator $\\hat\\sigma^2 = \\frac{\\|y - \\hat y\\|_2^2}{n - p}$.",
+            hints: [
+                "A scalar equals its own trace: $x^\\top A x = \\operatorname{tr}(x^\\top A x) = \\operatorname{tr}(A x x^\\top)$ by cyclic invariance!",
+                "Pass expectation inside the linear trace operator and substitute $\\mathbb{E}[x x^\\top] = \\Sigma + \\mu\\mu^\\top$.",
+                "For OLS residuals $e = (I - P)\\varepsilon$, $(I - P)$ is symmetric idempotent with $\\operatorname{tr}(I - P) = n - p$!"
+            ],
+            answer: "1. $$\\mathbb{E}[x^\\top A x] = \\mathbb{E}[\\operatorname{tr}(A x x^\\top)] = \\operatorname{tr}(A\\,\\mathbb{E}[xx^\\top]) = \\operatorname{tr}(A(\\Sigma + \\mu\\mu^\\top)) = \\operatorname{tr}(A\\Sigma) + \\mu^\\top A\\mu.$$\n2. With residual projector $M = I - P$ ($M^2 = M$, $\\operatorname{tr}(M) = n - p$): $\\mathbb{E}[\\|e\\|_2^2] = \\mathbb{E}[\\varepsilon^\\top M \\varepsilon] = \\operatorname{tr}(M \\sigma^2 I) = (n - p)\\sigma^2$, so dividing by $n - p$ is unbiased!",
+            sourceLabel: "Math Fundamentals"
+        ),
+        PrepItem(
+            id: "math:schur-complement-conditional-mvn",
+            track: .quant, format: .mathDerivation,
+            title: "Schur Complement & Conditional Multivariate Normal",
+            topic: "Linear Algebra", difficulty: .medium, targetMinutes: 20, frequency: 5,
+            prompt: "Suppose $\\begin{pmatrix} X_1 \\\\ X_2 \\end{pmatrix} \\sim \\mathcal{N}\\!\\left(\\begin{pmatrix} \\mu_1 \\\\ \\mu_2 \\end{pmatrix}, \\begin{pmatrix} \\Sigma_{11} & \\Sigma_{12} \\\\ \\Sigma_{21} & \\Sigma_{22} \\end{pmatrix}\\right)$.\n1. Derive the exact conditional distribution $X_1 \\mid X_2 = x_2$ WITHOUT ugly integrals (use orthogonal decorrelation $Y = X_1 - B X_2$!).\n2. Explain how the conditional covariance equals the **Schur complement** and why conditioning NEVER increases variance.",
+            hints: [
+                "Choose matrix $B$ so $\\text{Cov}(X_1 - B X_2, X_2) = 0 \\implies \\Sigma_{12} - B\\Sigma_{22} = 0 \\implies B = \\Sigma_{12}\\Sigma_{22}^{-1}$.",
+                "For jointly Gaussian variables, zero covariance implies **independence**! So $Y = X_1 - B X_2$ is independent of $X_2$.",
+                "Then $X_1 = Y + B X_2$, so $\\mathbb{E}[X_1 \\mid X_2] = \\mathbb{E}[Y] + B X_2$ and $\\text{Cov}(X_1 \\mid X_2) = \\text{Cov}(Y)$!"
+            ],
+            answer: "1. Set $B = \\Sigma_{12}\\Sigma_{22}^{-1}$ so $Y = X_1 - B X_2 \\perp X_2$. Since $(Y, X_2)$ is jointly Gaussian, $Y$ is independent of $X_2$, giving:\n$$X_1 \\mid X_2 = x_2 \\sim \\mathcal{N}\\big(\\mu_1 + \\Sigma_{12}\\Sigma_{22}^{-1}(x_2 - \\mu_2),\\; \\Sigma_{11} - \\Sigma_{12}\\Sigma_{22}^{-1}\\Sigma_{21}\\big).$$\n2. The conditional covariance is the Schur complement $\\Sigma_{11} - \\Sigma_{12}\\Sigma_{22}^{-1}\\Sigma_{21} \\preceq \\Sigma_{11}$ (subtracting a PSD matrix!), and notice it does NOT depend on the realized value $x_2$!",
+            sourceLabel: "Math Fundamentals"
+        ),
+        PrepItem(
+            id: "math:matrix-calculus-vjp",
+            track: .quant, format: .mathDerivation,
+            title: "Matrix Calculus Essentials & Reverse-Mode VJPs",
+            topic: "Matrix Calculus", difficulty: .medium, targetMinutes: 18, frequency: 5,
+            prompt: "Derive cleanly from first-order differentials $df$:\n1. $\\nabla_X \\operatorname{tr}(A X)$ and $\\nabla_X \\operatorname{tr}(X^\\top A X)$.\n2. $\\nabla_X \\log\\det(X)$ for $X \\succ 0$ (ubiquitous in Gaussian MLE & determinant point processes!).\n3. For a linear layer $Y = X W$ with upstream gradient $G = \\frac{\\partial L}{\\partial Y}$, write $\\frac{\\partial L}{\\partial X}$ and $\\frac{\\partial L}{\\partial W}$ and verify shapes.",
+            hints: [
+                "Use the differential trick: $df = \\operatorname{tr}((\\nabla_X f)^\\top dX)$ — match the coefficient of $dX$!",
+                "For $\\log\\det X$: $\\det(X + dX) = \\det(X)\\det(I + X^{-1}dX) \\approx \\det(X)(1 + \\operatorname{tr}(X^{-1}dX))$, so $d(\\log\\det X) = \\operatorname{tr}(X^{-1} dX)$!",
+                "For $Y = XW$: $dL = \\operatorname{tr}(G^\\top dY) = \\operatorname{tr}(G^\\top dX\\, W) + \\operatorname{tr}(G^\\top X\\, dW)$."
+            ],
+            answer: "1. $\\nabla_X \\operatorname{tr}(AX) = A^\\top$; $\\nabla_X \\operatorname{tr}(X^\\top A X) = (A + A^\\top) X$.\n2. $d(\\log\\det X) = \\operatorname{tr}(X^{-1} dX) \\implies \\mathbf{\\nabla_X \\log\\det X = X^{-\\top}}$ (equals $X^{-1}$ when symmetric).\n3. By cyclic trace: $dL = \\operatorname{tr}((WG^\\top)dX) + \\operatorname{tr}((G^\\top X)dW) \\implies \\mathbf{\\frac{\\partial L}{\\partial X} = G W^\\top}$ and $\\mathbf{\\frac{\\partial L}{\\partial W} = X^\\top G}$.",
+            sourceLabel: "Math Fundamentals"
+        ),
+        PrepItem(
+            id: "math:kkt-lagrangian-duality",
+            track: .quant, format: .mathDerivation,
+            title: "KKT Conditions, Lagrangian Duality & Markowitz Portfolio",
+            topic: "Optimization", difficulty: .medium, targetMinutes: 20, frequency: 5,
+            prompt: "1. State the 4 **KKT conditions** for $\\min_x f(x)$ s.t. $g_i(x) \\le 0, h_j(x) = 0$ and explain complementary slackness.\n2. Solve the minimum-variance portfolio $\\min_w \\frac{1}{2} w^\\top \\Sigma w$ s.t. $w^\\top \\mathbf{1} = 1$ using a Lagrange multiplier.\n3. Give the closed-form unconstrained maximum-Sharpe tangency portfolio $w^* \\propto \\Sigma^{-1}\\mu$.",
+            hints: [
+                "KKT: Stationarity ($\\nabla f + \\sum \\lambda_i \\nabla g_i + \\sum \\nu_j \\nabla h_j = 0$), Primal feasibility, Dual feasibility ($\\lambda_i \\ge 0$), Complementary slackness ($\\lambda_i g_i(x^*) = 0$).",
+                "For min-variance: $\\Sigma w - \\nu \\mathbf{1} = 0 \\implies w = \\nu \\Sigma^{-1}\\mathbf{1}$; normalize so $\\mathbf{1}^\\top w = 1$.",
+                "Tangency maximizes $\\frac{w^\\top \\mu}{\\sqrt{w^\\top \\Sigma w}}$ — scale-invariant, so minimize $\\frac{1}{2}w^\\top\\Sigma w$ s.t. $w^\\top\\mu = 1$."
+            ],
+            answer: "1. Stationarity, primal feasibility, dual feasibility ($\\lambda_i \\ge 0$), complementary slackness ($\\lambda_i g_i(x^*) = 0$: inactive constraints have zero shadow price). Sufficient for global optimum when convex (Slater's condition).\n2. Min-variance portfolio: $$w_{\\text{min}} = \\frac{\\Sigma^{-1}\\mathbf{1}}{\\mathbf{1}^\\top \\Sigma^{-1}\\mathbf{1}}.$$\n3. Max-Sharpe tangency portfolio: **$w^* \\propto \\Sigma^{-1}\\mu$** (note why noisy $\\hat\\Sigma^{-1}$ explodes out-of-sample → need covariance shrinkage!).",
+            sourceLabel: "Math Fundamentals"
+        ),
+        PrepItem(
+            id: "math:conditional-expectation-l2",
+            track: .quant, format: .mathDerivation,
+            title: "Conditional Expectation as L² Orthogonal Projection & Law of Total Variance",
+            topic: "Probability", difficulty: .medium, targetMinutes: 15, frequency: 5,
+            prompt: "1. Prove that among all measurable functions $g(X)$, $g^*(X) = \\mathbb{E}[Y \\mid X]$ uniquely minimizes mean squared error $\\mathbb{E}[(Y - g(X))^2]$.\n2. Prove the **Law of Total Variance**: $\\text{Var}(Y) = \\mathbb{E}[\\text{Var}(Y \\mid X)] + \\text{Var}(\\mathbb{E}[Y \\mid X])$.\n3. Contrast $\\mathbb{E}[Y \\mid X]$ (optimal nonlinear predictor) with OLS (best *linear* projection).",
+            hints: [
+                "Add and subtract $\\hat Y = \\mathbb{E}[Y \\mid X]$ inside $(Y - g(X))^2 = ((Y - \\hat Y) + (\\hat Y - g(X)))^2$.",
+                "Show the cross term $\\mathbb{E}[(Y - \\hat Y)(\\hat Y - g(X))] = 0$ by conditioning on $X$ (tower property!).",
+                "The orthogonality residual $Y - \\mathbb{E}[Y \\mid X] \\perp h(X)$ for every function $h(X)$ immediately yields both results."
+            ],
+            answer: "1. $\\mathbb{E}[(Y - g(X))^2] = \\mathbb{E}[(Y - \\hat Y)^2] + \\mathbb{E}[(\\hat Y - g(X))^2]$ because by the tower property $\\mathbb{E}[(Y - \\hat Y)h(X)] = \\mathbb{E}[\\mathbb{E}[Y - \\hat Y \\mid X] h(X)] = 0$. Minimized uniquely when $g(X) = \\mathbb{E}[Y \\mid X]$.\n2. Setting $g(X) = \\mathbb{E}[Y]$ in that exact identity gives $\\text{Var}(Y) = \\mathbb{E}[(Y - \\hat Y)^2] + \\text{Var}(\\hat Y) = \\mathbb{E}[\\text{Var}(Y \\mid X)] + \\text{Var}(\\mathbb{E}[Y \\mid X])$!\n3. OLS projects $Y$ onto the *linear* span of $X$; $\\mathbb{E}[Y \\mid X]$ projects onto ALL measurable functions of $X$ (they coincide when $(X, Y)$ is jointly Gaussian!).",
+            sourceLabel: "Math Fundamentals"
+        ),
+        PrepItem(
+            id: "math:convergence-clt-delta",
+            track: .quant, format: .mathDerivation,
+            title: "Modes of Convergence, CLT & The Delta Method",
+            topic: "Probability", difficulty: .medium, targetMinutes: 15, frequency: 4,
+            prompt: "1. Order the 4 modes of convergence (almost sure, $L^2$, in probability, in distribution) and give one classic counterexample showing convergence in probability does NOT imply almost sure convergence.\n2. State and derive the **Delta Method**: if $\\sqrt{n}(\\hat\\theta_n - \\theta) \\xrightarrow{d} \\mathcal{N}(0, \\sigma^2)$, what is the asymptotic distribution of $g(\\hat\\theta_n)$? Apply it to $\\log(\\bar X_n)$.",
+            hints: [
+                "Both a.s. and $L^2$ imply convergence in probability, which implies convergence in distribution (neither a.s. nor $L^2$ implies the other).",
+                "Classic counterexample: the 'typewriter sequence' of shrinking indicator intervals sweeping $[0, 1]$ forever.",
+                "First-order Taylor expand $g(\\hat\\theta_n) \\approx g(\\theta) + g'(\\theta)(\\hat\\theta_n - \\theta)$ and apply Slutsky's theorem."
+            ],
+            answer: "1. a.s. $\\Rightarrow$ prob $\\Rightarrow$ dist, and $L^2 \\Rightarrow$ prob $\\Rightarrow$ dist. Typewriter indicators on $[0, 1]$ have $P(X_n = 1) \\to 0$ (converges in prob & $L^2$) yet hit $1$ infinitely often for every $\\omega$ (fails a.s.).\n2. **Delta Method**: $$\\sqrt{n}(g(\\hat\\theta_n) - g(\\theta)) \\xrightarrow{d} \\mathcal{N}\\big(0,\\; [g'(\\theta)]^2 \\sigma^2\\big)$$ (when $g'(\\theta) \\neq 0$). For $g(x) = \\log x$ at $\\mu > 0$: variance scales by $1/\\mu^2$, i.e. $\\sigma^2 / \\mu^2$.",
+            sourceLabel: "Math Fundamentals"
+        ),
+        PrepItem(
+            id: "math:concentration-inequalities",
+            track: .quant, format: .mathDerivation,
+            title: "Concentration Inequalities: Markov, Chebyshev, Chernoff & Hoeffding",
+            topic: "Probability", difficulty: .medium, targetMinutes: 15, frequency: 4,
+            prompt: "1. Derive **Chebyshev** and the generic **Chernoff bound** $P(X \\ge a) \\le \\inf_{t > 0} e^{-ta} M_X(t)$ directly from Markov's inequality.\n2. State **Hoeffding's inequality** for bounded i.i.d. variables $X_i \\in [a_i, b_i]$ and explain why exponential tails beat Chebyshev's $O(1/\\varepsilon^2)$ bound when doing multiple testing across $M$ alphas or $M$ hypotheses.",
+            hints: [
+                "Chebyshev: apply Markov to $(X - \\mu)^2 \\ge k^2 \\sigma^2$. Chernoff: apply Markov to $e^{tX} \\ge e^{ta}$ for any $t > 0$.",
+                "Hoeffding: $P(\\bar X - \\mu \\ge \\varepsilon) \\le \\exp\\left(-\\frac{2 n \\varepsilon^2}{(b - a)^2}\\right)$.",
+                "Union bound over $M$ alphas needs $\\delta / M$ tail probability: Chebyshev requires $n \\propto M$, while Hoeffding only requires $n \\propto \\log M$!"
+            ],
+            answer: "1. Markov on $(X-\\mu)^2$ gives Chebyshev ($\\sigma^2 / t^2$); Markov on $e^{tX}$ ($t>0$) gives Chernoff ($\\inf_{t>0} e^{-ta} \\mathbb{E}[e^{tX}]$).\n2. **Hoeffding**: $P(\\bar X_n - \\mu \\ge \\varepsilon) \\le \\exp\\!\\left(-\\frac{2n^2\\varepsilon^2}{\\sum (b_i - a_i)^2}\\right)$. Because tail decay is exponential, surviving a union bound over $M$ tests/strategies requires only **$O(\\log M)$** extra samples instead of $O(M)$!",
+            sourceLabel: "Math Fundamentals"
+        ),
+        PrepItem(
+            id: "math:kl-asymmetry-kelly",
+            track: .quant, format: .mathDerivation,
+            title: "KL Divergence Asymmetry (Forward vs Reverse KL) & Kelly–Entropy Duality",
+            topic: "Information Theory", difficulty: .medium, targetMinutes: 15, frequency: 5,
+            prompt: "1. Prove $D_{\\text{KL}}(P \\| Q) \\ge 0$ with equality iff $P = Q$ (Gibbs' inequality).\n2. Contrast fitting a unimodal Gaussian $Q$ to a bimodal $P$ by minimizing **forward KL** $D_{\\text{KL}}(P \\| Q)$ (MLE) vs **reverse KL** $D_{\\text{KL}}(Q \\| P)$ (variational inference / RLHF).\n3. Connect Kelly log-growth on a horse race with fair odds to mutual information / KL divergence.",
+            hints: [
+                "Apply Jensen's inequality to concave $\\ln$: $-D_{\\text{KL}}(P \\| Q) = \\mathbb{E}_P[\\ln(Q/P)] \\le \\ln \\mathbb{E}_P[Q/P] = \\ln 1 = 0$.",
+                "Forward KL penalizes $Q(x) \\approx 0$ wherever $P(x) > 0$ → **mean-seeking / mode-covering**; Reverse KL penalizes $Q(x) > 0$ wherever $P(x) \\approx 0$ → **mode-seeking**!",
+                "If true probs are $p$ and you bet fractions $q$ (with fair odds), growth rate is $W(p, q) = \\text{const} - D_{\\text{KL}}(p \\| q)$ — maximizing log-wealth IS minimizing KL!"
+            ],
+            answer: "1. By Jensen on strictly concave $\\ln$: $\\sum p_i \\ln(q_i/p_i) \\le \\ln(\\sum q_i) = 0 \\implies D_{\\text{KL}}(P\\|Q) \\ge 0$.\n2. **Forward KL** $D_{\\text{KL}}(P\\|Q)$ forces $Q$ to cover ALL modes of $P$ (mode-covering, e.g. MLE); **Reverse KL** $D_{\\text{KL}}(Q\\|P)$ forces $Q$ to lock onto ONE mode and avoid low-$P$ regions (mode-seeking, e.g. VI & RLHF KL penalty).\n3. **Kelly–Information Duality**: excess log-growth from side information $Y$ equals mutual information $I(X; Y)$, and suboptimal betting $q \\neq p$ costs exactly $D_{\\text{KL}}(p \\| q)$ nats per round!",
+            sourceLabel: "Math Fundamentals"
+        ),
+    ]
+
+    // MARK: - Quant Research & Empirical Modeling (Citadel / HRT / Two Sigma / Jump)
+
+    public static let quantModeling: [PrepItem] = [
+        PrepItem(
+            id: "qr:fwl-theorem",
+            track: .quant, format: .quantModeling,
+            title: "Frisch-Waugh-Lovell (FWL) Theorem & Partial Regression",
+            topic: "Statistics", difficulty: .medium, targetMinutes: 18, frequency: 5,
+            prompt: "In multiple OLS regression $y = X_1\\beta_1 + X_2\\beta_2 + \\varepsilon$:\n1. State and prove the **Frisch-Waugh-Lovell (FWL)** theorem for recovering $\\hat\\beta_2$ by residualizing both $y$ and $X_2$ against $X_1$.\n2. Why is FWL used daily in quant research (e.g. neutralizing a new alpha signal against market/sector factors)?\n3. Does residualizing ONLY $y$ (and not $X_2$) give the same $\\hat\\beta_2$?",
+            hints: [
+                "Let $M_1 = I - X_1(X_1^\\top X_1)^{-1}X_1^\\top$ be the orthogonal residual projector ($M_1 X_1 = 0$, $M_1^\\top = M_1 = M_1^2$).",
+                "Premultiply the normal equations for $X_2$ by $M_1$: $X_2^\\top M_1 (y - X_2 \\hat\\beta_2) = 0 \\implies (M_1 X_2)^\\top (M_1 X_2) \\hat\\beta_2 = (M_1 X_2)^\\top (M_1 y)$.",
+                "If you regress $M_1 y$ on raw $X_2$ (forgetting to residualize $X_2$), the denominator is $X_2^\\top X_2$ instead of $X_2^\\top M_1 X_2$ — biased toward zero whenever $X_1, X_2$ correlate!"
+            ],
+            answer: "1. With $M_1 = I - P_1$: $\\hat\\beta_2 = ((M_1 X_2)^\\top (M_1 X_2))^{-1} (M_1 X_2)^\\top (M_1 y)$ — identical to full joint OLS (and identical residuals!).\n2. Quant use: orthogonalize a candidate alpha $X_2$ against existing factors $X_1$ so you measure pure incremental alpha.\n3. Regressing $M_1 y$ on un-residualized $X_2$ gives $(X_2^\\top X_2)^{-1} X_2^\\top M_1 y \\neq \\hat\\beta_2$ (attenuated by collinearity with $X_1$, though notice regressing raw $y$ on $M_1 X_2$ DOES give exact $\\hat\\beta_2$ since $M_1^2 = M_1$!).",
+            sourceLabel: "Quant Research"
+        ),
+        PrepItem(
+            id: "qr:ovb-attenuation-bias",
+            track: .quant, format: .quantModeling,
+            title: "Omitted-Variable Bias & Errors-in-Variables Attenuation",
+            topic: "Statistics", difficulty: .easy, targetMinutes: 15, frequency: 5,
+            prompt: "1. True model is $y = \\beta_1 x_1 + \\beta_2 x_2 + \\varepsilon$, but you omit $x_2$ and regress $y$ on $x_1$. Derive $\\mathbb{E}[\\hat\\beta_1]$ and the sign of the bias.\n2. Now suppose true model is $y = \\beta x^* + \\varepsilon$, but you only observe noisy feature $x = x^* + u$ ($u \\perp x^*, \\varepsilon$). Derive $\\operatorname{plim} \\hat\\beta_{\\text{OLS}}$ and show why measurement noise biases $\\hat\\beta$ toward **zero**.",
+            hints: [
+                "Plug $y = \\beta_1 x_1 + \\beta_2 x_2 + \\varepsilon$ into $(x_1^\\top x_1)^{-1} x_1^\\top y$.",
+                "For noisy $x = x^* + u$: $\\operatorname{Cov}(x, y) = \\beta\\,\\text{Var}(x^*)$, while $\\text{Var}(x) = \\text{Var}(x^*) + \\text{Var}(u)$!",
+                "Attenuation factor is the signal-to-noise ratio $\\frac{\\sigma_{x^*}^2}{\\sigma_{x^*}^2 + \\sigma_u^2} < 1$."
+            ],
+            answer: "1. **OVB**: $\\mathbb{E}[\\hat\\beta_1] = \\beta_1 + \\beta_2 \\frac{\\text{Cov}(x_1, x_2)}{\\text{Var}(x_1)}$ (bias sign = $\\text{sign}(\\beta_2 \\cdot \\text{Cov}(x_1, x_2))$; zero only if uncorrelated or $\\beta_2 = 0$).\n2. **Attenuation bias**: $$\\operatorname{plim}\\hat\\beta_{\\text{OLS}} = \\beta \\cdot \\frac{\\sigma_{x^*}^2}{\\sigma_{x^*}^2 + \\sigma_u^2},$$ always shrunk toward zero! (Noise in $y$ increases variance without bias; noise in $x$ causes *inconsistency* toward zero.)",
+            sourceLabel: "Quant Research"
+        ),
+        PrepItem(
+            id: "qr:ar1-stationarity-unit-root",
+            track: .quant, format: .quantModeling,
+            title: "AR(1) Stationarity, Autocorrelation & Spurious Unit-Root Regression",
+            topic: "Time Series & Econometrics", difficulty: .medium, targetMinutes: 18, frequency: 5,
+            prompt: "Consider the AR(1) process $X_t = \\phi X_{t-1} + \\varepsilon_t$, $\\varepsilon_t \\stackrel{\\text{iid}}{\\sim} (0, \\sigma^2)$.\n1. For what values of $\\phi$ is $X_t$ weakly stationary? Derive $\\text{Var}(X_t)$ and autocorrelation $\\rho(k) = \\text{Corr}(X_t, X_{t-k})$.\n2. If two *independent* random walks $P_t, Q_t$ ($\\phi = 1$) are regressed on each other ($P_t = a + b Q_t + u_t$), why do you get fake huge $t$-stats and $R^2$ — and how do you test for true cointegration vs spurious regression?",
+            hints: [
+                "Stationarity requires $|\\phi| < 1$. Take variance of both sides: $\\gamma_0 = \\phi^2 \\gamma_0 + \\sigma^2$.",
+                "For lag $k$: $\\text{Cov}(X_t, X_{t-k}) = \\phi^k \\gamma_0 \\implies \\rho(k) = \\phi^k$ (exponential decay; half-life $\\approx -\\ln 2 / \\ln|\\phi|$).",
+                "Random walks have non-stationary variance growing as $t$, breaking standard OLS asymptotics; check if regression *residuals* $u_t$ are stationary (ADF test) or regress returns $\\Delta P_t$ on $\\Delta Q_t$!"
+            ],
+            answer: "1. Stationary iff **$|\\phi| < 1$**; $\\text{Var}(X_t) = \\frac{\\sigma^2}{1 - \\phi^2}$; $\\rho(k) = \\phi^k$ (mean-reversion half-life $= \\frac{\\ln 2}{-\\ln|\\phi|}$).\n2. Regressing two independent unit-root price series yields **spurious regression** ($t$-stat diverges as $\\sqrt{T}$!). Either difference into returns ($\\Delta P_t$ vs $\\Delta Q_t$) or verify **cointegration** (residuals $P_t - \\beta Q_t$ pass a stationarity/ADF test).",
+            sourceLabel: "Quant Research"
+        ),
+        PrepItem(
+            id: "qr:sharpe-se-low-snr",
+            track: .quant, format: .quantModeling,
+            title: "Sharpe Ratio Standard Error & Low-SNR Finance (R² vs t-Stat)",
+            topic: "Statistics", difficulty: .medium, targetMinutes: 15, frequency: 5,
+            prompt: "1. For i.i.d. returns with annualized Sharpe ratio $\\text{SR}$ observed over $T$ years, derive the approximate standard error of $\\widehat{\\text{SR}}$ (and how many years it takes to prove $\\text{SR} = 1.0$ at 95% confidence!).\n2. A daily alpha signal has out-of-sample $R^2 = 0.001$ (0.1%). Is it garbage or a goldmine? Compute its theoretical annualized Sharpe!",
+            hints: [
+                "Rough SE of annualized Sharpe over $T$ years: $\\text{SE}(\\widehat{\\text{SR}}) \\approx \\sqrt{\\frac{1 + \\text{SR}^2 / 2}{T}}$ (so $t \\approx \\widehat{\\text{SR}} \\sqrt{T}$ for small SR!).",
+                "At $\\text{SR} = 1.0$, $t > 2$ requires $T > 4\\text{–}6$ years of live data!",
+                "Information Coefficient $\\text{IC} = \\sqrt{R^2} \\approx 0.0316$. Daily Sharpe $\\approx \\text{IC}$, annualized across 252 trading days $\\approx \\text{IC}\\sqrt{252}$ (and $\\sqrt{N}$ across independent stocks!)."
+            ],
+            answer: "1. $\\text{SE}(\\widehat{\\text{SR}}) \\approx \\sqrt{\\frac{1 + \\text{SR}^2/2}{T}}$ (Lo 2002; worse with autocorrelation/fat tails). Proving $\\text{SR}=1$ at $t=2$ takes **~6 years**!\n2. **Goldmine!** $R^2 = 0.001 \\implies \\text{IC} = \\sqrt{0.001} \\approx 0.0316$. Even on 1 instrument daily, annualized $\\text{SR} \\approx 0.0316 \\times \\sqrt{252} \\approx 0.50$; across $N = 100$ independent assets (Fundamental Law: $\\text{IR} = \\text{IC}\\sqrt{\\text{BR}}$), theoretical $\\text{SR} \\approx 5.0$ before transaction costs!",
+            sourceLabel: "Quant Research"
+        ),
+        PrepItem(
+            id: "qr:multiple-testing-purged-cv",
+            track: .quant, format: .quantModeling,
+            title: "Multiple Testing / Backtest Overfitting & Purged Time-Series CV",
+            topic: "Time Series & Econometrics", difficulty: .medium, targetMinutes: 15, frequency: 4,
+            prompt: "1. You backtest $M = 1{,}000$ independent zero-alpha strategies on 4 years of data. Roughly what is the expected **maximum** observed annualized Sharpe ratio by pure luck?\n2. Contrast Bonferroni (FWER) vs Benjamini-Hochberg (FDR).\n3. Why does standard k-fold CV leak massively on overlapping 5-day return labels, and how do **purging + embargoing** fix it?",
+            hints: [
+                "The max of $M$ standard normals scales like $\\sqrt{2\\ln M}$! For $M=1000$, $Z_{\\max} \\approx \\sqrt{2 \\times 6.9} \\approx 3.7$, and $\\widehat{\\text{SR}} \\approx Z / \\sqrt{T}$.",
+                "Bonferroni divides $\\alpha / M$ (controls prob of ANY false positive; low power); BH sorts $p_{(1)} \\le \\dots \\le p_{(M)}$ and compares to $\\frac{k}{M}q$ (controls expected *proportion* of false discoveries).",
+                "A training label at day $t-1$ spans $[t-1, t+4]$, overlapping the test period starting at $t$! Purge overlapping train labels and add an embargo gap after each test fold."
+            ],
+            answer: "1. Max $t$-stat $\\approx \\sqrt{2\\ln 1000} \\approx 3.7 \\implies$ over 4 years, pure noise produces $\\widehat{\\text{SR}} \\approx 3.7/2 \\approx \\mathbf{1.85}$! (Deflated Sharpe Ratio accounts for $M$ trials.)\n2. **Bonferroni** bounds FWER ($P(\\ge 1\\text{ FP}) \\le \\alpha$); **Benjamini-Hochberg** bounds FDR ($\\mathbb{E}[\\text{FP}/\\text{Discoveries}] \\le q$), vastly better for alpha research.\n3. Standard k-fold leaks future prices via overlapping return horizons and autocorrelation → **purge** train observations whose label window overlaps test, and **embargo** a buffer right after test.",
+            sourceLabel: "Quant Research"
+        ),
+        PrepItem(
+            id: "qr:shrinkage-james-stein-ledoit",
+            track: .quant, format: .quantModeling,
+            title: "James-Stein Paradox & Ledoit-Wolf Covariance Shrinkage",
+            topic: "Statistics", difficulty: .hard, targetMinutes: 20, frequency: 4,
+            prompt: "1. State the **James-Stein phenomenon**: for $X \\sim \\mathcal{N}(\\theta, I_p)$ with $p \\ge 3$, why is the sample mean $\\hat\\theta = X$ *inadmissible* under squared error loss, and what does the James-Stein estimator do?\n2. In portfolio optimization with $p = 500$ stocks and $T = 250$ daily returns, why is the sample covariance matrix $\\hat\\Sigma$ disastrous (even singular!), and how does **Ledoit-Wolf shrinkage** fix it?",
+            hints: [
+                "In $p \\ge 3$ dimensions, $\\|X\\|_2^2$ overestimates $\\|\\theta\\|_2^2$ on average by $p$ because noise adds positively in every dimension!",
+                "Shrinking toward 0 by $(1 - \\frac{p-2}{\\|X\\|_2^2}) X$ strictly dominates $X$ for EVERY $\\theta \\in \\mathbb{R}^p$.",
+                "When $p > T$, $\\text{rank}(\\hat\\Sigma) \\le T - 1 < p$ (zero eigenvalues!), and even for $p < T$, extreme sample eigenvalues are severely biased outward (Marchenko-Pastur) → $\\hat\\Sigma^{-1}$ blows up on noise eigenvectors!"
+            ],
+            answer: "1. In $p \\ge 3$ dims, $\\hat\\theta_{\\text{JS}} = \\big(1 - \\frac{p-2}{\\|X\\|_2^2}\\big) X$ has strictly lower MSE than MLE $X$ for ALL $\\theta$ (same bias-variance intuition as Ridge!).\n2. When $p \\sim T$ (or $p > T$), $\\hat\\Sigma$ has rank $\\le T-1$ and severely dispersed eigenvalues (smallest eigenvalues underestimate true risk), causing Markowitz $\\hat\\Sigma^{-1}\\mu$ to load massively on estimation noise. **Ledoit-Wolf** shrinks $\\hat\\Sigma_{\\text{LW}} = (1-\\delta)\\hat\\Sigma + \\delta F$ toward a structured target $F$ (scaled identity or single-factor model), restoring conditioning.",
+            sourceLabel: "Quant Research"
+        ),
+        PrepItem(
+            id: "qr:american-early-exercise",
+            track: .quant, format: .quantModeling,
+            title: "American vs European Options: Early Exercise & Dividend Parity",
+            topic: "Options Math", difficulty: .medium, targetMinutes: 15, frequency: 5,
+            prompt: "Assume risk-free rate $r > 0$.\n1. Prove by no-arbitrage why it is NEVER optimal to exercise an **American call** early on a **non-dividend-paying** stock.\n2. Why CAN it be optimal to exercise an **American put** early (even with zero dividends), and when *would* you exercise an American call early on a dividend-paying stock?",
+            hints: [
+                "By put-call parity + $P \\ge 0$: $C_{\\text{Am}} \\ge C_{\\text{Eur}} = S - K e^{-rT} + P > S - K$ whenever $r > 0, T > 0$!",
+                "You're always better off selling the call (or shorting stock + keeping the call) than exercising: you lose both interest on $K$ and the put optionality.",
+                "For a deep-ITM put ($S \\approx 0$), exercising early receives $K$ immediately to earn interest $rK$, whereas waiting caps payoff at $K$ (worth only $K e^{-rT}$ today!)."
+            ],
+            answer: "1. $C_{\\text{Am}} \\ge C_{\\text{Eur}} = S - Ke^{-rT} + P > S - K$ (for $r>0, T>0$). Early exercise forfeits both time-value/put optionality AND interest on strike $K$ → **never exercise** a non-dividend American call early.\n2. **American put**: deep ITM ($S \\to 0$), upside is capped at $K$ while waiting loses interest $K(1 - e^{-rT})$ → early exercise IS optimal once $S$ falls below the exercise boundary! **Dividend call**: optimal only *right before* an ex-dividend date when dividend $D > K(1 - e^{-r\\tau}) + P$.",
+            sourceLabel: "Quant Research"
+        ),
+        PrepItem(
+            id: "qr:inventory-skewed-mm",
+            track: .quant, format: .quantModeling,
+            title: "Avellaneda-Stoikov Intuition: Inventory Skewing & Spread Width",
+            topic: "Market Making", difficulty: .medium, targetMinutes: 18, frequency: 5,
+            prompt: "You're making a two-sided market in a stock currently worth $S = 100$ with volatility $\\sigma$ and risk aversion $\\gamma$, and you just got lifted repeatedly so you are now **short $q = -500$ shares**.\n1. Which direction do you move your mid-quote (reservation price $r$) — UP or DOWN — and why?\n2. Why does optimal spread widen with both volatility $\\sigma^2$ and adverse-selection probability $\\alpha$, yet narrow as order arrival elasticity increases?",
+            hints: [
+                "You are SHORT 500 shares — you desperately want to BUY shares back and discourage anyone from lifting your ask again!",
+                "Raising BOTH your bid and ask (moving reservation price UP: $r = S - q\\gamma\\sigma^2(T-t)$, here $-q > 0$) makes your bid more attractive to sellers and your ask less attractive to buyers!",
+                "Note: you skew the **mid** for inventory, while you widen the **spread** for volatility / adverse selection."
+            ],
+            answer: "1. Move reservation price **UP** ($r = S - q\\gamma\\sigma^2(T-t) > S$ since $q < 0$): a higher bid attracts sellers so you buy back inventory, while a higher ask deters more buyers from making you even shorter!\n2. **Spread** compensates for (a) adverse selection (informed counterparties) and (b) inventory variance risk ($\\gamma\\sigma^2(T-t)$), while tightening when order flow is highly price-sensitive (higher competition / fill elasticity).",
+            sourceLabel: "Quant Research"
         ),
     ]
 }

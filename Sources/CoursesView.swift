@@ -328,6 +328,26 @@ struct CoursesView: View {
                                     .foregroundStyle(Color.secondaryText)
                             }
                             Spacer()
+                            if let prep = PrepStore.shared {
+                                let promoted = prep.isCourseShakyPromoted(course: course.entry.code, text: item.text)
+                                Button {
+                                    _ = prep.promoteCourseShakyToFundamental(
+                                        course: course.entry.code,
+                                        text: item.text,
+                                        category: course.entry.category
+                                    )
+                                } label: {
+                                    Text(promoted ? "In Prep ✓" : "Add to Prep")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(promoted ? Color.good : .primary)
+                                        .padding(.horizontal, 9)
+                                        .frame(height: 26)
+                                        .background(Capsule().fill(promoted ? Color.good.opacity(0.14) : Color.primary.opacity(0.07)))
+                                }
+                                .buttonStyle(.plainHit)
+                                .disabled(promoted)
+                                .help("Promote this misconception into your permanent Interview Prep fundamentals bank")
+                            }
                             Button {
                                 openAsk("Walk me through this \(course.entry.code) weak spot and quiz me on it: \(item.text)",
                                         "Course: \(course.entry.code) \(course.entry.name)")

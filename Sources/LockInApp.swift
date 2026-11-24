@@ -278,6 +278,10 @@ struct FocusApp: App {
         CourseHubStore.shared.refresh()
         RecruitingStore.shared.start()
         LiveBriefingStore.shared.start(sessionStore: store, settings: appSettings, timerManager: timer)
+        StrategistStore.shared.openSection = { openMain($0) }
+        StrategistStore.shared.openZetamac = { zetamacCtrl.open(store: zetamac) }
+        StrategistStore.shared.start(sessionStore: store, settings: appSettings, timerManager: timer, prepStore: prep)
+        AgentHarnessBridge.shared.start(sessionStore: store, settings: appSettings, timerManager: timer, prepStore: prep)
         CoachChatStore.shared.categoriesProvider = { [weak appSettings] in
             appSettings?.tags ?? ["Math", "SWE", "LeetCode", "AI", "HW", "Quant", "Recruiting", "Reading", "Class", "Admin", "Leisure"]
         }
@@ -375,6 +379,9 @@ struct FocusApp: App {
                                         question: "Reviewing posets and chains for the MATH 244 midterm.",
                                         keep: "Still SWE", options: ["Math"], tags: appSettings.tags)
                 DesignGallery.show(AwayPromptView(model: m).padding(20), name: name, dark: dark, size: NSSize(width: 380, height: 220))
+            case "wakeup-card":
+                DesignGallery.show(WakeUpCardView(store: StrategistStore.shared, awayMinutes: 95, onDismiss: {}).padding(20),
+                                   name: name, dark: dark, size: NSSize(width: 440, height: 430))
             case "review":
                 DesignGallery.show(EveningReviewView(store: store, days: days, settings: appSettings, timer: timer, recall: recall) {},
                                    name: name, dark: dark, size: NSSize(width: 620, height: 900))

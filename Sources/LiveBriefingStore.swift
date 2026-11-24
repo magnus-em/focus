@@ -205,129 +205,232 @@ final class LiveBriefingStore: ObservableObject {
     }
 }
 
-/// Compact, high-signal "Shoulder Observer" card placed on Today inside the main window.
+/// Compact, high-signal "Executive Strategist & Live Synthesis" card placed on Today inside the main window.
 struct LiveBriefingCard: View {
     @ObservedObject private var store = LiveBriefingStore.shared
+    @ObservedObject private var strategist = StrategistStore.shared
     @ObservedObject var sessionStore: SessionStore
     @ObservedObject var settings: AppSettings
     @ObservedObject var timerManager: TimerManager
     var openAsk: (String, String?) -> Void
 
+    @State private var editingLife = false
+    @State private var draftLifeNote = ""
+    @State private var draftMode: Strategist.LifeMode = .normal
+    @State private var draftEnergy: Strategist.EnergyLevel = .normal
+
     var body: some View {
+        let bucket = strategist.currentBucket
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Image(systemName: "eye.circle.fill")
+                Image(systemName: "scope")
                     .font(.system(size: 14))
                     .foregroundStyle(Color.accentColor)
-                Text("Live synthesis")
-                    .font(.system(size: 14, weight: .semibold))
-                if let snap = store.snapshot, snap.autoSwitchesToday > 0 {
-                    Text("· \(snap.autoSwitchesToday) autopilot switch\(snap.autoSwitchesToday == 1 ? "" : "es") today")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Color.secondaryText)
-                }
+                Text("Strategist · What to do next")
+                    .font(.system(size: 14.5, weight: .semibold))
+                Text("· \(strategist.calendarWindow.summaryLine)")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.secondaryText)
+                    .lineLimit(1)
                 Spacer()
+
                 Button {
-                    Task { await store.refreshAICheckIn(sessionStore: sessionStore, settings: settings, timerManager: timerManager) }
+                    strategist.copyNeonBriefingPrompt()
                 } label: {
-                    if store.refreshingAI {
-                        ProgressView().controlSize(.small)
+                    Label("Ask Neon", systemImage: "sparkles")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .padding(.horizontal, 10).frame(height: 28)
+                        .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                        .foregroundStyle(Color.accentColor)
+                }
+                .buttonStyle(.plainHit)
+                .help("Copy a live Focus briefing prompt for Antigravity (Neon)")
+
+                Button {
+                    Task { await strategist.refreshAIPlan(reason: "manual") }
+                } label: {
+                    if strategist.refreshingAI {
+                        ProgressView().controlSize(.small).frame(width: 28, height: 28)
                     } else {
-                        Label(store.checkIn == nil ? "Synthesize today" : "Refresh check-in", systemImage: "sparkles")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .padding(.horizontal, 10).frame(height: 26)
+                        Label("Replan", systemImage: "arrow.clockwise")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .padding(.horizontal, 10).frame(height: 28)
                             .background(Capsule().fill(Color.primary.opacity(0.07)))
                     }
                 }
                 .buttonStyle(.plainHit)
-                .disabled(store.refreshingAI)
+                .disabled(strategist.refreshingAI)
+                .help("Recompute 5-window plan with Grok 4.7 / Claude fallback")
             }
 
-            if let ai = store.checkIn {
+            // Editable 1-line life context bar
+            if editingLife {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(ai.headline)
-                        .font(.system(size: 13.5, weight: .medium))
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(alignment: .top, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Working well")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(Color.good)
-                            Text(ai.clicking)
-                                .font(.system(size: 12))
-                                .foregroundStyle(Color.secondaryText)
-                                .fixedSize(horizontal: false, vertical: true)
+                    TextField("Life context (e.g. Mexico break till Sun, heavy study around family meals)", text: $draftLifeNote)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5))
+                        .onSubmit { saveLife() }
+                    HStack(spacing: 8) {
+                        Picker("Mode", selection: $draftMode) {
+                            ForEach(Strategist.LifeMode.allCases) { Text($0.rawValue).tag($0) }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Watch out for")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(Color.orange)
-                            Text(ai.blindSpot)
-                                .font(.system(size: 12))
-                                .foregroundStyle(Color.secondaryText)
-                                .fixedSize(horizontal: false, vertical: true)
+                        .labelsHidden()
+                        .frame(width: 140)
+                        Picker("Energy", selection: $draftEnergy) {
+                            ForEach(Strategist.EnergyLevel.allCases) { Text("Energy: \($0.rawValue)").tag($0) }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .labelsHidden()
+                        .frame(width: 135)
+                        Spacer()
+                        Button("Cancel") { editingLife = false }
+                            .controlSize(.small)
+                        Button("Save & replan") { saveLife() }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
                     }
-                    HStack(spacing: 10) {
-                        Button {
-                            timerManager.switchTo(ai.nextBlockCategory)
-                        } label: {
-                            Label("Start \(ai.nextBlockCategory) (\(ai.nextBlockMinutes)m): \(ai.nextBlockAction)", systemImage: "play.fill")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.white)
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.045)))
+            } else {
+                HStack(spacing: 8) {
+                    Button {
+                        draftLifeNote = strategist.lifeContext.note
+                        draftMode = strategist.lifeContext.mode
+                        draftEnergy = strategist.lifeContext.energy
+                        editingLife = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "location.circle")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.secondaryText)
+                            Text(strategist.lifeContext.isNoteActive()
+                                 ? "\(strategist.lifeContext.mode.rawValue) · \(strategist.lifeContext.note)"
+                                 : "Set life context (travel, break, energy, schedule constraints)")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color.secondaryText)
                                 .lineLimit(1)
-                                .padding(.horizontal, 12).frame(height: 30)
-                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(categoryColor(ai.nextBlockCategory)))
+                            Spacer(minLength: 4)
+                            Text("Edit")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Color.accentColor)
                         }
-                        .buttonStyle(.plainHit)
-                        Spacer()
-                        Text("As of \(ai.writtenAt.formatted(date: .omitted, time: .shortened))")
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)))
+                    }
+                    .buttonStyle(.plainHit)
+                }
+            }
+
+            // Headline + Watch-out
+            VStack(alignment: .leading, spacing: 4) {
+                Text(strategist.plan.headline)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                if !strategist.plan.blindSpot.isEmpty {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 11))
-                            .foregroundStyle(Color.secondaryText)
-                    }
-                }
-            } else if let snap = store.snapshot {
-                if !snap.goalPulses.isEmpty {
-                    HStack(spacing: 10) {
-                        ForEach(snap.goalPulses) { g in
-                            HStack(spacing: 6) {
-                                Circle().fill(g.met ? Color.good : (g.avoided ? Color.orange : Color.secondaryText)).frame(width: 7, height: 7)
-                                Text(g.title).font(.system(size: 12, weight: .medium))
-                                Text("\(Int(g.doneMinutes.rounded()))/\(Int(g.dailyMinimum.rounded()))m")
-                                    .font(.system(size: 11.5).monospacedDigit())
-                                    .foregroundStyle(g.met ? Color.good : Color.secondaryText)
-                            }
-                            .padding(.horizontal, 9).padding(.vertical, 5)
-                            .background(Capsule().fill(Color.primary.opacity(0.05)))
-                        }
-                        Spacer()
-                    }
-                }
-                if let nextCat = snap.suggestedNextCategory, let reason = snap.suggestedNextReason {
-                    HStack(spacing: 10) {
-                        Text(reason)
-                            .font(.system(size: 12.5))
+                            .foregroundStyle(Color.orange)
+                            .padding(.top, 2)
+                        Text(strategist.plan.blindSpot)
+                            .font(.system(size: 12))
                             .foregroundStyle(Color.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        Button {
-                            timerManager.switchTo(nextCat)
-                        } label: {
-                            Text("Start \(nextCat)")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 11).frame(height: 28)
-                                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(categoryColor(nextCat)))
-                        }
-                        .buttonStyle(.plainHit)
                     }
                 }
             }
 
-            if let err = store.aiError {
+            // 5 time-budget buckets
+            HStack(spacing: 6) {
+                Text("Window:")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color.secondaryText)
+                ForEach(Strategist.standardBuckets, id: \.self) { mins in
+                    let sel = strategist.selectedBudgetMinutes == mins
+                    let label = mins >= 60 && mins % 60 == 0 ? "\(mins / 60)h" : "\(mins)m"
+                    Button {
+                        strategist.selectedBudgetMinutes = mins
+                    } label: {
+                        Text(label)
+                            .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(sel ? Color.white : Color.primary)
+                            .padding(.horizontal, 11).frame(height: 26)
+                            .background(Capsule().fill(sel ? Color.accentColor : Color.primary.opacity(0.06)))
+                    }
+                    .buttonStyle(.plainHit)
+                }
+                Spacer()
+                Text("\(strategist.plan.model) · \(strategist.plan.generatedAt.formatted(date: .omitted, time: .shortened))")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.secondaryText)
+            }
+
+            // Ordered steps for chosen bucket
+            if let bucket {
+                VStack(spacing: 6) {
+                    ForEach(Array(bucket.steps.enumerated()), id: \.element.id) { idx, step in
+                        HStack(spacing: 10) {
+                            Text("\(idx + 1)")
+                                .font(.system(size: 11, weight: .bold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .frame(width: 20, height: 20)
+                                .background(Circle().fill(categoryColor(step.category)))
+                            VStack(alignment: .leading, spacing: 1) {
+                                HStack(spacing: 6) {
+                                    Text(step.title)
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .lineLimit(1)
+                                    Text(step.kind.label)
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(categoryColor(step.category))
+                                        .padding(.horizontal, 6).padding(.vertical, 1)
+                                        .background(Capsule().fill(categoryColor(step.category).opacity(0.14)))
+                                }
+                                Text(step.detail)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(Color.secondaryText)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 6)
+                            Text("\(step.minutes)m")
+                                .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                                .foregroundStyle(Color.secondaryText)
+                            Button {
+                                strategist.launchStep(step)
+                            } label: {
+                                Text(step.kind == .agentGrill ? "Grill" : "Start")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(idx == 0 ? Color.white : Color.primary)
+                                    .padding(.horizontal, 10).frame(height: 26)
+                                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(idx == 0 ? categoryColor(step.category) : Color.primary.opacity(0.08)))
+                            }
+                            .buttonStyle(.plainHit)
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.035)))
+                    }
+                }
+            }
+
+            if let snap = store.snapshot, !snap.goalPulses.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(snap.goalPulses) { g in
+                        HStack(spacing: 5) {
+                            Circle().fill(g.met ? Color.good : (g.avoided ? Color.orange : Color.secondaryText)).frame(width: 6, height: 6)
+                            Text(g.title).font(.system(size: 11.5, weight: .medium))
+                            Text("\(Int(g.doneMinutes.rounded()))/\(Int(g.dailyMinimum.rounded()))m")
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(g.met ? Color.good : Color.secondaryText)
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(Capsule().fill(Color.primary.opacity(0.045)))
+                    }
+                    Spacer()
+                }
+            }
+
+            if let err = strategist.aiError ?? store.aiError {
                 Text(err).font(.system(size: 11.5)).foregroundStyle(.orange)
             }
         }
@@ -335,6 +438,12 @@ struct LiveBriefingCard: View {
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
         .onAppear {
             store.refresh(sessionStore: sessionStore, settings: settings, timerManager: timerManager)
+            strategist.refreshDeterministic(selectRecommendedBucket: false)
         }
+    }
+
+    private func saveLife() {
+        editingLife = false
+        strategist.updateLifeContext(note: draftLifeNote, mode: draftMode, energy: draftEnergy, triggerAI: true)
     }
 }

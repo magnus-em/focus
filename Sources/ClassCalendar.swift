@@ -108,6 +108,23 @@ final class ClassCalendar: ObservableObject {
         }
     }
 
+    /// Computes today's real free window until the next busy calendar event (all calendars: flights, dinners,
+    /// interviews, classes, social), respecting local timezone so travel doesn't trigger phantom campus classes.
+    func nextBusyWindow(from now: Date = Date()) -> Strategist.CalendarWindow {
+        guard authorized else { return Strategist.CalendarWindow(evaluatedAt: now) }
+        let cal = Calendar.current
+        let start = cal.startOfDay(for: now)
+        let end = cal.date(byAdding: .day, value: 1, to: start) ?? now.addingTimeInterval(43200)
+        let events = store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
+        let busy: [Strategist.BusyEvent] = events.compactMap { e in
+            guard !e.isAllDay, e.availability != .free, Self.isLocal(e),
+                  let s = e.startDate, let en = e.endDate, en > s,
+                  let title = e.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return nil }
+            return Strategist.BusyEvent(title: title, start: s, end: en)
+        }
+        return Strategist.CalendarWindow.compute(from: busy, now: now, calendar: cal)
+    }
+
     /// Exams that took place on `day` (for the morning-after debrief).
     func exams(on day: Date) -> [Exam] {
         guard authorized else { return [] }

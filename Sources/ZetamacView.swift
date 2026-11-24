@@ -1,5 +1,6 @@
 import AppKit
 import Charts
+import FocusCore
 import SwiftUI
 
 // MARK: - Window controller
@@ -117,8 +118,16 @@ private enum GamePhase: Equatable {
 struct ZetamacView: View {
     @ObservedObject var store: ZetamacStore
 
+    private enum DrillMode: String, CaseIterable, Identifiable {
+        case arithmetic = "Arithmetic"
+        case quantFlash = "Quant Flash"
+        case calibration = "90% CI"
+        var id: String { rawValue }
+    }
+
     private let durationSeconds: Int = 120
 
+    @State private var mode: DrillMode = .arithmetic
     @State private var phase: GamePhase = .idle
     @State private var endTime: Date = .distantPast
     @State private var startTime: Date = .distantPast
@@ -129,6 +138,21 @@ struct ZetamacView: View {
     @State private var attempted: Int = 0
     @FocusState private var inputFocused: Bool
 
+    // Quant Flash state
+    @State private var flashItem: QuantDrills.FlashItem = QuantDrills.randomFlash()
+    @State private var flashInput: String = ""
+    @State private var flashFeedback: (correct: Bool, text: String)? = nil
+    @State private var flashStreak: Int = 0
+    @State private var flashTotal: Int = 0
+    @State private var flashHits: Int = 0
+
+    // 90% Calibration Arena state
+    @State private var calIndex: Int = 0
+    @State private var calLow: String = ""
+    @State private var calHigh: String = ""
+    @State private var calResult: (hit: Bool, q: QuantDrills.CalibrationQuestion)? = nil
+    @State private var calEntries: [QuantDrills.CalibrationEntry] = Self.loadCalibrationEntries()
+
     private let blue  = Color(red: 0.27, green: 0.62, blue: 0.83)
     private let green = Color(red: 0.25, green: 0.72, blue: 0.53)
     private let amber = Color(red: 0.98, green: 0.70, blue: 0.18)
@@ -137,40 +161,242 @@ struct ZetamacView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-                .padding(.horizontal, 20)
-                .padding(.top, 18)
-                .padding(.bottom, 12)
+            VStack(spacing: 10) {
+                header
+                Picker("", selection: $mode) {
+                    ForEach(DrillMode.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
 
             Divider()
 
-            Group {
-                switch phase {
-                case .idle:      idleScreen
-                case .running:   gameScreen
-                case .finished(let s, let a): finishedScreen(score: s, attempted: a)
+            switch mode {
+            case .arithmetic:
+                Group {
+                    switch phase {
+                    case .idle:      idleScreen
+                    case .running:   gameScreen
+                    case .finished(let s, let a): finishedScreen(score: s, attempted: a)
+                    }
                 }
-            }
-            .padding(20)
+                .padding(20)
 
-            Spacer(minLength: 0)
+                Spacer(minLength: 0)
 
-            VStack(spacing: 14) {
-                goalBanner
-                history
-                dailyBestChart
+                VStack(spacing: 14) {
+                    goalBanner
+                    history
+                    dailyBestChart
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 18)
+
+            case .quantFlash:
+                quantFlashScreen
+                    .padding(20)
+
+            case .calibration:
+                calibrationScreen
+                    .padding(20)
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 18)
         }
-        .frame(minWidth: 480, minHeight: 600)
+        .frame(minWidth: 500, minHeight: 620)
         .onReceive(tick) { _ in
-            guard case .running = phase else { return }
+            guard mode == .arithmetic, case .running = phase else { return }
             let remaining = max(0, Int(endTime.timeIntervalSinceNow.rounded(.up)))
             if remaining != secondsLeft { secondsLeft = remaining }
             store.gameTick(score: correct, secondsLeft: remaining)
             if remaining == 0 { finishGame() }
         }
+    }
+
+    // MARK: Quant Flash & 90% Calibration
+
+    private var quantFlashScreen: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text(flashItem.category)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(blue)
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(Capsule().fill(blue.opacity(0.14)))
+                Spacer()
+                Text("Score \(flashHits)/\(flashTotal) · Streak \(flashStreak)")
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            AutoSizingMathView(content: flashItem.prompt, fontSize: 15)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.045)))
+
+            HStack(spacing: 10) {
+                TextField("Your numeric answer (no % sign)", text: $flashInput)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 15, design: .rounded).monospacedDigit())
+                    .onSubmit { checkFlash() }
+                Button("Check") { checkFlash() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(Double(flashInput.trimmingCharacters(in: .whitespaces)) == nil)
+                Button("Next") { nextFlash() }
+                    .buttonStyle(.bordered)
+            }
+
+            if let fb = flashFeedback {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: fb.correct ? "checkmark.circle.fill" : "xmark.circle.fill")
+                            .foregroundStyle(fb.correct ? green : .orange)
+                        Text(fb.correct ? "Exact / within tolerance (\(flashItem.displayAnswer))" : "Answer: \(flashItem.displayAnswer)")
+                            .font(.system(size: 13.5, weight: .semibold))
+                    }
+                    AutoSizingMathView(content: fb.text, fontSize: 13)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill((fb.correct ? green : Color.orange).opacity(0.10)))
+            }
+
+            Spacer()
+            Text("Drills trading-floor mental models: 0.4·S·σ·√T, daily vol σ/16, Kelly 2p−1, Bayes odds, and Uniform order stats.")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func checkFlash() {
+        guard let guess = Double(flashInput.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
+        let ok = flashItem.isCorrect(guess)
+        flashTotal += 1
+        if ok { flashHits += 1; flashStreak += 1 } else { flashStreak = 0 }
+        flashFeedback = (ok, flashItem.explanation)
+    }
+
+    private func nextFlash() {
+        flashItem = QuantDrills.randomFlash()
+        flashInput = ""
+        flashFeedback = nil
+    }
+
+    private var calibrationScreen: some View {
+        let bank = QuantDrills.calibrationBank
+        let q = bank[calIndex % bank.count]
+        let stats = QuantDrills.CalibrationStats.compute(calEntries)
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("90% Confidence Calibration Arena")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text(stats.verdict)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text("\(stats.hits)/\(stats.total) hits")
+                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(q.domain)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(amber)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(amber.opacity(0.15)))
+                AutoSizingMathView(content: q.prompt + (q.unit.isEmpty ? "" : " (in **\(q.unit)**)"), fontSize: 15)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.045)))
+
+            HStack(spacing: 10) {
+                TextField("5th pct (low)", text: $calLow)
+                    .textFieldStyle(.roundedBorder)
+                Text("to").foregroundStyle(.secondary)
+                TextField("95th pct (high)", text: $calHigh)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { submitCalibration(q) }
+                Button("Lock 90% CI") { submitCalibration(q) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(Double(calLow) == nil || Double(calHigh) == nil || calResult != nil)
+            }
+
+            if let res = calResult {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: res.hit ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(res.hit ? green : .orange)
+                        Text(res.hit ? "Inside your 90% interval!" : "Outside your interval — tail miss")
+                            .font(.system(size: 13.5, weight: .semibold))
+                        Spacer()
+                        Button("Next question") {
+                            calIndex = (calIndex + 1) % bank.count
+                            calLow = ""; calHigh = ""; calResult = nil
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    Text("True value: \(Self.fmtCal(res.q.trueValue)) \(res.q.unit) · \(res.q.note)")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill((res.hit ? green : Color.orange).opacity(0.10)))
+            }
+
+            Spacer()
+            Text("Jane Street calibration test: your true value should fall inside [low, high] ~9 out of 10 times — not 5 out of 10.")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func submitCalibration(_ q: QuantDrills.CalibrationQuestion) {
+        guard let lo = Double(calLow.trimmingCharacters(in: .whitespaces)),
+              let hi = Double(calHigh.trimmingCharacters(in: .whitespaces)) else { return }
+        let entry = QuantDrills.CalibrationEntry(questionID: q.id, low: lo, high: hi, trueValue: q.trueValue)
+        calEntries.append(entry)
+        Self.saveCalibrationEntry(entry)
+        calResult = (entry.hit, q)
+    }
+
+    private static var calibrationURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Focus/coach/quant-calibration.jsonl")
+    }
+
+    private static func loadCalibrationEntries() -> [QuantDrills.CalibrationEntry] {
+        guard let text = try? String(contentsOf: calibrationURL, encoding: .utf8) else { return [] }
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+        return text.split(whereSeparator: \.isNewline).compactMap {
+            try? dec.decode(QuantDrills.CalibrationEntry.self, from: Data($0.utf8))
+        }
+    }
+
+    private static func saveCalibrationEntry(_ entry: QuantDrills.CalibrationEntry) {
+        let url = calibrationURL
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+        guard let data = try? enc.encode(entry), var line = String(data: data, encoding: .utf8) else { return }
+        line += "\n"
+        if FileManager.default.fileExists(atPath: url.path),
+           let fh = try? FileHandle(forWritingTo: url) {
+            fh.seekToEndOfFile()
+            fh.write(Data(line.utf8))
+            try? fh.close()
+        } else {
+            try? Data(line.utf8).write(to: url, options: .atomic)
+        }
+    }
+
+    private static func fmtCal(_ v: Double) -> String {
+        v == v.rounded() ? String(Int(v)) : String(format: "%.3g", v)
     }
 
     // MARK: header

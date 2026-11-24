@@ -75,6 +75,42 @@ final class AutopilotToast: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 6.5, execute: work)
     }
 
+    /// Calm informational Liquid-Glass notice without an Undo button (e.g., Cold-Unassisted AI alert).
+    func showNotice(title: String, detail: String, accent: Color = .orange) {
+        dismissWork?.cancel()
+        panel?.orderOut(nil)
+
+        let view = NoticePillView(title: title, detail: detail, accent: accent) { [weak self] in
+            self?.dismiss()
+        }
+        let hc = NSHostingController(rootView: view)
+        let p = NSPanel(contentViewController: hc)
+        p.styleMask = [.borderless, .nonactivatingPanel]
+        p.isFloatingPanel = true
+        p.level = .floating
+        p.backgroundColor = .clear
+        p.isOpaque = false
+        p.hasShadow = true
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        let size = NSSize(width: 330, height: 54)
+        p.setContentSize(size)
+        if let screen = NSScreen.underMouse ?? NSScreen.main ?? NSScreen.screens.first {
+            let vf = screen.visibleFrame
+            p.setFrameOrigin(NSPoint(x: vf.maxX - size.width - 18, y: vf.maxY - size.height - 18))
+        }
+        p.alphaValue = 0
+        p.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.2
+            p.animator().alphaValue = 1
+        }
+        panel = p
+
+        let work = DispatchWorkItem { [weak self] in self?.dismiss() }
+        dismissWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5.5, execute: work)
+    }
+
     func undo(id: UUID) {
         guard let idx = recentSwitches.firstIndex(where: { $0.id == id }), !recentSwitches[idx].undone else { return }
         recentSwitches[idx].undone = true
@@ -130,6 +166,35 @@ private struct AutopilotPillView: View {
         }
         .padding(.horizontal, 14)
         .frame(width: 310, height: 54)
+        .modifier(AutopilotPillGlass())
+        .onTapGesture { onDismiss() }
+    }
+}
+
+private struct NoticePillView: View {
+    let title: String
+    let detail: String
+    let accent: Color
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(accent)
+                .frame(width: 9, height: 9)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.secondaryText)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(.horizontal, 14)
+        .frame(width: 330, height: 54)
         .modifier(AutopilotPillGlass())
         .onTapGesture { onDismiss() }
     }

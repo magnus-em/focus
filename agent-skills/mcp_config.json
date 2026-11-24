@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "focus-harness": {
+      "command": "python3",
+      "args": [
+        "/Users/magnusmelbourne/Code/focus/scripts/focus-mcp.py"
+      ],
+      "cwd": "/Users/magnusmelbourne/Code/focus"
+    }
+  }
+}

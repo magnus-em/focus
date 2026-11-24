@@ -109,29 +109,42 @@ public enum PrepURL {
 }
 
 public enum PrepFormat: String, Codable, CaseIterable, Identifiable, Sendable {
-    case algorithm   = "Algorithm"
-    case practical   = "Practical & Systems"
-    case probability = "Quant Problem"
-    case mlCoding    = "ML Coding"
-    case mlTheory    = "ML Theory & Systems"
+    case algorithm      = "Algorithm"
+    case practical      = "Practical & Systems"
+    case csFundamentals = "CS Fundamentals"
+    case probability    = "Quant Problem"
+    case mathDerivation = "Math Derivation"
+    case quantModeling  = "Quant & Stats"
+    case mlCoding       = "ML Coding"
+    case mlTheory       = "ML Theory & Systems"
 
     public var id: String { rawValue }
 
     public var shortLabel: String {
         switch self {
-        case .algorithm:   return "Algorithm"
-        case .practical:   return "Systems"
-        case .probability: return "Quant"
-        case .mlCoding:    return "ML Code"
-        case .mlTheory:    return "ML Theory"
+        case .algorithm:      return "Algorithm"
+        case .practical:      return "Systems"
+        case .csFundamentals: return "CS Fund."
+        case .probability:    return "Quant"
+        case .mathDerivation: return "Math"
+        case .quantModeling:  return "Stats/QR"
+        case .mlCoding:       return "ML Code"
+        case .mlTheory:       return "ML Theory"
         }
     }
 
     public var defaultTrack: ProblemDomain {
         switch self {
-        case .algorithm, .practical: return .swe
-        case .probability:           return .quant
-        case .mlCoding, .mlTheory:   return .ml
+        case .algorithm, .practical, .csFundamentals:       return .swe
+        case .probability, .mathDerivation, .quantModeling: return .quant
+        case .mlCoding, .mlTheory:                          return .ml
+        }
+    }
+
+    public var isFundamental: Bool {
+        switch self {
+        case .csFundamentals, .mathDerivation, .quantModeling, .mlTheory: return true
+        default: return false
         }
     }
 }
@@ -161,11 +174,29 @@ public enum PrepTargets {
             case .medium: return 30
             case .hard:   return 45
             }
+        case .csFundamentals:
+            switch difficulty {
+            case .easy:   return 10
+            case .medium: return 15
+            case .hard:   return 20
+            }
         case .probability:
             switch difficulty {
             case .easy:   return 12
             case .medium: return 20
             case .hard:   return 30
+            }
+        case .mathDerivation:
+            switch difficulty {
+            case .easy:   return 12
+            case .medium: return 18
+            case .hard:   return 25
+            }
+        case .quantModeling:
+            switch difficulty {
+            case .easy:   return 12
+            case .medium: return 18
+            case .hard:   return 25
             }
         case .mlCoding:
             switch difficulty {
@@ -296,6 +327,9 @@ public struct PrepRep: Identifiable, Equatable, Sendable {
     public var externalBugs: Int?
     public var statedComplexity: Bool?
     public var fromBlank: Bool?
+    /// True if an AI chat tool was used during this rep (blocks `isClean` and `.mastered`).
+    public var aiAssisted: Bool?
+    public var aiWindowSeconds: Double?
 
     public init(id: UUID = UUID(), itemID: String, title: String, track: ProblemDomain, topic: String,
                 difficulty: ProblemDifficulty, date: Date, rating: Confidence, seconds: Double?,
@@ -303,7 +337,8 @@ public struct PrepRep: Identifiable, Equatable, Sendable {
                 notes: String = "", unrated: Bool = false,
                 assertsFirst: Bool? = nil, hintLevel: Int? = nil,
                 selfCaughtBugs: Int? = nil, externalBugs: Int? = nil,
-                statedComplexity: Bool? = nil, fromBlank: Bool? = nil) {
+                statedComplexity: Bool? = nil, fromBlank: Bool? = nil,
+                aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil) {
         self.id = id
         self.itemID = itemID
         self.title = title
@@ -324,11 +359,15 @@ public struct PrepRep: Identifiable, Equatable, Sendable {
         self.externalBugs = externalBugs
         self.statedComplexity = statedComplexity
         self.fromBlank = fromBlank
+        self.aiAssisted = aiAssisted
+        self.aiWindowSeconds = aiWindowSeconds
     }
 
     public var targetSeconds: Double { Double(targetMinutes * 60) }
     public var effectiveHintLevel: Int { hintLevel ?? (usedHelp ? 2 : 0) }
-    public var isClean: Bool { !unrated && rating == .solid && !usedHelp && effectiveHintLevel == 0 }
+    public var isAIAssisted: Bool { aiAssisted ?? ((aiWindowSeconds ?? 0) >= 10) }
+    public var isColdUnassisted: Bool { !isAIAssisted && !usedHelp && effectiveHintLevel == 0 }
+    public var isClean: Bool { !unrated && rating == .solid && !usedHelp && effectiveHintLevel == 0 && !isAIAssisted }
     public var onPace: Bool? { seconds.map { $0 <= targetSeconds } }
     public var isInterviewReady: Bool { isClean && (onPace ?? true) }
     var score: Int { rating == .solid ? 2 : rating == .shaky ? 1 : 0 }
@@ -346,12 +385,15 @@ public struct PrepRepMeta: Codable, Equatable, Sendable {
     public var externalBugs: Int?
     public var statedComplexity: Bool?
     public var fromBlank: Bool?
+    public var aiAssisted: Bool?
+    public var aiWindowSeconds: Double?
 
     public init(itemID: String, seconds: Double? = nil, targetMinutes: Int? = nil,
                 failureMode: PrepFailureMode? = nil, unrated: Bool = false,
                 assertsFirst: Bool? = nil, hintLevel: Int? = nil,
                 selfCaughtBugs: Int? = nil, externalBugs: Int? = nil,
-                statedComplexity: Bool? = nil, fromBlank: Bool? = nil) {
+                statedComplexity: Bool? = nil, fromBlank: Bool? = nil,
+                aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil) {
         self.itemID = itemID
         self.seconds = seconds
         self.targetMinutes = targetMinutes
@@ -363,6 +405,8 @@ public struct PrepRepMeta: Codable, Equatable, Sendable {
         self.externalBugs = externalBugs
         self.statedComplexity = statedComplexity
         self.fromBlank = fromBlank
+        self.aiAssisted = aiAssisted
+        self.aiWindowSeconds = aiWindowSeconds
     }
 }
 
@@ -390,9 +434,11 @@ public struct RunningPrepAttempt: Codable, Equatable, Sendable {
     public var targetMinutes: Int
     public var startedAt: Date
     public var peekedHelp: Bool
+    public var aiWindowSeconds: Double
 
     public init(id: UUID = UUID(), itemID: String?, title: String?, track: ProblemDomain,
-                difficulty: ProblemDifficulty, targetMinutes: Int, startedAt: Date, peekedHelp: Bool = false) {
+                difficulty: ProblemDifficulty, targetMinutes: Int, startedAt: Date,
+                peekedHelp: Bool = false, aiWindowSeconds: Double = 0) {
         self.id = id
         self.itemID = itemID
         self.title = title
@@ -401,9 +447,24 @@ public struct RunningPrepAttempt: Codable, Equatable, Sendable {
         self.targetMinutes = max(1, targetMinutes)
         self.startedAt = startedAt
         self.peekedHelp = peekedHelp
+        self.aiWindowSeconds = max(0, aiWindowSeconds)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        itemID = try c.decodeIfPresent(String.self, forKey: .itemID)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        track = try c.decode(ProblemDomain.self, forKey: .track)
+        difficulty = try c.decode(ProblemDifficulty.self, forKey: .difficulty)
+        targetMinutes = try c.decode(Int.self, forKey: .targetMinutes)
+        startedAt = try c.decode(Date.self, forKey: .startedAt)
+        peekedHelp = try c.decodeIfPresent(Bool.self, forKey: .peekedHelp) ?? false
+        aiWindowSeconds = try c.decodeIfPresent(Double.self, forKey: .aiWindowSeconds) ?? 0
     }
 
     public func elapsed(at now: Date) -> Double { max(0, now.timeIntervalSince(startedAt)) }
+    public var detectedAIAssist: Bool { aiWindowSeconds >= 10 }
 }
 
 public struct CompletedStopwatch: Codable, Equatable, Identifiable, Sendable {
@@ -416,10 +477,11 @@ public struct CompletedStopwatch: Codable, Equatable, Identifiable, Sendable {
     public var startedAt: Date
     public var endedAt: Date
     public var peekedHelp: Bool
+    public var aiWindowSeconds: Double
 
     public init(id: UUID = UUID(), itemID: String?, title: String?, track: ProblemDomain,
                 difficulty: ProblemDifficulty, targetMinutes: Int, startedAt: Date, endedAt: Date,
-                peekedHelp: Bool = false) {
+                peekedHelp: Bool = false, aiWindowSeconds: Double = 0) {
         self.id = id
         self.itemID = itemID
         self.title = title
@@ -429,10 +491,26 @@ public struct CompletedStopwatch: Codable, Equatable, Identifiable, Sendable {
         self.startedAt = startedAt
         self.endedAt = endedAt
         self.peekedHelp = peekedHelp
+        self.aiWindowSeconds = max(0, aiWindowSeconds)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        itemID = try c.decodeIfPresent(String.self, forKey: .itemID)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        track = try c.decode(ProblemDomain.self, forKey: .track)
+        difficulty = try c.decode(ProblemDifficulty.self, forKey: .difficulty)
+        targetMinutes = try c.decode(Int.self, forKey: .targetMinutes)
+        startedAt = try c.decode(Date.self, forKey: .startedAt)
+        endedAt = try c.decode(Date.self, forKey: .endedAt)
+        peekedHelp = try c.decodeIfPresent(Bool.self, forKey: .peekedHelp) ?? false
+        aiWindowSeconds = try c.decodeIfPresent(Double.self, forKey: .aiWindowSeconds) ?? 0
     }
 
     public var seconds: Double { max(0, endedAt.timeIntervalSince(startedAt)) }
     public var withinTarget: Bool { seconds <= Double(targetMinutes * 60) }
+    public var detectedAIAssist: Bool { aiWindowSeconds >= 10 }
 }
 
 public struct UpcomingInterview: Codable, Equatable, Sendable {
@@ -567,7 +645,7 @@ public enum PrepScheduler {
 
         var interval: Double = 0
         for rep in rated {
-            interval = nextInterval(current: interval, rating: rep.rating, usedHelp: rep.usedHelp,
+            interval = nextInterval(current: interval, rating: rep.rating, usedHelp: rep.usedHelp || rep.isAIAssisted,
                                     seconds: rep.seconds, targetSeconds: rep.targetSeconds)
         }
         let due = calendar.date(byAdding: .day, value: max(1, Int(interval.rounded())),
@@ -614,7 +692,7 @@ public enum PrepScheduler {
         let rated = existingReps.filter { !$0.unrated }.sorted { $0.date < $1.date }
         var interval: Double = 0
         for rep in rated {
-            interval = nextInterval(current: interval, rating: rep.rating, usedHelp: rep.usedHelp,
+            interval = nextInterval(current: interval, rating: rep.rating, usedHelp: rep.usedHelp || rep.isAIAssisted,
                                     seconds: rep.seconds, targetSeconds: rep.targetSeconds)
         }
         let next = nextInterval(current: interval, rating: rating, usedHelp: usedHelp,
@@ -709,6 +787,7 @@ public enum PrepPlanner {
         "Backtracking": 0.90,
         "Greedy": 0.90,
         "Practical & Systems": 1.15,
+        "CS Fundamentals": 1.12,
         "Tries": 0.65,
         "Bit Manipulation": 0.50,
         "Math & Geometry": 0.55,
@@ -926,7 +1005,7 @@ public enum PrepPlanner {
         }
         // Prefer curated/high-yield items first before dipping into the long tail of 3,600 LC problems.
         if track == .swe {
-            let curated = pool.filter { $0.isCuratedLC || $0.format == .practical || $0.isCustom }
+            let curated = pool.filter { $0.isCuratedLC || $0.format == .practical || $0.format == .csFundamentals || $0.isCustom }
             if curated.count >= 5 { pool = curated }
         }
 
@@ -1130,6 +1209,7 @@ public enum PrepAnalytics {
             public var assertsRate: Double?
             public var zeroHintRate: Double?
             public var cleanComplexityRate: Double?
+            public var coldRate: Double?
             public var id: Date { weekStart }
         }
 
@@ -1143,6 +1223,8 @@ public enum PrepAnalytics {
         public var externalBugs: Int
         public var complexityLogged: Int
         public var complexityClean: Int
+        public var coldUnassistedCount: Int
+        public var aiAssistedCount: Int
         public var weekly: [WeekPoint]
 
         public var assertsRate: Double? { assertsLogged > 0 ? Double(assertsYes) / Double(assertsLogged) : nil }
@@ -1152,6 +1234,7 @@ public enum PrepAnalytics {
             return total > 0 ? Double(selfCaughtBugs) / Double(total) : nil
         }
         public var cleanComplexityRate: Double? { complexityLogged > 0 ? Double(complexityClean) / Double(complexityLogged) : nil }
+        public var coldRate: Double? { totalLogged > 0 ? Double(coldUnassistedCount) / Double(totalLogged) : nil }
     }
 
     public static func habits(_ reps: [PrepRep], days: Int = 28, now: Date = Date(),
@@ -1168,6 +1251,8 @@ public enum PrepAnalytics {
         let extB = scoped.reduce(0) { $0 + max(0, $1.externalBugs ?? 0) }
         let cLogged = scoped.filter { $0.statedComplexity != nil }
         let cClean = cLogged.filter { $0.statedComplexity == true }.count
+        let coldCount = scoped.filter(\.isColdUnassisted).count
+        let aiCount = scoped.filter(\.isAIAssisted).count
 
         let todayStart = calendar.startOfDay(for: now)
         var weekly: [HabitsSummary.WeekPoint] = []
@@ -1183,7 +1268,8 @@ public enum PrepAnalytics {
                 logged: slice.count,
                 assertsRate: sa.isEmpty ? nil : Double(sa.filter { $0.assertsFirst == true }.count) / Double(sa.count),
                 zeroHintRate: sh.isEmpty ? nil : Double(sh.filter { ($0.hintLevel ?? 0) == 0 }.count) / Double(sh.count),
-                cleanComplexityRate: sc.isEmpty ? nil : Double(sc.filter { $0.statedComplexity == true }.count) / Double(sc.count)
+                cleanComplexityRate: sc.isEmpty ? nil : Double(sc.filter { $0.statedComplexity == true }.count) / Double(sc.count),
+                coldRate: slice.isEmpty ? nil : Double(slice.filter(\.isColdUnassisted).count) / Double(slice.count)
             ))
         }
 
@@ -1198,6 +1284,8 @@ public enum PrepAnalytics {
             externalBugs: extB,
             complexityLogged: cLogged.count,
             complexityClean: cClean,
+            coldUnassistedCount: coldCount,
+            aiAssistedCount: aiCount,
             weekly: weekly
         )
     }
@@ -1312,12 +1400,30 @@ public struct PrepMockSession: Codable, Equatable, Identifiable, Sendable {
     public var activeIndex: Int
     public var slotStartedAt: Date
     public var slots: [PrepMockSlot]
+    public var aiWindowSeconds: Double
 
-    public init(id: UUID = UUID(), preset: PrepMockPreset, startedAt: Date = Date(), slots: [PrepMockSlot]) {
+    public init(id: UUID = UUID(), preset: PrepMockPreset, startedAt: Date = Date(),
+                slots: [PrepMockSlot], aiWindowSeconds: Double = 0) {
         self.id = id; self.preset = preset; self.startedAt = startedAt; self.finishedAt = nil
         self.totalSeconds = Double(preset.totalMinutes * 60)
         self.activeIndex = 0; self.slotStartedAt = startedAt; self.slots = slots
+        self.aiWindowSeconds = max(0, aiWindowSeconds)
     }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        preset = try c.decode(PrepMockPreset.self, forKey: .preset)
+        startedAt = try c.decode(Date.self, forKey: .startedAt)
+        finishedAt = try c.decodeIfPresent(Date.self, forKey: .finishedAt)
+        totalSeconds = try c.decode(Double.self, forKey: .totalSeconds)
+        activeIndex = try c.decode(Int.self, forKey: .activeIndex)
+        slotStartedAt = try c.decode(Date.self, forKey: .slotStartedAt)
+        slots = try c.decode([PrepMockSlot].self, forKey: .slots)
+        aiWindowSeconds = try c.decodeIfPresent(Double.self, forKey: .aiWindowSeconds) ?? 0
+    }
+
+    public var detectedAIAssist: Bool { aiWindowSeconds >= 10 }
 
     public func remainingTotal(at now: Date) -> TimeInterval {
         max(0, totalSeconds - now.timeIntervalSince(startedAt))
@@ -1507,7 +1613,7 @@ public enum PrepStarterGenerator {
                 # Write shape, gradient, and numerical edge-case asserts before coding.
                 pass
             """
-        case .algorithm, .practical, .probability, .mlTheory:
+        case .algorithm, .practical, .csFundamentals, .probability, .mathDerivation, .quantModeling, .mlTheory:
             return header + """
 
 

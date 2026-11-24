@@ -42,13 +42,14 @@ public enum ProblemDomain: String, Codable, CaseIterable, Sendable {
             "Binary Search", "Linked List", "Trees", "Tries", "Heap",
             "Backtracking", "Graphs", "Dynamic Programming", "Greedy",
             "Intervals", "Bit Manipulation", "Math & Geometry",
-            "Practical & Systems"
+            "Practical & Systems", "CS Fundamentals"
         ]
         case .quant: return [
             "Probability", "Combinatorics", "Expected Value", "Distributions",
             "Random Walks", "Martingales", "Stochastic Calculus", "Game Theory",
-            "Markov Chains", "Linear Algebra", "Statistics", "Options Math",
-            "Market Making", "Brainteasers"
+            "Markov Chains", "Linear Algebra", "Matrix Calculus", "Optimization",
+            "Statistics", "Time Series & Econometrics", "Information Theory",
+            "Options Math", "Market Making", "Brainteasers"
         ]
         case .ml: return [
             "Transformers & Attention", "ML Coding (PyTorch/NumPy)", "Optimization & Training",

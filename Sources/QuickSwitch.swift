@@ -177,6 +177,13 @@ final class QuickSwitch {
             Task { @MainActor in openSection?(.courses) }
         case "recruiting", "pipeline":
             Task { @MainActor in openSection?(.recruiting) }
+        case "wakeup", "strategist":
+            Task { @MainActor in WakeUpCardController.shared.show(awayMinutes: nil) }
+        case "agent-sync":
+            Task { @MainActor in
+                AgentHarnessBridge.shared.ingestInbox()
+                AgentHarnessBridge.shared.exportSnapshot()
+            }
         case "youtube-compile":
             Task { @MainActor in await YouTubeFilterCompiler.shared.compile() }
         case "attempt": MainActor.assumeIsolated { toggleAttempt() }
@@ -418,7 +425,10 @@ private struct SwitcherView: View {
         out.append(Item(title: "Settings", color: nil, icon: "gearshape") {
             Task { @MainActor in quick.openSection?(.settings) }
         })
-        out.append(Item(title: "Math Sprint", detail: "mental arithmetic", color: nil, icon: "plus.forwardslash.minus") { quick.openZetamac?() })
+        out.append(Item(title: "Math Sprint", detail: "arithmetic · quant flash · 90% CI", color: nil, icon: "plus.forwardslash.minus") { quick.openZetamac?() })
+        out.append(Item(title: "Wake-up plan", detail: "optimal next block by window", color: nil, icon: "sun.horizon") {
+            Task { @MainActor in WakeUpCardController.shared.show(awayMinutes: nil) }
+        })
         out.append(Item(title: "Recall", color: nil, icon: "brain.head.profile", hint: "⌃⌥⌘;") { quick.openRecall?() })
         out.append(Item(title: "End day", detail: "review", color: nil, icon: "moon") { quick.openReview?() })
         return out

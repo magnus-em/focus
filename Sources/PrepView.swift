@@ -1644,6 +1644,7 @@ struct PrepDebriefSheet: View {
     @State private var selfCaughtBugs: Int = 0
     @State private var externalBugs: Int = 0
     @State private var statedComplexity: Bool = false
+    @State private var aiAssisted: Bool
 
     init(store: PrepStore, item: PrepItem?, stopwatch: CompletedStopwatch?, previewRating: Confidence? = nil,
          openAsk: @escaping (String, String?) -> Void = { _, _ in }) {
@@ -1654,8 +1655,10 @@ struct PrepDebriefSheet: View {
         _chosenItem = State(initialValue: item)
         _rating = State(initialValue: previewRating)
         let peeked = stopwatch?.peekedHelp ?? false
-        _usedHelp = State(initialValue: peeked)
+        let detectedAI = stopwatch?.detectedAIAssist ?? false
+        _usedHelp = State(initialValue: peeked || detectedAI)
         _hintLevel = State(initialValue: peeked ? 1 : 0)
+        _aiAssisted = State(initialValue: detectedAI)
         let exactMin = stopwatch.map { max(1, Int(($0.seconds / 60).rounded())) }
         _minutes = State(initialValue: exactMin ?? item?.targetMinutes ?? 20)
         _timed = State(initialValue: stopwatch != nil)
@@ -1785,6 +1788,24 @@ struct PrepDebriefSheet: View {
                         .font(.system(size: 12))
                 }
 
+                HStack(spacing: 10) {
+                    Toggle(isOn: $aiAssisted) {
+                        HStack(spacing: 6) {
+                            Image(systemName: aiAssisted ? "sparkles.rectangle.stack.fill" : "checkmark.shield.fill")
+                                .foregroundStyle(aiAssisted ? Color.orange : Color.good)
+                            if let sw = stopwatch, sw.aiWindowSeconds >= 5 {
+                                Text("AI-assisted (\(PrepClock.format(sw.aiWindowSeconds)) detected · blocks Mastered)")
+                                    .font(.system(size: 11.5, weight: .medium))
+                            } else {
+                                Text(aiAssisted ? "AI-assisted (won't count as cold Mastered)" : "Cold unassisted (zero AI)")
+                                    .font(.system(size: 11.5, weight: .medium))
+                            }
+                        }
+                    }
+                    .toggleStyle(.checkbox)
+                    Spacer()
+                }
+
                 HStack(spacing: 14) {
                     Stepper("Self-caught bugs: \(selfCaughtBugs)", value: $selfCaughtBugs, in: 0...20)
                         .font(.system(size: 11.5)).controlSize(.small)
@@ -1855,7 +1876,7 @@ struct PrepDebriefSheet: View {
                 let nextDays = PrepScheduler.previewNextDays(
                     existingReps: store.history(of: item.id),
                     rating: rating,
-                    usedHelp: usedHelp,
+                    usedHelp: usedHelp || aiAssisted,
                     seconds: effectiveSeconds,
                     targetMinutes: item.targetMinutes
                 )
@@ -1924,7 +1945,9 @@ struct PrepDebriefSheet: View {
             selfCaughtBugs: selfCaughtBugs,
             externalBugs: externalBugs,
             statedComplexity: statedComplexity,
-            fromBlank: true
+            fromBlank: true,
+            aiAssisted: aiAssisted,
+            aiWindowSeconds: stopwatch?.aiWindowSeconds ?? (aiAssisted ? 60 : 0)
         )
         if ok { dismiss() } else { error = "Couldn't save right now — try again." }
     }
