@@ -55,6 +55,15 @@ if [ -f "$STORE" ]; then
     # .backup folds the WAL in, unlike a plain cp of the .store file.
     sqlite3 "$STORE" ".backup '$BACKUP'"
     echo "Sessions: $SESSION_COUNT  (backup → $BACKUP)"
+    # Rolling retention: keep only the newest 5 pre-deploy snapshots so backups never bloat to gigabytes.
+    KEEP_PRE_DEPLOY=5
+    BACKUP_DIR="$HOME/Library/Application Support/Focus"
+    ls -1t "$BACKUP_DIR"/Focus.store.pre-deploy-* 2>/dev/null \
+        | grep -v -E -- '-(wal|shm)$' \
+        | tail -n +$((KEEP_PRE_DEPLOY + 1)) \
+        | while IFS= read -r stale; do
+            rm -f "$stale" "${stale}-wal" "${stale}-shm"
+        done
 else
     echo "No SwiftData store yet"
     SESSION_COUNT=0

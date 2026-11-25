@@ -16,8 +16,29 @@ public final class CloudSyncMonitor: ObservableObject {
         public var lastExport: Date?
         public var lastErrorDate: Date?
         public var lastErrorMessage: String?
-        /// True when the most recent event of any kind failed.
+        /// True when a hard failure occurred (or repeated transient failures persisted).
         public var lastEventFailed = false
+        public var consecutiveTransientFailures = 0
+
+        public init(lastSetup: Date? = nil, lastImport: Date? = nil, lastExport: Date? = nil,
+                    lastErrorDate: Date? = nil, lastErrorMessage: String? = nil,
+                    lastEventFailed: Bool = false, consecutiveTransientFailures: Int = 0) {
+            self.lastSetup = lastSetup; self.lastImport = lastImport; self.lastExport = lastExport
+            self.lastErrorDate = lastErrorDate; self.lastErrorMessage = lastErrorMessage
+            self.lastEventFailed = lastEventFailed
+            self.consecutiveTransientFailures = consecutiveTransientFailures
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            lastSetup = try c.decodeIfPresent(Date.self, forKey: .lastSetup)
+            lastImport = try c.decodeIfPresent(Date.self, forKey: .lastImport)
+            lastExport = try c.decodeIfPresent(Date.self, forKey: .lastExport)
+            lastErrorDate = try c.decodeIfPresent(Date.self, forKey: .lastErrorDate)
+            lastErrorMessage = try c.decodeIfPresent(String.self, forKey: .lastErrorMessage)
+            lastEventFailed = try c.decodeIfPresent(Bool.self, forKey: .lastEventFailed) ?? false
+            consecutiveTransientFailures = try c.decodeIfPresent(Int.self, forKey: .consecutiveTransientFailures) ?? 0
+        }
     }
 
     public enum Health: Equatable {
@@ -59,8 +80,9 @@ public final class CloudSyncMonitor: ObservableObject {
             let succeeded = event.succeeded
             let end = event.endDate ?? Date()
             let message = event.error.map(Self.describe)
+            let transient = event.error.map(Self.isTransient) ?? false
             MainActor.assumeIsolated {
-                self?.record(type: type, succeeded: succeeded, end: end, errorMessage: message)
+                self?.record(type: type, succeeded: succeeded, end: end, errorMessage: message, transient: transient)
             }
         }
     }
@@ -74,7 +96,7 @@ public final class CloudSyncMonitor: ObservableObject {
     }
 
     private func record(type: NSPersistentCloudKitContainer.EventType, succeeded: Bool,
-                        end: Date, errorMessage: String?) {
+                        end: Date, errorMessage: String?, transient: Bool) {
         var s = snapshot
         let name: String
         switch type {
@@ -83,8 +105,19 @@ public final class CloudSyncMonitor: ObservableObject {
         case .export: name = "export"; if succeeded { s.lastExport = end }
         @unknown default: name = "unknown"
         }
-        s.lastEventFailed = !succeeded
-        if !succeeded {
+        if succeeded {
+            s.lastEventFailed = false
+            s.consecutiveTransientFailures = 0
+        } else if transient {
+            s.lastErrorDate = end
+            s.lastErrorMessage = "\(name) (transient): \(errorMessage ?? "unknown error")"
+            s.consecutiveTransientFailures += 1
+            // Only escalate repeated transient errors (e.g. prolonged offline/throttling) to `.failing`.
+            if s.consecutiveTransientFailures >= 3 { s.lastEventFailed = true }
+            SyncLog.event("ckMirrorTransient", ["type": name, "count": s.consecutiveTransientFailures, "error": errorMessage ?? ""])
+        } else {
+            s.lastEventFailed = true
+            s.consecutiveTransientFailures = 0
             s.lastErrorDate = end
             s.lastErrorMessage = "\(name): \(errorMessage ?? "unknown error")"
             SyncLog.event("ckMirrorFailed", ["type": name, "error": errorMessage ?? ""])
@@ -95,8 +128,30 @@ public final class CloudSyncMonitor: ObservableObject {
         }
     }
 
-    nonisolated private static func describe(_ error: Error) -> String {
+    /// Superseded/cancelled mirror requests (`NSCocoaErrorDomain 134419`) and temporary
+    /// CloudKit network/throttling blips recover automatically on the next cycle.
+    nonisolated public static func isTransient(_ error: Error) -> Bool {
         let ns = error as NSError
-        return "\(ns.localizedDescription) (\(ns.domain) \(ns.code))"
+        if ns.domain == NSCocoaErrorDomain && ns.code == 134419 { return true }
+        if ns.domain == "CKErrorDomain", [3, 4, 6, 7, 23].contains(ns.code) { return true }
+        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
+            return isTransient(underlying)
+        }
+        return false
+    }
+
+    nonisolated public static func describe(_ error: Error) -> String {
+        let ns = error as NSError
+        var parts = ["\(ns.localizedDescription) (\(ns.domain) \(ns.code))"]
+        if let reason = ns.userInfo[NSLocalizedFailureReasonErrorKey] as? String, !reason.isEmpty {
+            parts.append(reason)
+        }
+        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
+            parts.append("underlying: \(underlying.localizedDescription) (\(underlying.domain) \(underlying.code))")
+        }
+        if let partials = ns.userInfo["CKPartialErrors"] as? [AnyHashable: NSError], let first = partials.values.first {
+            parts.append("partial(\(partials.count)): \(first.localizedDescription) (\(first.domain) \(first.code))")
+        }
+        return parts.joined(separator: " | ")
     }
 }

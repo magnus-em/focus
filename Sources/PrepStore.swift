@@ -25,6 +25,7 @@ final class PrepStore: ObservableObject {
     /// Ticks once a second ONLY while a stopwatch or mock interview is running.
     @Published private(set) var now = Date()
     @Published var pendingDebrief: CompletedStopwatch?
+    @Published var pendingSyncForDebrief: PendingSyncRep?
     @Published var activeMock: PrepMockSession?
     @Published var finishedMockForDebrief: PrepMockSession?
     @Published var ideLaunchStatus: String?
@@ -70,6 +71,7 @@ final class PrepStore: ObservableObject {
     private var syncTimer: Timer?
     private var firedMockCheckpoints: Set<String> = []
     private var alertedAIAssistIDs: Set<UUID> = []
+    private var alertedSyncIDs: Set<String> = []
     private var cancellables = Set<AnyCancellable>()
 
     private static let stateURL: URL = FileManager.default
@@ -904,6 +906,65 @@ final class PrepStore: ObservableObject {
         return true
     }
 
+    /// Retroactively edits an already-logged rep (e.g., flipping Timed ↔ Deep dive,
+    /// adding approaches, takeaway, or updated reflection notes) and recomputes analytics.
+    @discardableResult
+    func updateRep(id: UUID, item: PrepItem, rating: Confidence, seconds: Double?, usedHelp: Bool,
+                   failureMode: PrepFailureMode?, notes: String,
+                   assertsFirst: Bool? = nil, hintLevel: Int? = nil,
+                   selfCaughtBugs: Int? = nil, externalBugs: Int? = nil,
+                   statedComplexity: Bool? = nil, fromBlank: Bool? = nil,
+                   aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil,
+                   mode: PrepRepMode = .timed, approaches: [String] = [],
+                   takeaway: String? = nil) -> Bool {
+        guard let existing = problemStore.problems.first(where: { $0.id == id }) else { return false }
+        let effectiveAI = aiAssisted ?? ((aiWindowSeconds ?? 0) >= 10)
+        let effectiveUsedHelp = usedHelp || ((hintLevel ?? 0) > 0) || effectiveAI
+        let minutes = seconds.map { max(1, Int(($0 / 60).rounded())) }
+        let updated = ProblemEntry(
+            id: existing.id,
+            date: existing.date,
+            title: item.title,
+            domain: item.track,
+            categories: item.topic.isEmpty ? existing.categories : [item.topic],
+            difficulty: item.difficulty,
+            source: existing.source,
+            needsReview: effectiveUsedHelp,
+            confidence: rating,
+            notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
+            url: item.url.isEmpty ? existing.url : item.url,
+            solveMinutes: minutes
+        )
+        problemStore.update(updated)
+
+        let prevMeta = state.metaByID[id.uuidString]
+        let cleanApproaches = approaches
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let cleanTakeaway = takeaway?.trimmingCharacters(in: .whitespacesAndNewlines)
+        state.metaByID[id.uuidString] = PrepRepMeta(
+            itemID: item.id,
+            seconds: seconds,
+            targetMinutes: item.targetMinutes,
+            failureMode: failureMode,
+            unrated: false,
+            assertsFirst: assertsFirst,
+            hintLevel: hintLevel,
+            selfCaughtBugs: selfCaughtBugs,
+            externalBugs: externalBugs,
+            statedComplexity: statedComplexity,
+            fromBlank: fromBlank,
+            aiAssisted: effectiveAI,
+            aiWindowSeconds: aiWindowSeconds ?? prevMeta?.aiWindowSeconds,
+            mode: mode,
+            approaches: cleanApproaches.isEmpty ? nil : cleanApproaches,
+            takeaway: (cleanTakeaway?.isEmpty ?? true) ? nil : cleanTakeaway
+        )
+        saveState()
+        recomputeReps(from: problemStore.problems)
+        return true
+    }
+
     func isCourseShakyPromoted(course: String, text: String) -> Bool {
         let id = Self.promotedShakyID(course: course, text: text)
         return byID[id] != nil
@@ -1280,6 +1341,7 @@ final class PrepStore: ObservableObject {
         var queued = 0
         var importedUnrated = 0
         var stateChanged = false
+        var freshTodaySolves: [PendingSyncRep] = []
 
         for action in actions {
             switch action {
@@ -1301,6 +1363,9 @@ final class PrepStore: ObservableObject {
                     state.pendingSync.insert(pending, at: 0)
                     stateChanged = true
                     queued += 1
+                    if Calendar.current.isDateInToday(a.date), !alertedSyncIDs.contains(pending.id) {
+                        freshTodaySolves.append(pending)
+                    }
                 } else {
                     // Older historical solves enter as unrated coverage so they don't skew interview-ready metrics.
                     let item = bySlug[a.slug]
@@ -1325,6 +1390,20 @@ final class PrepStore: ObservableObject {
             state.pendingSync.sort { $0.acceptedAt > $1.acceptedAt }
             saveState()
             recomputeReps(from: problemStore.problems)
+        }
+        // Calm non-stealing toast for a brand-new accepted submission today (never steals focus).
+        if let newest = freshTodaySolves.sorted(by: { $0.acceptedAt > $1.acceptedAt }).first {
+            for s in freshTodaySolves { alertedSyncIDs.insert(s.id) }
+            AutopilotToast.shared.showNotice(
+                title: "Solved \(newest.title)",
+                detail: "Tap Log to capture notes & approaches",
+                accent: ProblemDomain.swe.color,
+                actionTitle: "Log"
+            ) { [weak self] in
+                guard let self else { return }
+                self.pendingSyncForDebrief = newest
+                self.openPrepHub?()
+            }
         }
         return (queued, importedUnrated)
     }
@@ -1399,6 +1478,48 @@ final class PrepStore: ObservableObject {
         state.pendingSync.removeAll { $0.id == pending.id }
         state.dismissedSyncIDs.insert(pending.id)
         saveState()
+    }
+
+    static func agentContextSummary(detailed: Bool = false) -> String? {
+        guard let prep = PrepStore.shared else { return nil }
+        let now = Date()
+        let today = prep.todayTrackMinutes(now: now)
+        let week = prep.weeklyTrackMinutes(now: now)
+        let weekStart = Calendar.current.date(byAdding: .day, value: -6, to: Calendar.current.startOfDay(for: now)) ?? .distantPast
+        let w = PrepAnalytics.window(prep.reps.filter { $0.date >= weekStart })
+        let failures = PrepAnalytics.failureModes(prep.reps, days: 30, now: now).prefix(5)
+        let due = prep.dueQueue.prefix(detailed ? 10 : 5).compactMap { state -> String? in
+            guard let item = prep.item(for: state.itemID) else { return nil }
+            return "\(item.title) [\(item.track.rawValue)]"
+        }
+        let fmtTracks: ([ProblemDomain: Double]) -> String = { m in
+            ProblemDomain.allCases.map { "\($0.rawValue) \(PrepClock.minutesLabel(m[$0, default: 0]))" }.joined(separator: ", ")
+        }
+        var lines = [
+            "INTERVIEW PREP HUB (goal \(prep.state.config.dailyMinMinutes)–\(prep.state.config.dailyTargetMinutes)m/day):",
+            "- Today: \(PrepClock.minutesLabel(today.values.reduce(0, +))) (\(fmtTracks(today)))",
+            "- Last 7 days: \(PrepClock.minutesLabel(week.values.reduce(0, +))) (\(fmtTracks(week))); \(w.ratedReps) rated reps"
+                + (w.readyShare.map { ", \(Int(($0 * 100).rounded()))% interview-ready" } ?? ""),
+        ]
+        if let u = prep.state.config.upcomingInterview {
+            let trackName = u.track?.rawValue ?? "All tracks"
+            lines.append("- Upcoming interview: \(u.title) (\(trackName)) on \(u.date.formatted(date: .abbreviated, time: .omitted))")
+        }
+        if !due.isEmpty {
+            lines.append("- Due cold redos (\(prep.dueQueue.count)): " + due.joined(separator: "; "))
+        }
+        if !failures.isEmpty {
+            lines.append("- Top failure modes (30d): " + failures.map { "\($0.mode.rawValue) (\($0.count)×)" }.joined(separator: ", "))
+        }
+        if detailed {
+            for track in ProblemDomain.allCases {
+                let weak = PrepAnalytics.topics(prep.reps, track: track).prefix(3)
+                if !weak.isEmpty {
+                    lines.append("- Weakest \(track.rawValue) topics: " + weak.map { "\($0.topic) (\(Int($0.readyShare * 100))% ready)" }.joined(separator: ", "))
+                }
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 
     private func loggedForSync() -> [LeetCodeSync.Logged] {

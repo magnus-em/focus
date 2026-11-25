@@ -2,7 +2,29 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-11-24 (Auto-switch responsiveness fixes from live logs + Flexible AI-parsed Interview Prep logging).
+Last touched: 2026-11-24 (4-pillar reliability, accuracy, prep/recruiting & anti-slop pass: -5.2k LoC, 4 GB reclaimed, <5ms timer switches, teacher-student classifier + 1-click toast Wrong?, rep editing + Agent Grill, passive Gmail invite capture, auto YouTube compiler).
+
+## Reliability, Classifier Accuracy, Prep/Recruiting Tightening & Anti-Slop Pass — 11/24
+
+- **Pillar 1 — Screen Classifier Blind Spots & 1-Click Feedback Loop** (`ScreenClassificationPolicy.swift`, `LocalScreenClassifier.swift`, `AutopilotToast.swift`, `ScreenWatcher.swift`):
+  - Added `"gemini"` / `"antigravity"` to `isAssistantApp` / `isEmptyAssistantScreen`, expanded `isFocusProjectWork` with unambiguous Focus-repo compound tokens so empty-title `Gemini` windows working on Focus resolve to `Admin` (46/150 recent cloud disagreements) while stripping `code/focus-prep`.
+  - Added `model-interview-mail` (`showsInterviewInvite` + Chrome-truncated Yale University Mail matching) so Gmail interview invites (e.g. Anduril Zoom invite with `"Summarize this email"`) resolve to `Recruiting` instead of `Admin`, and `leetcode-browser-evidence` so Chrome `xapi key` / `Developer Console` tabs aren't hallucinated as `LeetCode`.
+  - Added teacher–student distillation (`LocalScreenClassifier.distilledExamples`, consensus `>= 2`, weight `0.65` vs `2.2–2.8` user) from `screen-cloud-disagreements.jsonl`, invalidated immediately on corrections.
+  - Added a 1-click **`Wrong?`** category menu right beside **`Undo`** on `AutopilotToast` (with hover pause), relabeling, learning, and logging to `screen-corrections.jsonl` in one click.
+- **Pillar 2 — Main-Thread `slowAction` Elimination, Backup Rotation & CloudKit Hardening** (`TimerStateSync.swift`, `SessionStore.swift`, `TimerManager.swift`, `CloudSyncMonitor.swift`, `StoreBackup.swift`, `deploy.sh`):
+  - Eliminated synchronous main-thread SQLite stalls during `TimerManager.perform`: `TimerStateSync` caches `allStates()` in memory and commits `publishAsync` on a serial utility queue; `LiveCheckpoint.saveAsync` writes off-main (sync flush on quit); `SessionStore.addSession` updates in-memory `sessions` optimistically (`<1 ms`) with coalesced write-behind persistence + `flushPendingWrites` before range/destructive edits and quit.
+  - Added rolling 5-snapshot retention for `Focus.store.pre-deploy-*` in `deploy.sh`, stale `.partial`/sidecar cleanup in `StoreBackup.prune()`, and cleaned 3.98 GB of obsolete pre-deploy & pre-11/11 `default.store` backups (986/986 sessions intact; `App Support/Focus` 5.68 GB → 1.70 GB).
+  - Hardened `CloudSyncMonitor`: unpacks `NSUnderlyingErrorKey` / `CKPartialErrors` in `describe(_:)` and classifies `NSCocoaErrorDomain 134419` (superseded/cancelled mirror requests) and transient `CKError` network/rate-limit codes (`3, 4, 6, 7, 23`) as transient warnings unless 3+ consecutive failures occur.
+- **Pillar 3 — Interview Prep & Recruiting Tightening** (`PrepCore.swift`, `PrepStore.swift`, `PrepView.swift`, `RecruitingEvidence.swift`, `RecruitingStore.swift`, `RecruitingView.swift`):
+  - Added retroactive rep editing (`PrepStore.updateRep` + `PrepDebriefSheet(editingRep:)` + `Edit` buttons in Bank history and Readiness log) so any past rep (e.g. Heaters / Course Schedule) can be flipped `Timed` ↔ `Deep dive` and enriched.
+  - Added calm non-stealing `AutopilotToast` action pill (`Solved <Title> · Log`) when a brand-new today LeetCode submission syncs, opening directly into `PrepDebriefSheet` on click.
+  - Added `PrepAgentPrompt` + 1-click **`Grill`** buttons on Today plan slots & Bank detail panes mapping Quant/ML/Systems/SWE items to `jane-street-quant`, `quant-research-math`, `frontier-ml-loop`, and `cs-systems-grill` with auto-logging via `focus_log_prep_rep`.
+  - Added passive Gmail / scheduling OCR interview invite detection (`RecruitingEvidence.interviewInvite`) into `RecruitingStore.pendingInvites` (`Focus/recruiting/pending-invites.json`) with a 1-click **"Detected interview invites"** banner in `RecruitingView`.
+- **Pillar 4 — Anti-Slop Pass & Auto-Compiled YouTube Filter** (`YouTubeFilterCompiler.swift`, `DashboardView.swift`, `LockInApp.swift`, `QuickSwitch.swift`, `SettingsView.swift`, `FocusStreakStore.swift`, `TimerView.swift`):
+  - Deleted 10 unused Mac UI/store files (~6.1k lines removed; net `-5,199` lines across repo): `PracticeView`, `PracticeStore`, `PracticeQuotes`, `Stat110PickerOverlay`, `AnswerOverridesStore`, `MasteryStore`, `RecallView`, `RecallPanel`, `CommsGateManager`, `CoachChatView` (all SwiftData models in `FocusCore` preserved intact for CloudKit & `FocusPad`).
+  - Routed all `openAsk` prompts across Prep, Courses, Recruiting, Reader, and Day into clipboard copy + `AutopilotToast` notice for Antigravity/Claude (`focus-coach` MCP).
+  - Added `YouTubeFilterCompiler.autoCompileIfNeeded()` (runs quietly 15s after launch + daily, rate-limited 24h, auto-applies only when holdout backtest passes `FP <= 10%` and `caughtHides > 0`).
+- **Verified**: 403/403 `FocusCore` tests pass, clean signed macOS release build with zero warnings in touched files, deployed via `./deploy.sh`.
 
 ## Auto-switch responsiveness fixes — 11/24
 

@@ -23,6 +23,7 @@ final class AutopilotToast: ObservableObject {
     @Published private(set) var recentSwitches: [SwitchRecord] = []
     private var panel: NSPanel?
     private var dismissWork: DispatchWorkItem?
+    private var isHovering = false
 
     private init() {}
 
@@ -31,21 +32,37 @@ final class AutopilotToast: ObservableObject {
         return recentSwitches.filter { $0.at >= start && !$0.undone }.count
     }
 
-    func show(from: String?, to: String, reason: String, detail: String, onUndo: @escaping () -> Void) {
+    func show(from: String?, to: String, reason: String, detail: String,
+              categories: [String] = [],
+              onCorrect: ((String) -> Void)? = nil,
+              onUndo: @escaping () -> Void) {
         let rec = SwitchRecord(at: Date(), from: from, to: to, reason: reason, detail: detail, undoAction: onUndo)
         recentSwitches.insert(rec, at: 0)
         if recentSwitches.count > 20 { recentSwitches.removeLast(recentSwitches.count - 20) }
 
         dismissWork?.cancel()
+        isHovering = false
         panel?.orderOut(nil)
 
         let id = rec.id
+        let choices = categories.filter { $0 != to }
+        let hasWrongMenu = onCorrect != nil && !choices.isEmpty
+        let width: CGFloat = hasWrongMenu ? 382 : 310
         let view = AutopilotPillView(
             category: to,
             reason: reason,
             detail: detail,
+            width: width,
+            correctionChoices: hasWrongMenu ? choices : [],
+            onCorrect: { [weak self] picked in
+                self?.dismiss()
+                onCorrect?(picked)
+            },
             onUndo: { [weak self] in self?.undo(id: id) },
-            onDismiss: { [weak self] in self?.dismiss() }
+            onDismiss: { [weak self] in self?.dismiss() },
+            onHoverChange: { [weak self] hovering in
+                self?.setHovering(hovering, timeout: 6.5)
+            }
         )
         let hc = NSHostingController(rootView: view)
         let p = NSPanel(contentViewController: hc)
@@ -56,7 +73,7 @@ final class AutopilotToast: ObservableObject {
         p.isOpaque = false
         p.hasShadow = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let size = NSSize(width: 310, height: 54)
+        let size = NSSize(width: width, height: 54)
         p.setContentSize(size)
         if let screen = NSScreen.underMouse ?? NSScreen.main ?? NSScreen.screens.first {
             let vf = screen.visibleFrame
@@ -70,19 +87,34 @@ final class AutopilotToast: ObservableObject {
         }
         panel = p
 
-        let work = DispatchWorkItem { [weak self] in self?.dismiss() }
-        dismissWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6.5, execute: work)
+        scheduleDismiss(after: 6.5)
     }
 
-    /// Calm informational Liquid-Glass notice without an Undo button (e.g., Cold-Unassisted AI alert).
-    func showNotice(title: String, detail: String, accent: Color = .orange) {
+    /// Calm informational Liquid-Glass notice with an optional single action button
+    /// (e.g., Cold-Unassisted AI alert, Agent prompt copied, or fresh LeetCode solve prompt).
+    func showNotice(title: String, detail: String, accent: Color = .orange,
+                    actionTitle: String? = nil, onAction: (() -> Void)? = nil) {
         dismissWork?.cancel()
+        isHovering = false
         panel?.orderOut(nil)
 
-        let view = NoticePillView(title: title, detail: detail, accent: accent) { [weak self] in
-            self?.dismiss()
-        }
+        let hasAction = actionTitle != nil && onAction != nil
+        let width: CGFloat = hasAction ? 372 : 330
+        let view = NoticePillView(
+            title: title,
+            detail: detail,
+            accent: accent,
+            width: width,
+            actionTitle: hasAction ? actionTitle : nil,
+            onAction: { [weak self] in
+                self?.dismiss()
+                onAction?()
+            },
+            onDismiss: { [weak self] in self?.dismiss() },
+            onHoverChange: { [weak self] hovering in
+                self?.setHovering(hovering, timeout: hasAction ? 8.0 : 5.5)
+            }
+        )
         let hc = NSHostingController(rootView: view)
         let p = NSPanel(contentViewController: hc)
         p.styleMask = [.borderless, .nonactivatingPanel]
@@ -92,7 +124,7 @@ final class AutopilotToast: ObservableObject {
         p.isOpaque = false
         p.hasShadow = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let size = NSSize(width: 330, height: 54)
+        let size = NSSize(width: width, height: 54)
         p.setContentSize(size)
         if let screen = NSScreen.underMouse ?? NSScreen.main ?? NSScreen.screens.first {
             let vf = screen.visibleFrame
@@ -106,9 +138,27 @@ final class AutopilotToast: ObservableObject {
         }
         panel = p
 
-        let work = DispatchWorkItem { [weak self] in self?.dismiss() }
+        scheduleDismiss(after: hasAction ? 8.0 : 5.5)
+    }
+
+    private func setHovering(_ hovering: Bool, timeout: TimeInterval) {
+        isHovering = hovering
+        if hovering {
+            dismissWork?.cancel()
+            dismissWork = nil
+        } else if panel != nil {
+            scheduleDismiss(after: min(timeout, 3.0))
+        }
+    }
+
+    private func scheduleDismiss(after seconds: TimeInterval) {
+        dismissWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.isHovering else { return }
+            self.dismiss()
+        }
         dismissWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5.5, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
     func undo(id: UUID) {
@@ -121,6 +171,7 @@ final class AutopilotToast: ObservableObject {
     func dismiss() {
         dismissWork?.cancel()
         dismissWork = nil
+        isHovering = false
         guard let p = panel else { return }
         panel = nil
         NSAnimationContext.runAnimationGroup({ ctx in
@@ -136,11 +187,15 @@ private struct AutopilotPillView: View {
     let category: String
     let reason: String
     let detail: String
+    let width: CGFloat
+    let correctionChoices: [String]
+    let onCorrect: (String) -> Void
     let onUndo: () -> Void
     let onDismiss: () -> Void
+    let onHoverChange: (Bool) -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Circle()
                 .fill(categoryColor(category))
                 .frame(width: 9, height: 9)
@@ -154,6 +209,30 @@ private struct AutopilotPillView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
+            if !correctionChoices.isEmpty {
+                Menu {
+                    let focus = correctionChoices.filter { !FocusCategories.isLife($0) }
+                    let life = correctionChoices.filter { FocusCategories.isLife($0) }
+                    ForEach(focus, id: \.self) { cat in
+                        Button(cat) { onCorrect(cat) }
+                    }
+                    if !focus.isEmpty && !life.isEmpty { Divider() }
+                    ForEach(life, id: \.self) { cat in
+                        Button(cat) { onCorrect(cat) }
+                    }
+                } label: {
+                    Text("Wrong?")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.secondaryText)
+                        .padding(.horizontal, 9)
+                        .frame(height: 26)
+                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Correct this reading and teach Focus")
+            }
             Button { onUndo() } label: {
                 Text("Undo")
                     .font(.system(size: 11.5, weight: .semibold))
@@ -165,8 +244,9 @@ private struct AutopilotPillView: View {
             .buttonStyle(.plainHit)
         }
         .padding(.horizontal, 14)
-        .frame(width: 310, height: 54)
+        .frame(width: width, height: 54)
         .modifier(AutopilotPillGlass())
+        .onHover { onHoverChange($0) }
         .onTapGesture { onDismiss() }
     }
 }
@@ -175,7 +255,11 @@ private struct NoticePillView: View {
     let title: String
     let detail: String
     let accent: Color
+    let width: CGFloat
+    let actionTitle: String?
+    let onAction: () -> Void
     let onDismiss: () -> Void
+    let onHoverChange: (Bool) -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -192,10 +276,22 @@ private struct NoticePillView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
+            if let actionTitle {
+                Button { onAction() } label: {
+                    Text(actionTitle)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 11)
+                        .frame(height: 26)
+                        .background(Capsule().fill(accent))
+                }
+                .buttonStyle(.plainHit)
+            }
         }
         .padding(.horizontal, 14)
-        .frame(width: 330, height: 54)
+        .frame(width: width, height: 54)
         .modifier(AutopilotPillGlass())
+        .onHover { onHoverChange($0) }
         .onTapGesture { onDismiss() }
     }
 }
@@ -210,5 +306,13 @@ private struct AutopilotPillGlass: ViewModifier {
                 .background(shape.fill(.regularMaterial))
                 .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
         }
+    }
+}
+
+extension NSScreen {
+    /// Where corner cards and toasts go: the screen you're working on.
+    static var underMouse: NSScreen? {
+        let p = NSEvent.mouseLocation
+        return screens.first { NSMouseInRect(p, $0.frame, false) } ?? main
     }
 }

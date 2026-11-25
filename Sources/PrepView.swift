@@ -202,6 +202,7 @@ struct PrepHubView: View {
 
     @State private var logTarget: PrepItem? = nil
     @State private var logSyncTarget: PendingSyncRep? = nil
+    @State private var editingRep: PrepRep? = nil
     @State private var showJournalLog = false
     @State private var quickJournalText = ""
     @State private var quickJournalAutoParse = false
@@ -258,6 +259,14 @@ struct PrepHubView: View {
         .sheet(item: $logSyncTarget) { pending in
             PrepDebriefSheet(store: store, item: store.item(for: pending), stopwatch: nil,
                              pendingSync: pending, openAsk: openAsk)
+        }
+        .sheet(item: $store.pendingSyncForDebrief) { pending in
+            PrepDebriefSheet(store: store, item: store.item(for: pending), stopwatch: nil,
+                             pendingSync: pending, openAsk: openAsk)
+        }
+        .sheet(item: $editingRep) { rep in
+            PrepDebriefSheet(store: store, item: store.item(for: rep.itemID), stopwatch: nil,
+                             editingRep: rep, openAsk: openAsk)
         }
         .sheet(item: $store.pendingDebrief) { sw in
             PrepDebriefSheet(store: store, item: sw.itemID.flatMap { store.item(for: $0) }, stopwatch: sw, openAsk: openAsk)
@@ -776,6 +785,18 @@ struct PrepHubView: View {
                     }
 
                     Button {
+                        copyGrillPrompt(for: item)
+                    } label: {
+                        Label("Grill", systemImage: "sparkles")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(item.track.color)
+                            .padding(.horizontal, 10).frame(height: 32)
+                            .background(Capsule().fill(item.track.color.opacity(0.10)))
+                    }
+                    .buttonStyle(.plainHit)
+                    .help("Copy a zero-spoiler \(PrepAgentPrompt.skill(for: item)) prompt for Antigravity / Claude (auto-logs back to Focus)")
+
+                    Button {
                         logTarget = item
                     } label: {
                         Text("Log")
@@ -1163,6 +1184,18 @@ struct PrepHubView: View {
                         PrepLaunchButtons(store: store, item: item, compact: false)
 
                         Button {
+                            copyGrillPrompt(for: item)
+                        } label: {
+                            Label("Grill in Agent", systemImage: "sparkles")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(item.track.color)
+                                .padding(.horizontal, 12).frame(height: 36)
+                                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(item.track.color.opacity(0.10)))
+                        }
+                        .buttonStyle(.plainHit)
+                        .help("Copy a zero-spoiler \(PrepAgentPrompt.skill(for: item)) prompt for Antigravity / Claude")
+
+                        Button {
                             logTarget = item
                         } label: {
                             Text("Log rep…")
@@ -1211,6 +1244,10 @@ struct PrepHubView: View {
                                     prepPill(fm.rawValue, color: .secondary)
                                 }
                                 Spacer()
+                                Button("Edit") { editingRep = rep }
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(Color.secondaryText)
+                                    .buttonStyle(.plainHit)
                             }
                             if !rep.approaches.isEmpty {
                                 FlowLayout(spacing: 5) {
@@ -1236,6 +1273,7 @@ struct PrepHubView: View {
                         }
                         .padding(.vertical, 3)
                         .contextMenu {
+                            Button("Edit rep…") { editingRep = rep }
                             Button("Delete rep", role: .destructive) { store.deleteRep(id: rep.id) }
                         }
                     }
@@ -1569,8 +1607,13 @@ struct PrepHubView: View {
                                         Text(blurb).font(.system(size: 12)).foregroundStyle(Color.secondaryText).lineLimit(1)
                                     }
                                     Spacer()
+                                    Button("Edit") { editingRep = rep }
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(Color.secondaryText)
+                                        .buttonStyle(.plainHit)
                                 }
                                 .contextMenu {
+                                    Button("Edit rep…") { editingRep = rep }
                                     Button("Delete", role: .destructive) { store.deleteRep(id: rep.id) }
                                 }
                             }
@@ -1619,6 +1662,23 @@ struct PrepHubView: View {
             showInlinePrompt = true
             tab = .today
         }
+    }
+
+    private func copyGrillPrompt(for item: PrepItem) {
+        let nextFU = store.nextFollowUp(for: item.id)
+        let built = PrepAgentPrompt.build(
+            item: item,
+            reps: store.history(of: item.id),
+            targetNote: nextFU?.item.notes,
+            followUp: nextFU?.followUp.prompt
+        )
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(built.prompt, forType: .string)
+        AutopilotToast.shared.showNotice(
+            title: "Copied \(built.skill) grill",
+            detail: "Paste into Antigravity or Claude · auto-logs back to Focus",
+            accent: item.track.color
+        )
     }
 
     private func trackChip(_ label: String, selected: Bool, color: Color, action: @escaping () -> Void) -> some View {
@@ -1736,6 +1796,7 @@ struct PrepDebriefSheet: View {
     let initialItem: PrepItem?
     let stopwatch: CompletedStopwatch?
     let pendingSync: PendingSyncRep?
+    let editingRep: PrepRep?
     let openAsk: (String, String?) -> Void
 
     private enum ManualField: Hashable {
@@ -1787,25 +1848,45 @@ struct PrepDebriefSheet: View {
 
     init(store: PrepStore, item: PrepItem?, stopwatch: CompletedStopwatch?, previewRating: Confidence? = nil,
          pendingSync: PendingSyncRep? = nil,
+         editingRep: PrepRep? = nil,
          openAsk: @escaping (String, String?) -> Void = { _, _ in }) {
         self.store = store
         self.initialItem = item
         self.stopwatch = stopwatch
         self.pendingSync = pendingSync
+        self.editingRep = editingRep
         self.openAsk = openAsk
         _chosenItem = State(initialValue: item)
-        _rating = State(initialValue: previewRating)
-        let peeked = stopwatch?.peekedHelp ?? false
-        let detectedAI = stopwatch?.detectedAIAssist ?? false
-        _hintLevel = State(initialValue: peeked ? 1 : 0)
-        _aiAssisted = State(initialValue: detectedAI)
-        let exactMin = stopwatch.map { max(1, Int(($0.seconds / 60).rounded())) }
-        let target = item?.targetMinutes ?? 25
-        _minutes = State(initialValue: exactMin ?? target)
-        _timed = State(initialValue: stopwatch != nil)
-        // If a single stopwatch ran well past 2× target, default to Deep dive (user can flip back in 1 tap).
-        let longExplore = (exactMin ?? 0) >= max(60, target * 2)
-        _mode = State(initialValue: longExplore ? .explore : .timed)
+        if let rep = editingRep {
+            _rating = State(initialValue: rep.rating)
+            _mode = State(initialValue: rep.mode)
+            let repMin = rep.seconds.map { max(1, Int(($0 / 60).rounded())) }
+            _minutes = State(initialValue: repMin ?? item?.targetMinutes ?? 25)
+            _timed = State(initialValue: rep.seconds != nil)
+            _hintLevel = State(initialValue: rep.hintLevel ?? (rep.usedHelp ? 1 : 0))
+            _aiAssisted = State(initialValue: rep.aiAssisted ?? false)
+            _failureMode = State(initialValue: rep.failureMode)
+            _assertsFirst = State(initialValue: rep.assertsFirst)
+            _statedComplexity = State(initialValue: rep.statedComplexity)
+            _selfCaughtBugs = State(initialValue: rep.selfCaughtBugs)
+            _externalBugs = State(initialValue: rep.externalBugs)
+            _approaches = State(initialValue: rep.approaches)
+            _takeaway = State(initialValue: rep.takeaway ?? "")
+            _notes = State(initialValue: rep.notes)
+        } else {
+            _rating = State(initialValue: previewRating)
+            let peeked = stopwatch?.peekedHelp ?? false
+            let detectedAI = stopwatch?.detectedAIAssist ?? false
+            _hintLevel = State(initialValue: peeked ? 1 : 0)
+            _aiAssisted = State(initialValue: detectedAI)
+            let exactMin = stopwatch.map { max(1, Int(($0.seconds / 60).rounded())) }
+            let target = item?.targetMinutes ?? 25
+            _minutes = State(initialValue: exactMin ?? target)
+            _timed = State(initialValue: stopwatch != nil)
+            // If a single stopwatch ran well past 2× target, default to Deep dive (user can flip back in 1 tap).
+            let longExplore = (exactMin ?? 0) >= max(60, target * 2)
+            _mode = State(initialValue: longExplore ? .explore : .timed)
+        }
     }
 
     private var activeItem: PrepItem? { chosenItem ?? initialItem }
@@ -2176,7 +2257,7 @@ struct PrepDebriefSheet: View {
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.borderedProminent)
                 } else {
-                    Button("Save rep") { save() }
+                    Button(editingRep != nil ? "Save changes" : "Save rep") { save() }
                         .disabled(activeItem == nil || rating == nil || isParsing)
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.borderedProminent)
@@ -2481,27 +2562,51 @@ struct PrepDebriefSheet: View {
         let finalApproaches = approaches.isEmpty && !cleanNotes.isEmpty
             ? PrepNoteParser.extractApproaches(from: cleanNotes)
             : approaches
-        let ok = store.logRep(
-            item: item,
-            rating: rating,
-            seconds: effectiveSeconds,
-            usedHelp: hintLevel > 0,
-            failureMode: failureMode,
-            notes: cleanNotes,
-            at: stopwatch?.endedAt ?? pendingSync?.acceptedAt ?? Date(),
-            stopwatchID: stopwatch?.id,
-            assertsFirst: assertsFirst,
-            hintLevel: hintLevel,
-            selfCaughtBugs: selfCaughtBugs,
-            externalBugs: externalBugs,
-            statedComplexity: statedComplexity,
-            fromBlank: mode == .timed,
-            aiAssisted: aiAssisted,
-            aiWindowSeconds: stopwatch?.aiWindowSeconds ?? (aiAssisted ? 60 : 0),
-            mode: mode,
-            approaches: finalApproaches,
-            takeaway: takeaway.isEmpty ? nil : takeaway
-        )
+        let ok: Bool
+        if let editing = editingRep {
+            ok = store.updateRep(
+                id: editing.id,
+                item: item,
+                rating: rating,
+                seconds: effectiveSeconds,
+                usedHelp: hintLevel > 0,
+                failureMode: failureMode,
+                notes: cleanNotes,
+                assertsFirst: assertsFirst,
+                hintLevel: hintLevel,
+                selfCaughtBugs: selfCaughtBugs,
+                externalBugs: externalBugs,
+                statedComplexity: statedComplexity,
+                fromBlank: mode == .timed,
+                aiAssisted: aiAssisted,
+                aiWindowSeconds: editing.aiWindowSeconds ?? (aiAssisted ? 60 : 0),
+                mode: mode,
+                approaches: finalApproaches,
+                takeaway: takeaway.isEmpty ? nil : takeaway
+            )
+        } else {
+            ok = store.logRep(
+                item: item,
+                rating: rating,
+                seconds: effectiveSeconds,
+                usedHelp: hintLevel > 0,
+                failureMode: failureMode,
+                notes: cleanNotes,
+                at: stopwatch?.endedAt ?? pendingSync?.acceptedAt ?? Date(),
+                stopwatchID: stopwatch?.id,
+                assertsFirst: assertsFirst,
+                hintLevel: hintLevel,
+                selfCaughtBugs: selfCaughtBugs,
+                externalBugs: externalBugs,
+                statedComplexity: statedComplexity,
+                fromBlank: mode == .timed,
+                aiAssisted: aiAssisted,
+                aiWindowSeconds: stopwatch?.aiWindowSeconds ?? (aiAssisted ? 60 : 0),
+                mode: mode,
+                approaches: finalApproaches,
+                takeaway: takeaway.isEmpty ? nil : takeaway
+            )
+        }
         if ok { dismiss() } else { error = "Couldn't save right now — try again." }
     }
 }

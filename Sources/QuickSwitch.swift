@@ -23,7 +23,6 @@ final class QuickSwitch {
     private let toast = HotKeyToast()
     private var hotKeys: [GlobalHotKey] = []
     private lazy var switcher = SwitcherPanel(quick: self)
-    var openRecall: (() -> Void)?
     var openReview: (() -> Void)?
     var openPrep: (() -> Void)?
     var openZetamac: (() -> Void)?
@@ -54,7 +53,6 @@ final class QuickSwitch {
         bind(UInt32(kVK_ANSI_J)) { [weak self] in self?.showSwitcher() }
         bind(UInt32(kVK_ANSI_K)) { [weak self] in self?.toggle() }
         bind(UInt32(kVK_ANSI_L)) { [weak self] in self?.startBreak() }
-        bind(UInt32(kVK_ANSI_Semicolon)) { [weak self] in self?.openRecall?() }
         bind(UInt32(kVK_ANSI_0)) { [weak self] in self?.stop() }
         bind(UInt32(kVK_ANSI_Quote)) { [weak self] in MainActor.assumeIsolated { self?.showCorrection() } }
         bind(UInt32(kVK_ANSI_RightBracket)) { [weak self] in MainActor.assumeIsolated { self?.toggleAttempt() } }
@@ -170,7 +168,6 @@ final class QuickSwitch {
         case "break": startBreak(minutes: param("minutes").flatMap(Double.init))
         case "toggle": toggle()
         case "switcher": showSwitcher()
-        case "recall": openRecall?()
         case "prep", "leetcode":
             if let openSection { openSection(.prep) } else { openPrep?() }
         case "courses", "finals":
@@ -205,9 +202,7 @@ final class QuickSwitch {
                 else { ReaderWindowController.shared.open() }
             }
         case "coach":
-            Task { @MainActor in
-                if let openSection { openSection(.ask) } else { CoachChatWindow.shared.open() }
-            }
+            Task { @MainActor in openSection?(.day) }
         case "settings":
             Task { @MainActor in openSection?(.settings) }
         case "notes":
@@ -409,11 +404,6 @@ private struct SwitcherView: View {
                 if let open = quick.openSection { open(.insights) } else { InsightsWindowController.shared.open() }
             }
         })
-        out.append(Item(title: "Ask Focus", color: nil, icon: "bubble.left.and.text.bubble.right") {
-            Task { @MainActor in
-                if let open = quick.openSection { open(.ask) } else { CoachChatWindow.shared.open() }
-            }
-        })
         out.append(Item(title: "Reading List", color: nil, icon: "book") {
             Task { @MainActor in
                 if let open = quick.openSection { open(.reader) } else { ReaderWindowController.shared.open() }
@@ -429,7 +419,6 @@ private struct SwitcherView: View {
         out.append(Item(title: "Wake-up plan", detail: "optimal next block by window", color: nil, icon: "sun.horizon") {
             Task { @MainActor in WakeUpCardController.shared.show(awayMinutes: nil) }
         })
-        out.append(Item(title: "Recall", color: nil, icon: "brain.head.profile", hint: "⌃⌥⌘;") { quick.openRecall?() })
         out.append(Item(title: "End day", detail: "review", color: nil, icon: "moon") { quick.openReview?() })
         return out
     }
@@ -632,9 +621,8 @@ final class FocusAppDelegate: NSObject, NSApplicationDelegate {
                 ("Interview Prep", #selector(menuNavPrep), "4"),
                 ("Recruiting", #selector(menuNavRecruiting), "5"),
                 ("Insights", #selector(menuNavInsights), "6"),
-                ("Ask Focus", #selector(menuNavAsk), "7"),
-                ("Reading List", #selector(menuNavReader), "8"),
-                ("Notes", #selector(menuNavNotes), "9"),
+                ("Reading List", #selector(menuNavReader), "7"),
+                ("Notes", #selector(menuNavNotes), "8"),
             ]
             for (title, sel, key) in pairs {
                 let item = NSMenuItem(title: title, action: sel, keyEquivalent: key)
@@ -666,7 +654,6 @@ final class FocusAppDelegate: NSObject, NSApplicationDelegate {
     @objc private func menuNavPrep() { Self.onOpenSection?(.prep) }
     @objc private func menuNavRecruiting() { Self.onOpenSection?(.recruiting) }
     @objc private func menuNavInsights() { Self.onOpenSection?(.insights) }
-    @objc private func menuNavAsk() { Self.onOpenSection?(.ask) }
     @objc private func menuNavReader() { Self.onOpenSection?(.reader) }
     @objc private func menuNavNotes() { Self.onOpenSection?(.notes) }
 }

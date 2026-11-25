@@ -83,14 +83,6 @@ final class FocusStreakStore: ObservableObject {
             }
         }
         let event = live.tick(now, kind: kind, day: day)
-        CommsGateManager.shared.tick(
-            front: front,
-            isFocusing: kind != nil,
-            focusCategory: ScreenCoach.shared?.focusBlock,
-            streakSeconds: live.current(at: now),
-            studyApp: studyApp,
-            now: now
-        )
         if seen != reading { reading = seen }
         let isFocusing = kind != nil
         if isFocusing != focusing { focusing = isFocusing }

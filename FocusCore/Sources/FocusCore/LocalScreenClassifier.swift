@@ -172,6 +172,62 @@ public struct LocalScreenClassifier: Sendable {
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { $0.count >= 2 && !stopWords.contains($0) }
     }
+
+    /// Teacher-student distillation from `screen-cloud-disagreements.jsonl`.
+    /// Only promotes `(app, title, cloudCategory)` tuples that reach consensus
+    /// (`>= minConsensus` occurrences), pass deterministic invariants, and have
+    /// a non-generic title — weighted well below explicit user corrections (0.65 vs 2.8)
+    /// so user corrections always dominate.
+    public static func distilledExamples(fromDisagreementLines lines: [String],
+                                         since: Date,
+                                         now: Date = Date(),
+                                         minConsensus: Int = 2,
+                                         teacherWeight: Double = 0.65) -> [Example] {
+        struct RawRow: Decodable {
+            var at: String?
+            var app: String?
+            var title: String?
+            var cloud: String?
+            var local: String?
+        }
+        struct Key: Hashable {
+            var app: String
+            var title: String
+        }
+        let iso = ISO8601DateFormatter()
+        let dec = JSONDecoder()
+        var votes: [Key: [String: (count: Int, latest: Date)]] = [:]
+        for line in lines where !line.isEmpty {
+            guard let data = line.data(using: .utf8),
+                  let row = try? dec.decode(RawRow.self, from: data),
+                  let app = row.app, !app.isEmpty,
+                  let title = row.title, !title.isEmpty,
+                  let cloud = row.cloud, !cloud.isEmpty else { continue }
+            let at = row.at.flatMap { iso.date(from: $0) } ?? now
+            guard at >= since, at <= now.addingTimeInterval(3600) else { continue }
+            guard LearnedTitlePolicy.reason(title) == nil,
+                  !ScreenClassificationPolicy.showsNoTask(app: app, title: title),
+                  ScreenClassificationPolicy.cloudLabelFits(category: cloud, app: app, title: title) else { continue }
+            let key = Key(app: app, title: title)
+            var bucket = votes[key, default: [:]]
+            let prev = bucket[cloud] ?? (0, .distantPast)
+            bucket[cloud] = (prev.count + 1, max(prev.latest, at))
+            votes[key] = bucket
+        }
+
+        var out: [Example] = []
+        for (key, cats) in votes {
+            let ranked = cats.sorted { $0.value.count > $1.value.count }
+            guard let top = ranked.first, top.value.count >= minConsensus else { continue }
+            let total = ranked.reduce(0) { $0 + $1.value.count }
+            guard Double(top.value.count) / Double(max(1, total)) >= 0.7 else { continue }
+            let checked = ScreenClassificationPolicy.evaluate(category: top.key, app: key.app, title: key.title, text: "", source: .learned)
+            guard !checked.uncertain, let finalCat = checked.category else { continue }
+            out.append(Example(app: key.app, bundle: "", title: key.title, textExcerpt: "",
+                               category: finalCat, weight: teacherWeight, at: top.value.latest))
+        }
+        return out
+    }
 }
 
 /// Offline replay evaluator for benchmarking policy + local classifier accuracy on real logs.

@@ -14,8 +14,15 @@ final class RecruitingStore: ObservableObject {
     @Published private(set) var applications: [RecruitingEvidence.Application] = []
     @Published private(set) var doc: RecruitingPipeline.Document = RecruitingPipeline.Document()
     @Published private(set) var stats: RecruitingPipeline.FunnelStats = RecruitingPipeline.stats(for: [])
+    @Published private(set) var pendingInvites: [RecruitingEvidence.Invite] = []
+    private var dismissedInviteIDs: Set<String> = []
     private var sub: AnyCancellable?
     private var calendarSub: AnyCancellable?
+
+    private struct InviteQueue: Codable {
+        var pending: [RecruitingEvidence.Invite] = []
+        var dismissed: Set<String> = []
+    }
 
     nonisolated static var fileURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -27,9 +34,17 @@ final class RecruitingStore: ObservableObject {
             .appendingPathComponent("Focus/recruiting/pipeline.json")
     }
 
+    nonisolated static var invitesURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Focus/recruiting/pending-invites.json")
+    }
+
     private init() {
         applications = Self.load()
         doc = Self.loadPipeline()
+        let iq = Self.loadInvites()
+        pendingInvites = iq.pending
+        dismissedInviteIDs = iq.dismissed
         seedAndurilIfMissing()
         stats = RecruitingPipeline.stats(for: doc.entries)
     }
@@ -59,15 +74,75 @@ final class RecruitingStore: ObservableObject {
     func start() {
         guard sub == nil else { return }
         sub = ScreenJournalStore.shared.didStore.receive(on: DispatchQueue.main).sink { [weak self] row in
-            guard let self, let text = row.text, row.privacy == .notBrowser || row.privacy == .regular,
-                  let app = RecruitingEvidence.application(title: row.title, url: row.url, text: text, app: row.app, at: row.at),
-                  !self.applications.contains(where: { $0.id == app.id }) else { return }
-            self.add(app)
+            guard let self, let text = row.text, row.privacy == .notBrowser || row.privacy == .regular else { return }
+            if let app = RecruitingEvidence.application(title: row.title, url: row.url, text: text, app: row.app, at: row.at),
+               !self.applications.contains(where: { $0.id == app.id }) {
+                self.add(app)
+            }
+            if let invite = RecruitingEvidence.interviewInvite(title: row.title, url: row.url, text: text, app: row.app, at: row.at) {
+                self.enqueueInvite(invite)
+            }
         }
         calendarSub = ClassCalendar.shared.$exams
             .debounce(for: .seconds(1), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in self?.reconcile() }
         reconcile()
+    }
+
+    private func enqueueInvite(_ invite: RecruitingEvidence.Invite) {
+        guard !dismissedInviteIDs.contains(invite.id),
+              !pendingInvites.contains(where: { $0.id == invite.id }) else { return }
+        // Don't prompt again if the pipeline already has this company at the same or later stage with this note.
+        let key = RecruitingPipeline.companyKey(invite.company)
+        if let existing = doc.entries.first(where: { $0.companyKey == key || $0.companyKey.contains(key) || key.contains($0.companyKey) }),
+           existing.stage.order >= invite.stage.order,
+           existing.notes.lowercased().contains(invite.summary.lowercased()) {
+            return
+        }
+        pendingInvites = RecruitingEvidence.deduplicatedInvites([invite] + pendingInvites)
+        saveInvites()
+    }
+
+    func acceptInvite(_ invite: RecruitingEvidence.Invite) {
+        let key = RecruitingPipeline.companyKey(invite.company)
+        if let idx = doc.entries.firstIndex(where: {
+            !$0.companyKey.isEmpty && ($0.companyKey == key || $0.companyKey.contains(key) || key.contains($0.companyKey))
+        }) {
+            if invite.stage.order > doc.entries[idx].stage.order {
+                doc.entries[idx].stage = invite.stage
+            }
+            if doc.entries[idx].nextAction.isEmpty {
+                doc.entries[idx].nextAction = invite.summary
+            }
+            if !doc.entries[idx].notes.lowercased().contains(invite.summary.lowercased()) {
+                let prefix = doc.entries[idx].notes.isEmpty ? "" : "\n"
+                doc.entries[idx].notes += "\(prefix)Detected \(invite.at.formatted(date: .abbreviated, time: .omitted)): \(invite.summary)"
+            }
+            doc.entries[idx].updatedAt = Date()
+            doc.entries[idx].userEdited = true
+            doc.updatedAt = Date()
+            savePipeline()
+        } else {
+            addEntry(
+                company: invite.company,
+                role: invite.track == .quant ? "Quant Intern" : (invite.track == .ml ? "ML Intern" : "SWE Intern"),
+                track: invite.track,
+                stage: invite.stage,
+                nextAction: invite.summary,
+                notes: "Detected from \(invite.source): \(invite.title)"
+            )
+        }
+        pendingInvites.removeAll { $0.id == invite.id }
+        dismissedInviteIDs.insert(invite.id)
+        saveInvites()
+        stats = RecruitingPipeline.stats(for: doc.entries)
+        syncUpcomingInterviewToPrep()
+    }
+
+    func dismissInvite(_ invite: RecruitingEvidence.Invite) {
+        pendingInvites.removeAll { $0.id == invite.id }
+        dismissedInviteIDs.insert(invite.id)
+        saveInvites()
     }
 
     func reconcile() {
@@ -203,6 +278,23 @@ final class RecruitingStore: ObservableObject {
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
         return (try? dec.decode(RecruitingPipeline.Document.self, from: data)) ?? RecruitingPipeline.Document()
+    }
+
+    private func saveInvites() {
+        let url = Self.invitesURL
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        if let data = try? enc.encode(InviteQueue(pending: pendingInvites, dismissed: dismissedInviteIDs)) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    private nonisolated static func loadInvites() -> InviteQueue {
+        guard let data = try? Data(contentsOf: invitesURL) else { return InviteQueue() }
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        return (try? dec.decode(InviteQueue.self, from: data)) ?? InviteQueue()
     }
 
     nonisolated static func load() -> [RecruitingEvidence.Application] {

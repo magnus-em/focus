@@ -58,8 +58,18 @@ public enum StoreBackup {
     }
 
     private static func prune() {
+        let fm = FileManager.default
         for old in backups().dropFirst(keepDays) {
-            try? FileManager.default.removeItem(at: old.url)
+            try? fm.removeItem(at: old.url)
+        }
+        // Clean stale SQLite sidecars left beside `.partial` temp files during online backup.
+        if let all = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+            for url in all {
+                let name = url.lastPathComponent
+                if name.contains(".partial") || name.hasSuffix("-shm") || name.hasSuffix("-wal") {
+                    try? fm.removeItem(at: url)
+                }
+            }
         }
     }
 

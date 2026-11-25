@@ -678,4 +678,57 @@ final class SocialFeedPolicyTests: XCTestCase {
         XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Math", app: "Google Chrome",
             title: "Lean verification of the Riemann Hypothesis | Hacker News", text: "proof theorem").category, "Leisure")
     }
+
+    func testNovember24GeminiFocusAdminAndGmailInterviewInviteAndBrowserLeetCode() {
+        // Empty-title Gemini/Antigravity window discussing Focus codebase must resolve to Admin.
+        let geminiFocus = ScreenClassificationPolicy.evaluate(
+            category: "SWE", app: "Gemini", title: "",
+            text: "Checking Focus.store backups, deploy.sh, and screen-cloud-disagreements.jsonl"
+        )
+        XCTAssertEqual(geminiFocus.category, "Admin")
+        XCTAssertFalse(geminiFocus.uncertain)
+        XCTAssertTrue(ScreenClassificationPolicy.isAssistantApp("Gemini"))
+        XCTAssertTrue(ScreenClassificationPolicy.isAssistantApp("Antigravity"))
+
+        // ~/Code/focus-prep LeetCode starter files stay LeetCode, not Focus-project Admin.
+        let prepStarter = ScreenClassificationPolicy.evaluate(
+            category: "LeetCode", app: "Visual Studio Code", title: "heaters.py — focus-prep",
+            text: "Path: /Users/magnus/Code/focus-prep/heaters.py\nclass Solution:\n    def findRadius(self, houses, heaters):"
+        )
+        XCTAssertEqual(prepStarter.category, "LeetCode")
+
+        // Gmail Anduril Zoom final-round invite must resolve to Recruiting even when model says Admin.
+        let andurilInvite = ScreenClassificationPolicy.evaluate(
+            category: "Admin", app: "Google Chrome",
+            title: "The Anduril Team Would Like to Z…yale.edu - Yale University ",
+            text: "Summarize this email\nThe Anduril Team Would Like to Zoom with You, MAGNUS!\nYou will have one 45 minute coding interview and one 30 minute behavioral interview."
+        )
+        XCTAssertEqual(andurilInvite.category, "Recruiting")
+        XCTAssertFalse(andurilInvite.uncertain)
+
+        // Chrome Developer Console / xapi key Google Search must NOT be hallucinated as LeetCode.
+        let xapiSearch = ScreenClassificationPolicy.evaluate(
+            category: "LeetCode", app: "Google Chrome",
+            title: "xapi key - Google Search",
+            text: "Developer Console · API Keys · Billing"
+        )
+        XCTAssertNil(xapiSearch.category)
+        XCTAssertTrue(xapiSearch.uncertain)
+
+        // Teacher-student distillation promotes consensus >= 2, ignores one-offs, and lets user corrections win.
+        let now = Date()
+        let iso = ISO8601DateFormatter().string(from: now)
+        let lines = [
+            #"{"at":"\#(iso)","app":"Claude","title":"Anduril situation outlook","local":"Admin","cloud":"Recruiting"}"#,
+            #"{"at":"\#(iso)","app":"Claude","title":"Anduril situation outlook","local":"Admin","cloud":"Recruiting"}"#,
+            #"{"at":"\#(iso)","app":"Google Chrome","title":"Random One-Off Tab","local":"Admin","cloud":"Leisure"}"#,
+            #"{"at":"\#(iso)","app":"Gemini","title":"","local":"SWE","cloud":"Admin"}"#,
+        ]
+        let distilled = LocalScreenClassifier.distilledExamples(
+            fromDisagreementLines: lines, since: now.addingTimeInterval(-86400), now: now
+        )
+        XCTAssertEqual(distilled.count, 1)
+        XCTAssertEqual(distilled.first?.category, "Recruiting")
+        XCTAssertEqual(distilled.first?.title, "Anduril situation outlook")
+    }
 }

@@ -347,7 +347,7 @@ final class StrategistStore: ObservableObject {
             return "- \(c.entry.code) (\(c.entry.category), \(exam)): \(c.openShakyCount) shaky [\(shaky)]"
         }.joined(separator: "\n")
         let coldPct = inputs.coldUnassistedRate.map { "\(Int(($0 * 100).rounded()))%" } ?? "no reps yet"
-        let prepCtx = CoachChatStore.prepContext() ?? ""
+        let prepCtx = PrepStore.agentContextSummary() ?? ""
         let lifeLine = lifeContext.isNoteActive(at: inputs.now) ? "\(lifeContext.mode.rawValue) (\(lifeContext.energy.rawValue) energy): \(lifeContext.note)" : "Normal (\(lifeContext.energy.rawValue) energy)"
 
         return """

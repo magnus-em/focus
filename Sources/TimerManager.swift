@@ -342,14 +342,14 @@ class TimerManager: ObservableObject {
                 if notify, s.type == .work { onFocusSegmentSaved?(s) }
             case .publish(let s):
                 if let id = stateSync?.deviceID { localBroadcast?.send(.init(deviceID: id, live: s)) }
-                stateSync?.publish(s)
+                stateSync?.publishAsync(s)
             case .clear(let start, let end):
                 sessionStore?.clear(start: start, end: end)
             case .fill(let start, let end, let label):
                 sessionStore?.fill(start: start, end: end, label: label)
             }
         }
-        LiveCheckpoint.save(core)
+        LiveCheckpoint.saveAsync(core)
         mirror()
     }
 
@@ -551,6 +551,7 @@ class TimerManager: ObservableObject {
     // MARK: - Checkpoint
 
     func saveOnQuit() {
+        sessionStore?.flushPendingWrites(recompute: false)
         LiveCheckpoint.save(core)
         UserDefaults.standard.synchronize()
     }

@@ -740,7 +740,7 @@ struct YesterdayRecallView: View {
                                 Text("“\(note.text)”")
                                     .font(.system(size: 10.5))
                                     .italic()
-                                    .foregroundStyle(recallPurple)
+                                    .foregroundStyle(Color(red: 0.55, green: 0.42, blue: 0.92))
                                     .padding(.leading, 58)
                                     .lineLimit(4)
                             }
@@ -761,14 +761,19 @@ struct YesterdayRecallView: View {
                         .controlSize(.small)
                 }
                 if record != nil {
-                    Button("Talk it through") {
-                        if let openSection = QuickSwitch.shared?.openSection {
-                            openSection(.ask)
-                        } else {
-                            CoachChatWindow.shared.open()
-                        }
+                    Button("Copy debrief for Agent") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(
+                            "Walk me through yesterday's Focus day story using focus_day_story and help me plan today's highest-leverage block.",
+                            forType: .string
+                        )
+                        AutopilotToast.shared.showNotice(
+                            title: "Copied prompt for Agent",
+                            detail: "Paste into Antigravity or Claude",
+                            accent: .accentColor
+                        )
                     }
-                        .controlSize(.small)
+                    .controlSize(.small)
                 }
                 Spacer()
                 Button("Continue") { onDone() }

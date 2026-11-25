@@ -19,9 +19,53 @@ final class YouTubeFilterCompiler: ObservableObject {
     }
     nonisolated static var logURL: URL { dir.appendingPathComponent("feed-log.jsonl") }
     nonisolated static var profileURL: URL { dir.appendingPathComponent("profile.json") }
+    private static let lastAutoAttemptKey = "youtubeFilter.lastAutoCompileAttempt"
 
     private init() {
         reload()
+    }
+
+    /// Quietly auto-compiles and applies the personal YouTube taste profile in the background
+    /// when `feed-log.jsonl` has enough signals (`>= 10`) and either no profile exists yet or
+    /// the current profile is >7d old with >=15 new signals. Rate-limited to once per 24h.
+    func autoCompileIfNeeded() async {
+        guard !compiling, Coach.client != nil || RecallCoach.isConfigured else { return }
+        let now = Date()
+        let lastAttempt = UserDefaults.standard.double(forKey: Self.lastAutoAttemptKey)
+        if lastAttempt > 0, now.timeIntervalSince1970 - lastAttempt < 24 * 3600 { return }
+
+        let dataset = await Task.detached(priority: .utility) { Self.loadDataset() }.value
+        datasetCounts = (dataset.hiddenVideos.count, dataset.openedVideos.count, dataset.hiddenChannels.count)
+        guard dataset.totalSignals >= 10 else { return }
+
+        let needsCompile: Bool
+        if let active = activeProfile {
+            let ageDays = now.timeIntervalSince(active.compiledAt) / 86400
+            let prevSignals = active.sourceHideCount + active.sourceOpenCount
+            let newSignals = max(0, dataset.totalSignals - prevSignals)
+            needsCompile = ageDays >= 7 && newSignals >= 15
+        } else {
+            needsCompile = true
+        }
+        guard needsCompile else { return }
+
+        UserDefaults.standard.set(now.timeIntervalSince1970, forKey: Self.lastAutoAttemptKey)
+        await compile()
+        if let candidate = candidateProfile {
+            let safeToApply: Bool
+            if let bt = candidate.backtest {
+                let fpRate = bt.heldOutOpens > 0 ? Double(bt.falsePositives.count) / Double(bt.heldOutOpens) : 0
+                safeToApply = bt.caughtHides > 0 && (bt.falsePositives.isEmpty || fpRate <= 0.10)
+            } else {
+                safeToApply = !candidate.hideChannels.isEmpty || !candidate.hideMarks.isEmpty
+            }
+            if safeToApply {
+                applyCandidate()
+                SyncLog.event("youtubeAutoCompile", ["applied": true, "signals": dataset.totalSignals])
+            } else {
+                SyncLog.event("youtubeAutoCompile", ["applied": false, "reason": "backtest-fp", "signals": dataset.totalSignals])
+            }
+        }
     }
 
     func reload() {

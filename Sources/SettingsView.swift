@@ -202,8 +202,8 @@ struct SettingsView: View {
             ScreenSettings(settings: settings)
         }
 
-        SettingsCard("Comms gate & autopilot") {
-            CommsGateAndAutopilotSettings()
+        SettingsCard("Autopilot switches") {
+            AutopilotSettingsView()
         }
 
         SettingsCard("Cloud AI") {
@@ -389,7 +389,7 @@ struct SettingsView: View {
             YouTubeCompilerSettings()
         }
 
-        DisclosureGroup("Optional modules (Commitment, Recall, Stat 110)", isExpanded: $showOptionalModules) {
+        DisclosureGroup("Optional modules (Commitment, Morning review, Claude key)", isExpanded: $showOptionalModules) {
             VStack(alignment: .leading, spacing: 14) {
                 SettingsCard("Commitment") {
                     ToggleRow(label: "Daily commitment prompt", isOn: $settings.commitmentEnabled)
@@ -406,11 +406,7 @@ struct SettingsView: View {
                     }
                 }
 
-                SettingsCard("Recall") {
-                    ToggleRow(label: "Recall prompt after focus", isOn: $settings.recallAfterSession)
-                    if settings.recallAfterSession {
-                        IntRow(label: "For blocks of at least", value: $settings.recallMinMinutes, range: 5...120, suffix: "min")
-                    }
+                SettingsCard("Morning review & Claude failover") {
                     ToggleRow(label: "Morning review of yesterday", isOn: $settings.morningRecall)
                     if settings.morningRecall {
                         HStack(spacing: 6) {
@@ -422,9 +418,8 @@ struct SettingsView: View {
                                 .frame(width: 120)
                         }
                     }
-                    IntRow(label: "Max reviews per day", value: $settings.recallDailyCap, range: 3...60)
                     HStack(spacing: 6) {
-                        SecureField(claudeKeySet ? "Claude API key saved" : "Claude API key (optional)", text: $claudeKey)
+                        SecureField(claudeKeySet ? "Claude API key saved" : "Claude API key (optional failover)", text: $claudeKey)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 11))
                         Button(claudeKey.isEmpty && claudeKeySet ? "Remove" : "Save") {
@@ -435,14 +430,10 @@ struct SettingsView: View {
                         .controlSize(.small)
                         .disabled(claudeKey.isEmpty && !claudeKeySet)
                     }
-                    Text("Used for Recall coaching and optional Insights writing. Stored in Keychain.")
+                    Text("Optional Anthropic failover for Strategist, Insights, and YouTube filter compilation. Stored in Keychain.")
                         .font(.system(size: 11))
                         .foregroundStyle(Color.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
-                }
-
-                SettingsCard("Stat 110 practice") {
-                    PracticeNewCapRow()
                 }
             }
             .padding(.top, 8)
@@ -922,31 +913,6 @@ private struct ToggleRow: View {
     }
 }
 
-/// Daily-new-problem cap stepper for Practice Mode. Persisted via the
-/// same @AppStorage key the idle screen reads (`practice.dailyNewCap`).
-private struct PracticeNewCapRow: View {
-    @AppStorage("practice.dailyNewCap") private var cap: Int = 5
-
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("New problems per day").font(.system(size: 12, weight: .medium))
-                Text("Cap on fresh familiarizations. Reviews don't count toward this.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color.secondaryText)
-            }
-            Spacer()
-            Stepper(value: $cap, in: 1...20) {
-                Text("\(cap)")
-                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                    .frame(width: 24, alignment: .trailing)
-            }
-            .controlSize(.small)
-            .labelsHidden()
-        }
-    }
-}
-
 /// Order sets the ⌃⌥⌘ category hotkeys (U I O P M , . / …); Life categories are tracked but don't count toward the goal.
 private struct CategoriesEditor: View {
     @ObservedObject var settings: AppSettings
@@ -1302,85 +1268,19 @@ struct AIChatSettingsRows: View {
     }
 }
 
-/// Settings → Tracking: surgical native-app comms gate + recent Autopilot switches with Undo.
-struct CommsGateAndAutopilotSettings: View {
-    @ObservedObject private var gate = CommsGateManager.shared
+/// Settings → Tracking: recent Autopilot switches with 1-click Undo.
+struct AutopilotSettingsView: View {
     @ObservedObject private var autopilot = AutopilotToast.shared
 
-    private let appChoices: [(bundle: String, name: String)] = [
-        ("com.apple.MobileSMS", "Messages"),
-        ("com.apple.mail", "Mail"),
-        ("com.hnc.Discord", "Discord"),
-        ("com.tinyspeck.slackmacgap", "Slack"),
-        ("net.whatsapp.WhatsApp", "WhatsApp"),
-    ]
-
     var body: some View {
-        ToggleRow(label: "Comms gate during focus blocks", isOn: $gate.config.enabled)
-        if gate.config.enabled {
-            HStack(spacing: 6) {
-                Text("Gated apps")
-                    .font(.system(size: 12, weight: .medium))
-                Spacer()
-                ForEach(appChoices, id: \.bundle) { app in
-                    let on = gate.config.gatedBundles.contains(app.bundle)
-                    Button {
-                        gate.toggleGatedBundle(app.bundle)
-                    } label: {
-                        Text(app.name)
-                            .font(.system(size: 11, weight: on ? .semibold : .regular))
-                            .foregroundStyle(on ? Color.accentColor : Color.secondaryText)
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(Capsule().fill(on ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05)))
-                    }
-                    .buttonStyle(.plainHit)
-                }
-            }
-
-            HStack {
-                Text("Quick check window")
-                    .font(.system(size: 12, weight: .medium))
-                Spacer()
-                Picker("", selection: $gate.config.peepSeconds) {
-                    Text("1 min").tag(60)
-                    Text("2 min").tag(120)
-                    Text("5 min").tag(300)
-                }
-                .labelsHidden().controlSize(.small).fixedSize()
-            }
-
-            HStack {
-                Text("Scheduled comms window")
-                    .font(.system(size: 12, weight: .medium))
-                Spacer()
-                Picker("", selection: $gate.config.scheduledIntervalMinutes) {
-                    Text("Off").tag(0)
-                    Text("Every 45 min").tag(45)
-                    Text("Every 60 min").tag(60)
-                }
-                .labelsHidden().controlSize(.small).fixedSize()
-            }
-
-            let summary = gate.weekSummary
-            if summary.deflected + summary.peeps + summary.snoozed > 0 {
-                Text("Last 7 days: \(Int((summary.deflectionRate * 100).rounded()))% deflected (\(summary.deflected) returned right away · \(summary.peeps) quick checks · \(summary.snoozed) snoozed).")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("When you alt-tab to Messages mid-focus, a calm corner card lets you bounce straight back or take a timed 2-minute check.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-
-        if !autopilot.recentSwitches.isEmpty {
-            Divider()
+        if autopilot.recentSwitches.isEmpty {
+            Text("Autonomous screen switches show a calm pill with Undo and 1-click Wrong? correction, and appear here for rollback.")
+                .font(.system(size: 11))
+                .foregroundStyle(Color.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Recent autopilot switches")
-                    .font(.system(size: 11.5, weight: .semibold))
-                ForEach(autopilot.recentSwitches.prefix(5)) { sw in
+                ForEach(autopilot.recentSwitches.prefix(6)) { sw in
                     HStack(spacing: 8) {
                         Circle().fill(categoryColor(sw.to)).frame(width: 7, height: 7)
                         Text("\(sw.from ?? "Idle") → \(sw.to)")

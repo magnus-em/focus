@@ -1407,6 +1407,7 @@ final class ScreenWatcher: ObservableObject {
         } else {
             try? data.write(to: correctionsURL)
         }
+        shared.localClassifierCache = nil
     }
 
     nonisolated static func corrections(from: Date, to: Date) -> [ReadingAccuracy.Correction] {
@@ -1471,6 +1472,16 @@ final class ScreenWatcher: ObservableObject {
             for sp in spans where sp.end > chk.start && sp.start < chk.end && !Self.isGeneric(title: sp.title, app: sp.app) {
                 examples.append(.init(app: sp.app, bundle: sp.bundleID, title: sp.title, category: cat, weight: 2.0, at: chk.at))
             }
+        }
+        // 4. Weak-supervision teacher-student distillation from repeated cloud consensus (weight 0.65 << user 2.2-2.8)
+        let distURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Focus/screen-cloud-disagreements.jsonl")
+        if let raw = try? String(contentsOf: distURL, encoding: .utf8) {
+            let lines = raw.split(separator: "\n").suffix(400).map(String.init)
+            let cloudSince = now.addingTimeInterval(-30 * 86400)
+            examples.append(contentsOf: LocalScreenClassifier.distilledExamples(
+                fromDisagreementLines: lines, since: cloudSince, now: now, minConsensus: 2, teacherWeight: 0.65
+            ))
         }
         let clf = LocalScreenClassifier(examples: examples)
         localClassifierCache = (now, clf)
@@ -2474,7 +2485,34 @@ final class ScreenCoach {
         AutopilotToast.shared.show(
             from: from, to: run.category,
             reason: why,
-            detail: "Since \(clock) · \(why)"
+            detail: "Since \(clock) · \(why)",
+            categories: settings.tags,
+            onCorrect: { [weak self] picked in
+                guard let self else { return }
+                answered = true
+                PromptLog.answer(logID, "corrected to \(picked)")
+                self.timer.relabelRunning(picked)
+                if let r = FocusStreakStore.shared.reading, !r.bundle.isEmpty {
+                    let windows = ScreenWatcher.shared.teach(
+                        bundle: r.bundle, app: r.app, title: r.title,
+                        readAs: (run.category, r.course), wholeBlock: true, since: run.start,
+                        category: picked, course: nil
+                    )
+                    ScreenWatcher.learn(run.keys, as: picked)
+                    FocusStreakStore.shared.corrected(category: picked, course: nil)
+                    ScreenWatcher.logCorrection(.init(
+                        at: Date(), app: r.app, bundle: r.bundle, title: r.title,
+                        windows: windows.union(run.keys).sorted(), since: run.start,
+                        wasCategory: run.category, wasCourse: r.course, wasSource: "autopilot",
+                        toCategory: picked, toCourse: nil, block: run.category, renamedTo: picked,
+                        via: "autopilot toast"
+                    ))
+                } else {
+                    ScreenWatcher.learn(run.keys, as: picked)
+                }
+                Self.bump(Self.declinedKey)
+                self.snoozed[run.category] = Date().addingTimeInterval(20 * 60)
+            }
         ) { [weak self] in
             guard let self else { return }
             answered = true

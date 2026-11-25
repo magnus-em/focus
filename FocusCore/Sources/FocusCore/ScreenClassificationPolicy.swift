@@ -110,6 +110,12 @@ public enum ScreenClassificationPolicy {
                   showsJobApplication(title: i.title, text: i.category == "Admin" ? i.text : "") else { return nil }
             return Decision(category: "Recruiting", reason: "A job or internship application", uncertain: false)
         },
+        Rule(id: "model-interview-mail", stage: .modelGuard) { i in
+            guard i.source == .model, i.category == nil || i.category == "Admin" || i.category == "SWE",
+                  isMailThread(app: i.app, title: i.title),
+                  showsInterviewInvite(title: i.title, text: i.text) else { return nil }
+            return Decision(category: "Recruiting", reason: "An interview or OA email", uncertain: false)
+        },
         Rule(id: "model-no-task-apps", stage: .modelGuard) { i in
             guard i.source == .model else { return nil }
             let app = normalized(i.app)
@@ -173,6 +179,11 @@ public enum ScreenClassificationPolicy {
             (i.category == FocusCategories.leetCode && i.source == .model && isAssistantApp(i.app) && !showsCodingProblem(title: i.title, text: i.text))
                 ? Decision(category: nil, reason: "LeetCode in a chat needs a coding problem, algorithm or data structure on screen", uncertain: true) : nil
         },
+        Rule(id: "leetcode-browser-evidence", stage: .categoryEvidence) { i in
+            (i.category == FocusCategories.leetCode && i.source == .model && browsers.contains(normalized(i.app))
+             && !isLeetCodePractice(title: i.title) && !isCodingPractice(title: i.title) && !showsCodingProblem(title: i.title, text: i.text))
+                ? Decision(category: nil, reason: "LeetCode in a browser needs a coding problem, algorithm or practice site on screen", uncertain: true) : nil
+        },
         Rule(id: "reading-search-or-evidence", stage: .categoryEvidence) { i in
             guard i.category == "Reading" else { return nil }
             if isSearchResults(title: i.title) {
@@ -214,8 +225,8 @@ public enum ScreenClassificationPolicy {
     private static func isEmptyAssistantScreen(app: String, title: String, text: String) -> Bool {
         let app = normalized(app)
         let title = normalized(title).components(separatedBy: " (").first ?? ""
-        let assistant = ["chatgpt", "claude", "codex"].contains { app.contains($0) }
-        let generic = ["", app, "chatgpt", "claude", "codex", "new chat", "new conversation", "untitled", "chat"].contains(title)
+        let assistant = ["chatgpt", "claude", "codex", "gemini", "antigravity"].contains { app.contains($0) }
+        let generic = ["", app, "chatgpt", "claude", "codex", "gemini", "antigravity", "new chat", "new conversation", "untitled", "chat"].contains(title)
         guard assistant && generic else { return false }
         var content = normalized(String(text.prefix(2400)))
         // 10/23: ChatGPT's home ("What should we work on?") lists its own suggestions
@@ -225,7 +236,7 @@ public enum ScreenClassificationPolicy {
         if home.contains(where: content.contains) { return true }
         let boilerplate = ["what should we work on", "how can i help you", "how can i help", "ask anything",
                            "type a message", "send a message", "new chat", "start a new conversation", "new conversation", "start a conversation",
-                           "search chats", "temporary chat", "chatgpt", "claude", "codex"]
+                           "search chats", "temporary chat", "chatgpt", "claude", "codex", "gemini", "antigravity"]
         for phrase in boilerplate { content = content.replacingOccurrences(of: phrase, with: " ") }
         let words = content.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
         return words.isEmpty || words.allSatisfy { ["chat", "work", "search", "tools", "message", "send", "today", "hello", "hi"].contains($0) }
@@ -241,12 +252,22 @@ public enum ScreenClassificationPolicy {
                        "focus.app", "focus-project", "magnus-em/focus",
                        "focus logo", "focus icon", "focus-logo", "logo ideas for focus", "logo for focus", "icon for focus"]
         if title == "focus" || markers.contains(where: { title.contains($0) }) { return true }
+        // 11/24: Antigravity/Gemini runs with an empty window title (`""`), so Focus-repo
+        // compound identifiers in OCR text must resolve to Admin even without a title or same-line verb.
+        let unambiguous = ["focuscore", "focuspad", "focus.store", "focus-harness", "focus_briefing", "focus_log_prep_rep",
+                           "screen-cloud-disagreements", "prompt-log.jsonl", "focus-app admin", "magnus-em/focus",
+                           "code/focus/", "applications/focus.app"]
+        if unambiguous.contains(where: body.contains) { return true }
         // 11/23: an agent window building Focus ("SessionContinuity.swift", "AwayPanel.swift",
         // "ScreenClassificationPolicy.swift" in its summary) was SWE and switched LeetCode → SWE.
         let identifiers = ["screenwatcher", "screenclassificationpolicy", "screencoach", "screenlabeler", "timermanager",
                            "sessionstore", "livetimercore", "dashboardview", "awaypanel", "focusstreak", "sessioncontinuity",
                            "focusactivitytracker", "livebriefing", "prepplanner", "prepstore", "promptlog", "daystory",
-                           "prepnoteparser", "prepjournallogsheet", "autopilottoast"]
+                           "prepnoteparser", "prepjournallogsheet", "autopilottoast", "prepview", "preptargets",
+                           "prepcatalog", "prepcore", "localscreenclassifier", "cloudsyncmonitor", "recruitingpipeline",
+                           "recruitingview", "strategiststore", "wakeupcardpanel", "settingsview", "daycalendarview",
+                           "timerview", "readingcorrection", "focus-coach", "leetcode tracker", "install_ios.sh",
+                           "deploy.sh", "sync.log", "screen-evidence"]
         if identifiers.filter(body.contains).count >= 2 { return true }
         let development = ["improve", "build", "implement", "redesign", "refactor", "debug", "develop", "review the codebase",
                            "install", "settings", "configure", "roadmap", "category", "work on", "working on",
@@ -298,6 +319,21 @@ public enum ScreenClassificationPolicy {
                          "upload resume", "uploading resume", "upload your resume", "cover letter", "apply now",
                          "submit application", "applied to", "recruiter", "careers page"]
         return bodyMarks.filter(body.contains).count >= 2
+    }
+
+    public static func showsInterviewInvite(title: String, text: String) -> Bool {
+        let title = normalized(String(title.prefix(240)))
+        guard !title.hasPrefix("inbox") else { return false }
+        let page = title + "\n" + normalized(String(text.prefix(2400)))
+        let strong = ["would like to zoom with you", "interview invitation", "coding interview",
+                      "behavioral interview", "technical interview", "final round interview",
+                      "onsite interview", "schedule your interview", "scheduling your next interview",
+                      "invite you to interview", "moving forward to the next round", "online assessment"]
+        if strong.contains(where: page.contains) { return true }
+        let marks = ["interview", "recruiting team", "hiring team", "technical screen", "phone screen",
+                     "final round", "superday", "onsite", "next steps", "availability", "modernloop",
+                     "goodtime", "codesignal", "hackerrank", "zoom", "recruiter"]
+        return marks.filter(page.contains).count >= 3
     }
 
     public static func showsInterviewScheduling(title: String, text: String) -> Bool {
@@ -360,6 +396,8 @@ public enum ScreenClassificationPolicy {
         let title = normalized(String(title.prefix(240)))
         return ["mail", "outlook"].contains(normalized(app))
             || ["- gmail", "university mail", "- outlook", "- mail"].contains(where: title.hasSuffix)
+            || title.contains("yale.edu - yale university")
+            || title.contains("gmail.com - gmail")
     }
 
     private static func isLanguageCourse(title: String) -> Bool {
@@ -432,7 +470,7 @@ public enum ScreenClassificationPolicy {
     public static func isGenericAssistantWindow(app: String, title: String) -> Bool {
         let app = normalized(app), title = normalized(title).trimmingCharacters(in: .whitespaces)
         if isAssistantApp(app) {
-            return ["", app, "chatgpt", "claude", "codex", "new chat", "new conversation", "untitled"].contains(title)
+            return ["", app, "chatgpt", "claude", "codex", "gemini", "antigravity", "new chat", "new conversation", "untitled"].contains(title)
         }
         guard browsers.contains(app) else { return false }
         return title.range(of: #"^(?:(?:new (?:chat|session|conversation)|settings|untitled)\s*[-|–—]\s*)?(?:claude|chatgpt|gemini|google gemini|perplexity)$"#,
@@ -441,7 +479,7 @@ public enum ScreenClassificationPolicy {
 
     public static func isAssistantApp(_ app: String) -> Bool {
         let app = normalized(app)
-        return ["chatgpt", "claude", "codex"].contains { app.contains($0) }
+        return ["chatgpt", "claude", "codex", "gemini", "antigravity"].contains { app.contains($0) }
     }
 
     /// A coding-interview problem in an editor or assistant chat: the usual algorithm marks,

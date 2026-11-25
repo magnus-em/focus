@@ -32,6 +32,9 @@ public final class TimerStateSync: ObservableObject, @unchecked Sendable {
     private var remoteChangeObserver: NSObjectProtocol?
     private var dedupWorkItem: DispatchWorkItem?
     private var fingerprint: (count: Int, latest: Date?) = (0, nil)
+    private let cacheLock = NSLock()
+    private var cachedStates: [LiveState]?
+    private let publishQueue = DispatchQueue(label: "com.magnus.focus.timer-state-sync", qos: .utility)
 
     /// Rows older than this go, but the newest few always stay.
     static let keep: TimeInterval = 48 * 3600
@@ -42,7 +45,8 @@ public final class TimerStateSync: ObservableObject, @unchecked Sendable {
         self.deviceID = Self.persistedDeviceID()
         SyncLog.truncateIfLarge()
         TimerCommand.markSeenIfFirstRun()
-        SyncLog.event("syncInit", ["deviceID": String(deviceID.prefix(8)), "states": allStates().count])
+        let initial = reloadStatesFromStore()
+        SyncLog.event("syncInit", ["deviceID": String(deviceID.prefix(8)), "states": initial.count])
 
         remoteChangeObserver = NotificationCenter.default.addObserver(
             forName: .NSPersistentStoreRemoteChange,
@@ -85,14 +89,68 @@ public final class TimerStateSync: ObservableObject, @unchecked Sendable {
         checkForCommands()
     }
 
-    /// Every stored state, as `LiveState`s.
+    /// Every stored state, as `LiveState`s (served from an in-memory cache so
+    /// timer switches never stall `@MainActor` on SQLite fetches).
     public func allStates() -> [LiveState] {
-        let ctx = ModelContext(container)
-        return ((try? ctx.fetch(FetchDescriptor<StoredTimerState>())) ?? []).map(Self.state)
+        cacheLock.lock()
+        let hit = cachedStates
+        cacheLock.unlock()
+        if let hit { return hit }
+        return reloadStatesFromStore()
     }
 
-    /// Store a state for the other devices. Never edits an existing row.
+    @discardableResult
+    private func reloadStatesFromStore() -> [LiveState] {
+        let ctx = ModelContext(container)
+        let loaded = ((try? ctx.fetch(FetchDescriptor<StoredTimerState>())) ?? []).map(Self.state)
+        cacheLock.lock()
+        cachedStates = loaded
+        cacheLock.unlock()
+        return loaded
+    }
+
+    private func appendToCache(_ s: LiveState) {
+        cacheLock.lock()
+        var list = cachedStates ?? []
+        list.append(s)
+        if list.count > 64 { list.removeFirst(list.count - 64) }
+        cachedStates = list
+        cacheLock.unlock()
+    }
+
+    /// Optimistic write-behind publish for interactive `@MainActor` timer actions:
+    /// updates the in-memory state cache immediately and commits to SwiftData on a
+    /// serial background queue so switches never hitch the UI thread.
+    public func publishAsync(_ s: LiveState) {
+        appendToCache(s)
+        let container = self.container
+        let deviceID = self.deviceID
+        publishQueue.async { [weak self] in
+            let ctx = ModelContext(container)
+            let rows = (try? ctx.fetch(FetchDescriptor<StoredTimerState>())) ?? []
+            let row = StoredTimerState()
+            row.id = UUID()
+            Self.fill(row, from: s, version: (rows.map(\.version).max() ?? 0) + 1, sender: deviceID)
+            ctx.insert(row)
+            let cutoff = s.sentAt.addingTimeInterval(-Self.keep)
+            let old = rows.sorted { $0.updatedAt > $1.updatedAt }.dropFirst(Self.keepAtLeast).filter { $0.updatedAt < cutoff }
+            for r in old { ctx.delete(r) }
+            try? ctx.save()
+            let nextCount = rows.count + 1 - old.count
+            let nextUpdated = row.updatedAt
+            var event = Self.describe(s)
+            event["pruned"] = old.count
+            SyncLog.event("statePublish", event)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.fingerprint = (nextCount, max(self.fingerprint.latest ?? .distantPast, nextUpdated))
+            }
+        }
+    }
+
+    /// Store a state for the other devices synchronously. Never edits an existing row.
     public func publish(_ s: LiveState) {
+        appendToCache(s)
         let ctx = ModelContext(container)
         let rows = (try? ctx.fetch(FetchDescriptor<StoredTimerState>())) ?? []
         let row = StoredTimerState()
@@ -122,7 +180,7 @@ public final class TimerStateSync: ObservableObject, @unchecked Sendable {
         let newest = (try? ctx.fetch(latest))?.first?.updatedAt
         guard force || count != fingerprint.count || newest != fingerprint.latest else { return }
         fingerprint = (count, newest)
-        onStatesChanged?(allStates())
+        onStatesChanged?(reloadStatesFromStore())
     }
 
     private func checkForCommands() {
@@ -242,10 +300,18 @@ public enum RemoteStop {
 /// The timer's state on this device, kept across relaunches.
 public enum LiveCheckpoint {
     static let key = "focusCore.liveTimer.v1"
+    private static let ioQueue = DispatchQueue(label: "com.magnus.focus.live-checkpoint", qos: .utility)
 
     public static func save(_ core: LiveTimerCore) {
         guard let data = try? JSONEncoder().encode(core) else { return }
         UserDefaults.standard.set(data, forKey: key)
+    }
+
+    public static func saveAsync(_ core: LiveTimerCore) {
+        ioQueue.async {
+            guard let data = try? JSONEncoder().encode(core) else { return }
+            UserDefaults.standard.set(data, forKey: key)
+        }
     }
 
     public static func load() -> LiveTimerCore? {

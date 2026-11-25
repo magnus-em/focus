@@ -67,15 +67,10 @@ struct FocusApp: App {
     @StateObject private var dayStore: DayStore
     @StateObject private var dashboardController: DashboardWindowController
     @StateObject private var onboardingController: OnboardingWindowController
-    @StateObject private var practiceStore: PracticeStore
-    @StateObject private var masteryStore: MasteryStore
-    @StateObject private var answerOverridesStore: AnswerOverridesStore
-    @StateObject private var practiceController: PracticeWindowController
     @StateObject private var zetamacStore: ZetamacStore
     @StateObject private var zetamacController: ZetamacWindowController
     @StateObject private var prepStore: PrepStore
     @StateObject private var recallStore: RecallStore
-    @StateObject private var recallController: RecallWindowController
 
     init() {
         // Must observe before focusContainer (lazy) starts mirroring, or the setup event is missed.
@@ -101,11 +96,7 @@ struct FocusApp: App {
         timer.stateSync = stateSync
         timer.localBroadcast = LocalTimerBroadcast(deviceID: stateSync.deviceID)
 
-        // Construct stores that other stores depend on FIRST so we can
-        // share one instance (rather than two HomeworkStores with separate
-        // ModelContexts diverging on @Published caches).
         let homework = HomeworkStore(container: focusContainer)
-        let mastery = MasteryStore(container: focusContainer)
 
         _sessionStore        = StateObject(wrappedValue: store)
         _settings            = StateObject(wrappedValue: appSettings)
@@ -119,14 +110,6 @@ struct FocusApp: App {
         let dashboard = DashboardWindowController()
         _dayStore            = StateObject(wrappedValue: days)
         _dashboardController = StateObject(wrappedValue: dashboard)
-        let practice = PracticeStore(container: focusContainer, homeworkStore: homework)
-        practice.attach(masteryStore: mastery)
-        _practiceStore       = StateObject(wrappedValue: practice)
-        _masteryStore        = StateObject(wrappedValue: mastery)
-        let answerOverrides = AnswerOverridesStore()
-        _answerOverridesStore = StateObject(wrappedValue: answerOverrides)
-        let practiceCtrl = PracticeWindowController()
-        _practiceController  = StateObject(wrappedValue: practiceCtrl)
         let zetamac = ZetamacStore()
         _zetamacStore        = StateObject(wrappedValue: zetamac)
         let zetamacCtrl = ZetamacWindowController()
@@ -137,16 +120,7 @@ struct FocusApp: App {
         prep.timer = timer
         _prepStore           = StateObject(wrappedValue: prep)
         let recall = RecallStore(container: focusContainer)
-        let recallCtrl = RecallWindowController()
         _recallStore         = StateObject(wrappedValue: recall)
-        _recallController    = StateObject(wrappedValue: recallCtrl)
-        timer.onFocusSegmentSaved = { session in
-            guard appSettings.recallAfterSession, session.isFocus,
-                  session.durationMinutes >= Double(appSettings.recallMinMinutes) else { return }
-            DispatchQueue.main.async {
-                RecallPanel.shared.show(session: session, store: recall, settings: appSettings)
-            }
-        }
 
         SiteBlocker.cleanupIfNeeded()
 
@@ -168,11 +142,6 @@ struct FocusApp: App {
                 recallStore: recall,
                 section: section,
                 openZetamac: { zetamacCtrl.open(store: zetamac) },
-                openPractice: {
-                    practiceCtrl.open(store: practice, homeworkStore: homework,
-                                      masteryStore: mastery, answerOverridesStore: answerOverrides)
-                },
-                openRecall: { recallCtrl.open(store: recall, settings: appSettings, sessionStore: store) },
                 openReview: {
                     EveningReviewWindowController.shared.open(store: store, days: days, settings: appSettings, timer: timer, recall: recall)
                 },
@@ -231,22 +200,16 @@ struct FocusApp: App {
                 if !appSettings.hasCompletedOnboarding {
                     onboarding.open(settings: appSettings)
                 }
-                // Restore windows that were open at the previous quit. The
-                // active-problem snapshot (PracticeStore) and last-results
-                // history (ZetamacStore) are already rehydrated from disk;
-                // this just brings their windows back so the user lands
-                // where they left off rather than having to navigate from
-                // the popover every relaunch.
-                if PracticeWindowController.wasOpenAtQuit {
-                    practiceCtrl.open(store: practice,
-                                      homeworkStore: homework,
-                                      masteryStore: mastery,
-                                      answerOverridesStore: answerOverrides)
-                }
                 if ZetamacWindowController.wasOpenAtQuit {
                     zetamacCtrl.open(store: zetamac)
                 }
+                // Quietly auto-compile personal YouTube taste filter from feed-log.jsonl in the background.
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                await YouTubeFilterCompiler.shared.autoCompileIfNeeded()
             }
+        }
+        Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { _ in
+            Task { @MainActor in await YouTubeFilterCompiler.shared.autoCompileIfNeeded() }
         }
 
         QuickSwitch.shared = QuickSwitch(timer: timer, settings: appSettings, days: days)
@@ -282,50 +245,6 @@ struct FocusApp: App {
         StrategistStore.shared.openZetamac = { zetamacCtrl.open(store: zetamac) }
         StrategistStore.shared.start(sessionStore: store, settings: appSettings, timerManager: timer, prepStore: prep)
         AgentHarnessBridge.shared.start(sessionStore: store, settings: appSettings, timerManager: timer, prepStore: prep)
-        CoachChatStore.shared.categoriesProvider = { [weak appSettings] in
-            appSettings?.tags ?? ["Math", "SWE", "LeetCode", "AI", "HW", "Quant", "Recruiting", "Reading", "Class", "Admin", "Leisure"]
-        }
-        CoachChatStore.shared.todayLogProvider = { [weak store, weak timer] in
-            let todayStart = Calendar.current.startOfDay(for: Date())
-            var out: [(start: Date, end: Date, label: String)] = (store?.sessions ?? []).compactMap { s in
-                let end = s.startTime.addingTimeInterval(s.durationMinutes * 60)
-                guard end > todayStart else { return nil }
-                return (max(s.startTime, todayStart), end, s.type == .work ? (s.label ?? "Focus") : "Break")
-            }
-            if let timer, timer.isActive, let start = timer.sessionStartTime {
-                out.append((max(start, todayStart), Date(), timer.isOnBreak ? "Break" : timer.currentLabel))
-            }
-            return out.sorted { $0.start < $1.start }
-        }
-        CoachChatStore.shared.applyLogFix = { [weak store, weak timer] blocks in
-            guard let store else { return [] }
-            let runningStart = timer?.isActive == true ? timer?.sessionStartTime : nil
-            let now = Date()
-            var undos: [SessionStore.ReviewUndo] = []
-            for b in blocks {
-                let saved: String? = b.category
-                if let rs = runningStart, b.end > rs {
-                    if rs.timeIntervalSince(b.start) >= 60,
-                       let u = store.paintForReview(start: b.start, end: rs, label: saved) { undos.append(u) }
-                    if b.end >= now.addingTimeInterval(-60) {
-                        if let label = saved {
-                            timer?.switchTo(label, at: max(b.start, rs))
-                        } else {
-                            timer?.startManualBreak(minutes: 0, at: max(b.start, rs))
-                        }
-                    } else {
-                        timer?.carveOut(from: max(b.start, rs), to: b.end, as: saved)
-                    }
-                } else if let u = store.paintForReview(start: b.start, end: b.end, label: saved) {
-                    undos.append(u)
-                }
-            }
-            return undos
-        }
-        CoachChatStore.shared.undoLogFix = { [weak store] undos in
-            guard let store else { return }
-            for u in undos.reversed() { _ = store.undoReview(u) }
-        }
         QuickSwitch.shared?.openGallery = { name, dark in
             // "dashboard-calendar@2026-11-04~day-calendar": that day, in that layout, scrolled to that section.
             let scrollParts = name.split(separator: "~", maxSplits: 1).map(String.init)
@@ -428,19 +347,16 @@ struct FocusApp: App {
                     PopoverContent(
                         timerManager: timer, sessionStore: store, settings: appSettings, problemStore: problems,
                         homeworkStore: homework, scratchStore: scratch, dayStore: days,
-                        practiceStore: practice, homeworkStoreForPractice: homework, zetamacStore: zetamac,
+                        zetamacStore: zetamac,
                         prepStore: prep, recallStore: recall,
-                        openSection: { _ in }, openOnboarding: {}, openPractice: {}, openZetamac: {},
-                        openRecall: {}, initialTab: tab, initialDetent: detent
+                        openSection: { _ in }, openOnboarding: {}, openZetamac: {},
+                        initialTab: tab, initialDetent: detent
                     ).modelContainer(focusContainer),
                     name: name, dark: dark, size: NSSize(width: 360, height: tab == 0 ? (detent == .large ? 740 : 460) : 640))
             }
         }
         QuickSwitch.shared?.openReview = {
             EveningReviewWindowController.shared.open(store: store, days: days, settings: appSettings, timer: timer, recall: recall)
-        }
-        QuickSwitch.shared?.openRecall = {
-            recallCtrl.open(store: recall, settings: appSettings, sessionStore: store)
         }
         QuickSwitch.shared?.openPrep = { openMain(.prep) }
 
@@ -470,13 +386,6 @@ struct FocusApp: App {
             recallStore: recallStore,
             section: section,
             openZetamac: { zetamacController.open(store: zetamacStore) },
-            openPractice: {
-                practiceController.open(store: practiceStore,
-                                        homeworkStore: homeworkStore,
-                                        masteryStore: masteryStore,
-                                        answerOverridesStore: answerOverridesStore)
-            },
-            openRecall: { recallController.open(store: recallStore, settings: settings, sessionStore: sessionStore) },
             openReview: {
                 EveningReviewWindowController.shared.open(store: sessionStore, days: dayStore, settings: settings, timer: timerManager, recall: recallStore)
             },
@@ -494,21 +403,12 @@ struct FocusApp: App {
                 homeworkStore: homeworkStore,
                 scratchStore: scratchStore,
                 dayStore: dayStore,
-                practiceStore: practiceStore,
-                homeworkStoreForPractice: homeworkStore,
                 zetamacStore: zetamacStore,
                 prepStore: prepStore,
                 recallStore: recallStore,
                 openSection: { section in openMainWindow(section: section) },
                 openOnboarding: { onboardingController.open(settings: settings) },
-                openPractice: {
-                    practiceController.open(store: practiceStore,
-                                            homeworkStore: homeworkStore,
-                                            masteryStore: masteryStore,
-                                            answerOverridesStore: answerOverridesStore)
-                },
-                openZetamac: { zetamacController.open(store: zetamacStore) },
-                openRecall: { recallController.open(store: recallStore, settings: settings, sessionStore: sessionStore) }
+                openZetamac: { zetamacController.open(store: zetamacStore) }
             )
             .modelContainer(focusContainer)
         } label: {
@@ -660,16 +560,12 @@ struct PopoverContent: View {
     @ObservedObject var homeworkStore: HomeworkStore
     @ObservedObject var scratchStore: ScratchStore
     @ObservedObject var dayStore: DayStore
-    @ObservedObject var practiceStore: PracticeStore
-    @ObservedObject var homeworkStoreForPractice: HomeworkStore
     @ObservedObject var zetamacStore: ZetamacStore
     @ObservedObject var prepStore: PrepStore
     @ObservedObject var recallStore: RecallStore
     let openSection: (DashboardDestination?) -> Void
     let openOnboarding: () -> Void
-    let openPractice: () -> Void
     let openZetamac: () -> Void
-    let openRecall: () -> Void
     /// Gallery screenshots open a given page and sheet size.
     var initialTab: Int? = nil
     var initialDetent: TimerView.Detent? = nil
@@ -751,11 +647,6 @@ struct PopoverContent: View {
             }
     }
 
-    private var practiceElapsedShort: String {
-        let s = Int(practiceStore.elapsedSeconds)
-        return String(format: "%02d:%02d", s / 60, s % 60)
-    }
-
     /// MM:SS countdown for the active Math Sprint, surfaced on the
     /// popover button so the user can see at a glance the game is alive
     /// (without reopening the window).
@@ -776,7 +667,6 @@ struct PopoverContent: View {
             .init(title: "Courses", icon: "books.vertical") { openSection(.courses) },
             .init(title: "Recruiting", icon: "briefcase") { openSection(.recruiting) },
             .init(title: "Insights", icon: "chart.line.uptrend.xyaxis") { openSection(.insights) },
-            .init(title: "Ask Focus", icon: "bubble.left.and.text.bubble.right") { openSection(.ask) },
             .init(title: "Reading List", icon: "book", badge: readerInbox > 0 ? "\(readerInbox)" : nil) {
                 openSection(.reader)
             },
@@ -784,10 +674,6 @@ struct PopoverContent: View {
                   badge: zetamacStore.isGameActive ? zetamacLiveTimeShort : (zetamacStore.bestScore > 0 ? "best \(zetamacStore.bestScore)" : nil),
                   divider: true,
                   action: openZetamac),
-            .init(title: "Stat 110 Practice", icon: "scope",
-                  badge: practiceStore.isActive ? practiceElapsedShort : (dueReviewBadge > 0 ? "\(dueReviewBadge) due" : nil),
-                  action: openPractice),
-            .init(title: "Recall", icon: "brain.head.profile", badge: recallDue > 0 ? "\(recallDue) due" : nil, action: openRecall),
             .init(title: "Settings…", icon: "gearshape", divider: true) { openSection(.settings) },
             .init(title: "End Day", icon: "moon") {
                 withAnimation(.spring(response: 0.55, dampingFraction: 0.85)) { dayStore.endDay() }
@@ -800,8 +686,6 @@ struct PopoverContent: View {
         ]
     }
 
-    private var dueReviewBadge: Int { homeworkStoreForPractice.dueForReview.count }
-    private var recallDue: Int { recallStore.dueCount(cap: settings.recallDailyCap) }
     private var readerInbox: Int { ReaderStore.shared.inboxCount }
 
     private var needsYesterdayRecall: Bool {

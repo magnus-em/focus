@@ -1696,3 +1696,61 @@ public struct PrepMobileSummary: Codable, Equatable, Sendable {
         self.upcomingDate = upcomingDate; self.dueCards = dueCards
     }
 }
+
+/// Builds a skill-targeted, zero-spoiler prompt so any Quant, ML, Systems, or SWE card
+/// in Focus can launch straight into the matching `focus-coach` agent interviewer skill
+/// and auto-log back to Focus via `focus_log_prep_rep`.
+public enum PrepAgentPrompt {
+    public struct Built: Equatable, Sendable {
+        public var skill: String
+        public var prompt: String
+    }
+
+    public static func skill(for item: PrepItem) -> String {
+        switch item.track {
+        case .quant:
+            switch item.format {
+            case .mathDerivation, .quantModeling:
+                return "quant-research-math"
+            default:
+                return "jane-street-quant"
+            }
+        case .ml:
+            return "frontier-ml-loop"
+        case .swe:
+            return "cs-systems-grill"
+        }
+    }
+
+    public static func build(item: PrepItem, reps: [PrepRep] = [],
+                             targetNote: String? = nil, followUp: String? = nil) -> Built {
+        let sk = skill(for: item)
+        var lines: [String] = []
+        lines.append("Run a strict zero-spoiler interview grill using the `\(sk)` skill for Focus item `\(item.id)`.")
+        lines.append("Item: \(item.displayTitle) (\(item.track.rawValue) · \(item.format.rawValue) · \(item.topic) · \(item.difficulty.rawValue), target \(item.targetMinutes)m).")
+        let cleanPrompt = item.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanPrompt.isEmpty {
+            lines.append("Prompt:\n\(String(cleanPrompt.prefix(600)))")
+        }
+        if let note = targetNote?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
+            lines.append("Company target context: \(note)")
+        }
+        if let fu = followUp?.trimmingCharacters(in: .whitespacesAndNewlines), !fu.isEmpty {
+            lines.append("Follow-up to test after the base solution: \(fu)")
+        }
+        let recent = reps.filter { $0.itemID == item.id && !$0.unrated }.sorted { $0.date > $1.date }.prefix(3)
+        if !recent.isEmpty {
+            let summary = recent.map { r -> String in
+                var parts = [r.rating.rawValue]
+                if r.mode == .explore { parts.append("deep dive") }
+                if let s = r.seconds { parts.append(PrepClock.format(s)) }
+                if let fm = r.failureMode { parts.append(fm.rawValue) }
+                if !r.approaches.isEmpty { parts.append(r.approaches.joined(separator: ", ")) }
+                return parts.joined(separator: " · ")
+            }.joined(separator: " | ")
+            lines.append("Past reps: \(summary)")
+        }
+        lines.append("Rules: Ask one crisp step at a time, give zero spoilers unless I explicitly ask for a hint, push back on hand-waving/edge cases, and when we finish call `focus_log_prep_rep` for `\(item.id)` with my real rating, hints, failure mode, and takeaway.")
+        return Built(skill: sk, prompt: lines.joined(separator: "\n\n"))
+    }
+}

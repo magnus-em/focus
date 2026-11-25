@@ -131,7 +131,7 @@ final class LiveBriefingStore: ObservableObject {
         defer { refreshingAI = false }
 
         let evidence = await CoachDayWorker.shared.todayEvidence() ?? "(no screen evidence yet)"
-        let prep = CoachChatStore.prepContext() ?? ""
+        let prep = PrepStore.agentContextSummary() ?? ""
         let recruiting = "Recruiting: \(RecruitingStore.shared.stats.appliedThisWeek) applied this week, \(RecruitingStore.shared.stats.interviewing) interviewing."
         let goals = GoalsStore.shared.active.map { g in
             "\(g.title)\(g.avoided ? " [put off]" : ""): \(g.why) (daily min \(Int(g.dailyMinutes ?? 0))m)"

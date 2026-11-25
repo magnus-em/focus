@@ -31,7 +31,6 @@ struct TimerView: View {
     @ObservedObject private var syncMonitor = CloudSyncMonitor.shared
     @ObservedObject private var streak = FocusStreakStore.shared
     @ObservedObject private var autopilot = AutopilotToast.shared
-    @ObservedObject private var commsGate = CommsGateManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isVisible = false
     @State private var savedCategoryTotals: [String: Double] = [:]
@@ -434,22 +433,7 @@ struct TimerView: View {
     @ViewBuilder
     private var autopilotAndPeepBar: some View {
         let now = Date()
-        if let peep = commsGate.activePeep, peep.expiresAt > now {
-            let rem = max(0, Int(peep.expiresAt.timeIntervalSince(now)))
-            HStack(spacing: 8) {
-                Image(systemName: "hand.raised.fill").font(.system(size: 11)).foregroundStyle(Color.orange)
-                Text("\(peep.appName) check · \(rem / 60):\(String(format: "%02d", rem % 60)) left")
-                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(Color.secondaryText)
-                Spacer()
-                Button("Back") { commsGate.returnToStudy() }
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .buttonStyle(.plainHit)
-            }
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.orange.opacity(0.10)))
-        } else if let recent = autopilot.recentSwitches.first(where: { !$0.undone && now.timeIntervalSince($0.at) < 180 }) {
+        if let recent = autopilot.recentSwitches.first(where: { !$0.undone && now.timeIntervalSince($0.at) < 180 }) {
             HStack(spacing: 8) {
                 Image(systemName: "sparkles").font(.system(size: 11)).foregroundStyle(categoryColor(recent.to))
                 Text("Auto-switched to \(recent.to)")

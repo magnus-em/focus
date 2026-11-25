@@ -22,6 +22,8 @@ class SessionStore: ObservableObject {
     private var remoteRefresh: DispatchWorkItem?
     private var diskCheckedAt = Date.distantPast
     private var autoResolve: DispatchWorkItem?
+    private var deferredPersistWork: DispatchWorkItem?
+    private var pendingAdds: [WorkSession] = []
     /// Last time the log changed here or arrived from another device.
     private var lastChangeAt = Date()
     /// Start of what the timer is running, so a future row is cut there.
@@ -75,6 +77,7 @@ class SessionStore: ObservableObject {
     }
 
     private func refresh() {
+        if !pendingAdds.isEmpty { flushPendingWrites(recompute: false) }
         var descriptor = FetchDescriptor<StoredWorkSession>(
             sortBy: [SortDescriptor(\.startTime)]
         )
@@ -90,12 +93,7 @@ class SessionStore: ObservableObject {
             }
         }
         sessions = stored.map { $0.asValue }
-        let nextOverlaps = TimeIntegrity.overlaps(in: sessions, from: now.addingTimeInterval(-7 * 86400), to: now)
-        let sameOverlaps = nextOverlaps.count == overlaps.count && zip(nextOverlaps, overlaps).allSatisfy {
-            $0.first.id == $1.first.id && $0.second.id == $1.second.id && $0.start == $1.start && $0.end == $1.end
-        }
-        if !sameOverlaps { overlaps = nextOverlaps }
-        if !overlaps.isEmpty { scheduleAutoResolve() }
+        recomputeOverlaps(now: now)
         if now.timeIntervalSince(diskCheckedAt) > 60 {
             diskCheckedAt = now
             DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -111,38 +109,104 @@ class SessionStore: ObservableObject {
         }
     }
 
+    private func recomputeOverlaps(now: Date = Date()) {
+        let nextOverlaps = TimeIntegrity.overlaps(in: sessions, from: now.addingTimeInterval(-7 * 86400), to: now)
+        let sameOverlaps = nextOverlaps.count == overlaps.count && zip(nextOverlaps, overlaps).allSatisfy {
+            $0.first.id == $1.first.id && $0.second.id == $1.second.id && $0.start == $1.start && $0.end == $1.end
+        }
+        if !sameOverlaps { overlaps = nextOverlaps }
+        if !overlaps.isEmpty { scheduleAutoResolve() }
+    }
+
     /// One block logged twice (here and on a peer) keeps the earlier end:
     /// the device that ended it first knew, and a longer copy is one that
     /// missed the switch (10/14: Math 5:22 → 6:24 grew to 10:44 PM when the
     /// longer copy won). SwiftData/CloudKit has no unique constraints, so
     /// this is the only race-safe place.
+    ///
+    /// Optimistically updates in-memory `sessions` immediately (<1 ms) and
+    /// coalesces the SwiftData `save()` + overlap scan onto the next turn so
+    /// interactive timer switches never stall `@MainActor`.
     func addSession(_ session: WorkSession) {
+        let now = Date()
         let start = session.startTime
+        let clampedMinutes = min(session.durationMinutes, max(0, now.timeIntervalSince(start)) / 60)
+        let adjusted = WorkSession(
+            id: session.id, startTime: session.startTime, durationMinutes: clampedMinutes,
+            type: session.type, label: session.label, breakKinds: session.breakKinds
+        )
+
         let lower = start.addingTimeInterval(-3)
         let upper = start.addingTimeInterval(3)
-        let descriptor = FetchDescriptor<StoredWorkSession>(
-            predicate: #Predicate { $0.startTime >= lower && $0.startTime <= upper }
-        )
-        let nearby = (try? context.fetch(descriptor)) ?? []
-        let minutes = min(session.durationMinutes, max(0, Date().timeIntervalSince(start)) / 60)
-        if let dupe = TimeIntegrity.sameBlock(as: session, in: nearby.map(\.asValue)),
-           let row = nearby.first(where: { $0.id == dupe.id }) {
-            if minutes < row.durationMinutes {
-                row.durationMinutes = minutes
-                save()
-                refresh()
+        let nearbyMem = sessions.filter { $0.startTime >= lower && $0.startTime <= upper }
+        if let dupe = TimeIntegrity.sameBlock(as: adjusted, in: nearbyMem),
+           let idx = sessions.firstIndex(where: { $0.id == dupe.id }) {
+            if clampedMinutes < sessions[idx].durationMinutes {
+                let prev = sessions[idx]
+                sessions[idx] = WorkSession(
+                    id: prev.id, startTime: prev.startTime, durationMinutes: clampedMinutes,
+                    type: prev.type, label: prev.label, breakKinds: prev.breakKinds
+                )
+                pendingAdds.append(adjusted)
+                scheduleDeferredPersist()
             }
             return
         }
-        let row = StoredWorkSession(value: session)
-        row.durationMinutes = minutes
-        context.insert(row)
-        save()
-        refresh()
+
+        if let insertAt = sessions.firstIndex(where: { $0.startTime > start }) {
+            sessions.insert(adjusted, at: insertAt)
+        } else {
+            sessions.append(adjusted)
+        }
+        pendingAdds.append(adjusted)
+        scheduleDeferredPersist()
+    }
+
+    private func scheduleDeferredPersist() {
+        deferredPersistWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.flushPendingWrites(recompute: true)
+        }
+        deferredPersistWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
+    }
+
+    /// Synchronously commits any coalesced optimistic `addSession` writes to SwiftData.
+    /// Invoked automatically before destructive/range edits (`clear`, `paint`, `delete`, `refresh`) and on app quit.
+    func flushPendingWrites(recompute: Bool = false) {
+        deferredPersistWork?.cancel()
+        deferredPersistWork = nil
+        guard !pendingAdds.isEmpty else { return }
+        let batch = pendingAdds
+        pendingAdds.removeAll()
+        var dirty = false
+        for session in batch {
+            let start = session.startTime
+            let lower = start.addingTimeInterval(-3)
+            let upper = start.addingTimeInterval(3)
+            let descriptor = FetchDescriptor<StoredWorkSession>(
+                predicate: #Predicate { $0.startTime >= lower && $0.startTime <= upper }
+            )
+            let nearby = (try? context.fetch(descriptor)) ?? []
+            if let dupe = TimeIntegrity.sameBlock(as: session, in: nearby.map(\.asValue)),
+               let row = nearby.first(where: { $0.id == dupe.id }) {
+                if session.durationMinutes < row.durationMinutes {
+                    row.durationMinutes = session.durationMinutes
+                    dirty = true
+                }
+                continue
+            }
+            let row = StoredWorkSession(value: session)
+            context.insert(row)
+            dirty = true
+        }
+        if dirty { save() }
+        if recompute { recomputeOverlaps() }
     }
 
     /// Leave [start, end) untracked: rows there are trimmed or split around it.
     func clear(start: Date, end: Date) {
+        flushPendingWrites(recompute: false)
         save()
         _ = LogEdit.paint(start: start, end: end, label: nil, fill: false, in: context)
         refresh()
@@ -205,6 +269,7 @@ class SessionStore: ObservableObject {
 
     /// Ends one saved block at `end` (after its start, before its current end).
     func setEnd(id: UUID, end: Date) -> Bool {
+        flushPendingWrites(recompute: false)
         guard let m = try? model(id), end > m.startTime,
               end < m.startTime.addingTimeInterval(m.durationMinutes * 60) else { return false }
         m.durationMinutes = end.timeIntervalSince(m.startTime) / 60
@@ -214,6 +279,7 @@ class SessionStore: ObservableObject {
     }
 
     func updateLabel(id: UUID, label: String?) {
+        flushPendingWrites(recompute: false)
         let target = id
         let predicate = #Predicate<StoredWorkSession> { $0.id == target }
         var descriptor = FetchDescriptor<StoredWorkSession>(predicate: predicate)
@@ -226,6 +292,7 @@ class SessionStore: ObservableObject {
     }
 
     func delete(id: UUID) {
+        flushPendingWrites(recompute: false)
         let target = id
         try? context.delete(model: StoredWorkSession.self, where: #Predicate { $0.id == target })
         save()
@@ -233,6 +300,7 @@ class SessionStore: ObservableObject {
     }
 
     func updateBreakKinds(id: UUID, kinds: [BreakKind]) {
+        flushPendingWrites(recompute: false)
         let target = id
         let predicate = #Predicate<StoredWorkSession> { $0.id == target }
         var descriptor = FetchDescriptor<StoredWorkSession>(predicate: predicate)
@@ -247,6 +315,7 @@ class SessionStore: ObservableObject {
     typealias ReviewUndo = LogEdit.Undo
 
     func paintForReview(start: Date, end: Date, label: String?) -> ReviewUndo? {
+        flushPendingWrites(recompute: false)
         let undo = LogEdit.paint(start: start, end: end, label: label, in: context)
         refresh()
         return undo
@@ -254,12 +323,14 @@ class SessionStore: ObservableObject {
 
     /// Leave [start, end) untracked, with an undo.
     func clearForReview(start: Date, end: Date) -> ReviewUndo? {
+        flushPendingWrites(recompute: false)
         let undo = LogEdit.paint(start: start, end: end, label: nil, fill: false, in: context)
         refresh()
         return undo
     }
 
     func undoReview(_ undo: ReviewUndo) -> Bool {
+        flushPendingWrites(recompute: false)
         let done = LogEdit.undo(undo, in: context)
         refresh()
         return done
@@ -268,6 +339,7 @@ class SessionStore: ObservableObject {
     /// Relabel [start, end) as `label` (nil = break): saved sessions are
     /// trimmed or split around it, then the span is filled.
     func paint(start: Date, end: Date, label: String?) {
+        flushPendingWrites(recompute: false)
         guard end.timeIntervalSince(start) >= 60 else { return }
         let earliest = start.addingTimeInterval(-2 * 86400)
         let descriptor = FetchDescriptor<StoredWorkSession>(

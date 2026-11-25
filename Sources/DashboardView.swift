@@ -13,24 +13,22 @@ enum DashboardDestination: String, CaseIterable, Identifiable {
     case prep = "Interview Prep"
     case recruiting = "Recruiting"
     case insights = "Insights"
-    case ask = "Ask Focus"
     case reader = "Reading List"
     case notes = "Notes"
     case settings = "Settings"
 
     static let coreItems: [DashboardDestination] = [.day, .week, .courses, .prep, .recruiting, .insights]
-    static let workspaceItems: [DashboardDestination] = [.ask, .reader, .notes]
+    static let workspaceItems: [DashboardDestination] = [.reader, .notes]
 
     /// Old names still open the page that replaced them.
     init?(name: String) {
         switch name {
-        case "Day", "Today", "Review": self = .day
+        case "Day", "Today", "Review", "Ask", "Ask Focus", "Coach": self = .day
         case "Week", "Trends": self = .week
         case "Courses", "Classes", "Finals": self = .courses
         case "Prep", "Interview Prep": self = .prep
         case "Recruiting", "Jobs", "Pipeline": self = .recruiting
         case "Insights", "Goals": self = .insights
-        case "Ask", "Ask Focus", "Coach": self = .ask
         case "Reader", "Reading List": self = .reader
         case "Notes", "Scratchpad": self = .notes
         case "Settings": self = .settings
@@ -48,7 +46,6 @@ enum DashboardDestination: String, CaseIterable, Identifiable {
         case .prep: "chevron.left.forwardslash.chevron.right"
         case .recruiting: "briefcase"
         case .insights: "chart.line.uptrend.xyaxis"
-        case .ask: "bubble.left.and.text.bubble.right"
         case .reader: "book"
         case .notes: "square.and.pencil"
         case .settings: "gearshape"
@@ -63,10 +60,9 @@ enum DashboardDestination: String, CaseIterable, Identifiable {
         case .prep: "Daily 1–2h interview prep hub across SWE, Quant, and ML"
         case .recruiting: "Recruiting pipeline, targets, OAs, and interviews"
         case .insights: "Goals, distraction-free focus stretches, AI usage, and accuracy"
-        case .ask: "Ask Focus about your days, courses, recruiting, or interview prep"
         case .reader: "Saved articles, arXiv papers, PDFs, and highlights"
         case .notes: "Quick distraction dump and scratchpad"
-        case .settings: "Timer, tracking, comms gate, YouTube filter, and iCloud sync"
+        case .settings: "Timer, tracking, YouTube filter, and iCloud sync"
         }
     }
 }
@@ -92,8 +88,6 @@ class DashboardWindowController: NSObject, ObservableObject, NSWindowDelegate {
               recallStore: RecallStore? = nil,
               section: DashboardDestination? = nil,
               openZetamac: @escaping () -> Void = {},
-              openPractice: @escaping () -> Void = {},
-              openRecall: @escaping () -> Void = {},
               openReview: @escaping () -> Void = {},
               openOnboarding: (() -> Void)? = nil) {
         if let section { navigation.destination = section }
@@ -111,7 +105,7 @@ class DashboardWindowController: NSObject, ObservableObject, NSWindowDelegate {
             browserStore: browserStore, prepStore: prepStore, scratchStore: scratchStore,
             recallStore: recallStore,
             navigation: navigation,
-            openZetamac: openZetamac, openPractice: openPractice, openRecall: openRecall,
+            openZetamac: openZetamac,
             openReview: openReview, openOnboarding: openOnboarding
         )
         .modelContainer(container)
@@ -304,8 +298,6 @@ struct DashboardView: View {
     @ObservedObject private var courseHub = CourseHubStore.shared
     @ObservedObject private var recruiting = RecruitingStore.shared
     let openZetamac: () -> Void
-    let openPractice: () -> Void
-    let openRecall: () -> Void
     let openReview: () -> Void
     let openOnboarding: (() -> Void)?
 
@@ -334,8 +326,6 @@ struct DashboardView: View {
          recallStore: RecallStore? = nil,
          navigation: DashboardNavigation? = nil,
          openZetamac: @escaping () -> Void = {},
-         openPractice: @escaping () -> Void = {},
-         openRecall: @escaping () -> Void = {},
          openReview: @escaping () -> Void = {},
          openOnboarding: (() -> Void)? = nil,
          initialDestination: String = "Today", initialDay: Date? = nil, initialLayout: String? = nil,
@@ -352,8 +342,6 @@ struct DashboardView: View {
         self.scratchStore = scratchStore
         self.recallStore = recallStore
         self.openZetamac = openZetamac
-        self.openPractice = openPractice
-        self.openRecall = openRecall
         self.openReview = openReview
         self.openOnboarding = openOnboarding
         let nav = navigation ?? DashboardNavigation(destination: DashboardDestination(name: initialDestination) ?? .day)
@@ -650,8 +638,6 @@ struct DashboardView: View {
                 HStack(spacing: 6) {
                     Menu {
                         Button { openZetamac() } label: { Label("Math Sprint", systemImage: "plus.forwardslash.minus") }
-                        Button { openPractice() } label: { Label("Stat 110 Practice", systemImage: "scope") }
-                        Button { openRecall() } label: { Label("Recall", systemImage: "brain.head.profile") }
                         Divider()
                         Button { openReview() } label: { Label("End of Day Review", systemImage: "moon") }
                     } label: {
@@ -695,8 +681,17 @@ struct DashboardView: View {
     }
 
     private func openAskPrompt(_ prompt: String, context: String?) {
-        CoachChatStore.shared.openWithPrompt(prompt, context: context)
-        destination = .ask
+        var text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let ctx = context?.trimmingCharacters(in: .whitespacesAndNewlines), !ctx.isEmpty {
+            text += "\n\nContext:\n\(ctx)"
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        AutopilotToast.shared.showNotice(
+            title: "Copied prompt for Agent",
+            detail: "Paste into Antigravity or Claude (connected via focus-coach MCP)",
+            accent: accent
+        )
     }
 
     private func sidebarBadge(for item: DashboardDestination) -> (text: String, color: Color)? {
@@ -817,9 +812,6 @@ struct DashboardView: View {
                         .padding(.horizontal, 32)
                         .padding(.vertical, 24)
                 }
-            case .ask:
-                CoachChatView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .reader:
                 ReaderView(embedded: true, openAsk: openAskPrompt)
                     .onAppear { ReaderStore.shared.fetchMissing() }
@@ -1115,7 +1107,7 @@ struct DashboardView: View {
                 scrollTo: { id in withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) } },
                 selectDay: { selectedDay = $0 },
                 edit: perform,
-                openCoach: { destination = .ask },
+                openCoach: { openAskPrompt("Give me an honest briefing on today's Focus data and what I should work on next using focus_briefing.", context: nil) },
                 prep: prepStore,
                 openPrep: { destination = .prep })
             if isSelectedDayToday { NextBlockSummary(day: selectedDay) }
@@ -1153,7 +1145,7 @@ struct DashboardView: View {
         DayStoryPage(model: dayModel, day: selectedDay, focusMinutes: selectedDayFocusMinutes,
                      goalHours: Double(settings.dailyGoal), commitment: selectedDayCommitmentText,
                      categories: settings.tags + ["Break"], apply: applyFix,
-                     openCoach: { destination = .ask })
+                     openCoach: { openAskPrompt("Give me an honest briefing on today's Focus data and what I should work on next using focus_briefing.", context: nil) })
         if isSelectedDayToday { NextBlockSummary(day: selectedDay) }
         DisclosureGroup(isExpanded: $showTimeline) {
             if showTimeline {

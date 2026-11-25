@@ -181,4 +181,27 @@ final class PrepCoreTests: XCTestCase {
             XCTAssertTrue(item.track.categories.contains(item.topic), "Unknown topic \(item.topic) for \(item.id)")
         }
     }
+
+    func testPrepAgentPromptRoutingAndCloudSyncTransientDetection() {
+        let qMarket = PrepItem(id: "q:mm", track: .quant, format: .probability, title: "Coin Market Making",
+                               topic: "Market Making", difficulty: .medium, targetMinutes: 20, prompt: "Make a market on sum of 3 dice.")
+        let qMath = PrepItem(id: "q:svd", track: .quant, format: .mathDerivation, title: "SVD & Schur Complement",
+                             topic: "Linear Algebra", difficulty: .hard, targetMinutes: 25)
+        let mlItem = PrepItem(id: "ml:rope", track: .ml, format: .mlCoding, title: "RoPE From Scratch",
+                              topic: "Transformers", difficulty: .medium, targetMinutes: 30)
+        let csItem = PrepItem(id: "cs:vm", track: .swe, format: .csFundamentals, title: "Page Tables & TLB",
+                              topic: "CS Fundamentals", difficulty: .medium, targetMinutes: 20)
+
+        let builtQ = PrepAgentPrompt.build(item: qMarket)
+        XCTAssertEqual(builtQ.skill, "jane-street-quant")
+        XCTAssertTrue(builtQ.prompt.contains("focus_log_prep_rep"))
+        XCTAssertEqual(PrepAgentPrompt.skill(for: qMath), "quant-research-math")
+        XCTAssertEqual(PrepAgentPrompt.skill(for: mlItem), "frontier-ml-loop")
+        XCTAssertEqual(PrepAgentPrompt.skill(for: csItem), "cs-systems-grill")
+
+        let cancelled = NSError(domain: NSCocoaErrorDomain, code: 134419, userInfo: [NSLocalizedDescriptionKey: "Request cancelled"])
+        XCTAssertTrue(CloudSyncMonitor.isTransient(cancelled))
+        let hardErr = NSError(domain: "CKErrorDomain", code: 25, userInfo: [NSLocalizedDescriptionKey: "Quota exceeded"])
+        XCTAssertFalse(CloudSyncMonitor.isTransient(hardErr))
+    }
 }

@@ -61,6 +61,9 @@ struct RecruitingView: View {
             VStack(alignment: .leading, spacing: 20) {
                 headerBar
                 kpiStrip
+                if !store.pendingInvites.isEmpty {
+                    detectedInvitesBanner
+                }
                 if !store.stats.upcomingInterviews.isEmpty {
                     upcomingBanner
                 }
@@ -160,6 +163,75 @@ struct RecruitingView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.background.secondary))
+    }
+
+    // MARK: - Detected Interview Invites (from screen OCR / Gmail)
+
+    private var detectedInvitesBanner: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Detected interview invites", systemImage: "envelope.badge")
+                    .font(.system(size: 14, weight: .semibold))
+                Spacer()
+                Text("From screen text · 1-click sync")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.secondaryText)
+            }
+            ForEach(store.pendingInvites.prefix(4)) { invite in
+                let key = RecruitingPipeline.companyKey(invite.company)
+                let isExisting = store.entries.contains {
+                    !$0.companyKey.isEmpty && ($0.companyKey == key || $0.companyKey.contains(key) || key.contains($0.companyKey))
+                }
+                HStack(spacing: 12) {
+                    Circle().fill(invite.track.color).frame(width: 8, height: 8)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(invite.company)
+                                .font(.system(size: 13.5, weight: .semibold))
+                            Text(invite.stage.rawValue)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+                        }
+                        Text(invite.summary)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.secondaryText)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button {
+                        store.acceptInvite(invite)
+                    } label: {
+                        Text(isExisting ? "Update stage" : "Add to pipeline")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 11)
+                            .frame(height: 28)
+                            .background(Capsule().fill(Color.accentColor))
+                    }
+                    .buttonStyle(.plainHit)
+                    Button {
+                        store.dismissInvite(invite)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.secondaryText)
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(Color.primary.opacity(0.06)))
+                    }
+                    .buttonStyle(.plainHit)
+                    .help("Dismiss detected invite")
+                }
+                .padding(.vertical, 3)
+            }
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(.background.secondary)
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.accentColor.opacity(0.35), lineWidth: 1))
+        )
     }
 
     // MARK: - Upcoming Interviews Banner
