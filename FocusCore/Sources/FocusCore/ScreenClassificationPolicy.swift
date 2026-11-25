@@ -258,6 +258,11 @@ public enum ScreenClassificationPolicy {
                            "screen-cloud-disagreements", "prompt-log.jsonl", "focus-app admin", "magnus-em/focus",
                            "code/focus/", "applications/focus.app"]
         if unambiguous.contains(where: body.contains) { return true }
+        // 11/25: Antigravity heads each conversation with its workspace ("focus / Quant And ML Career
+        // Roadmap"); without a Focus identifier on screen the model read those chats as Recruiting mid-LeetCode.
+        let lines = body.components(separatedBy: "\n")
+        if body.contains("antigravity"),
+           lines.contains(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("focus / ") }) { return true }
         // 11/23: an agent window building Focus ("SessionContinuity.swift", "AwayPanel.swift",
         // "ScreenClassificationPolicy.swift" in its summary) was SWE and switched LeetCode → SWE.
         let identifiers = ["screenwatcher", "screenclassificationpolicy", "screencoach", "screenlabeler", "timermanager",
@@ -276,7 +281,6 @@ public enum ScreenClassificationPolicy {
         // Marker and development word on one line: 10/23 a chat named "find focus app vision"
         // in ChatGPT's recents plus "What should we work on?" made three unrelated chats Admin.
         // A wrapped sentence counts as one line ("installing to" / "/Applications/Focus.app.").
-        let lines = body.components(separatedBy: "\n")
         return lines.indices.contains { i in
             let line = i + 1 < lines.count ? lines[i] + " " + lines[i + 1] : lines[i]
             return markers.contains(where: line.contains) && development.contains(where: line.contains)

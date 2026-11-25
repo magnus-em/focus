@@ -543,6 +543,15 @@ final class SocialFeedPolicyTests: XCTestCase {
             "How to focus when studying\nBuild a routine and commit to it"))
     }
 
+    func testNovember25AntigravityFocusWorkspaceIsFocusProjectWork() {
+        XCTAssertTrue(ScreenClassificationPolicy.isFocusProjectWork(title: "", text:
+            "Exit Antigravity\nA Antigravity\nfocus / Quant And ML Career Roadmap\n• Interleaves short cold derivation & diagnostic probes"))
+        XCTAssertFalse(ScreenClassificationPolicy.isFocusProjectWork(title: "", text:
+            "Exit Antigravity\nA Antigravity\nInterviewClone / Interview Pilot Clone Strategy\nWhat We're Building Next"))
+        XCTAssertFalse(ScreenClassificationPolicy.isFocusProjectWork(title: "Notes", text:
+            "focus / attention span tips\nTake breaks every 25 minutes"))
+    }
+
     func testArticleAboutAnAssistantIsNotAdmin() {
         XCTAssertNil(ScreenClassificationPolicy.evaluate(category: "Admin", app: "Google Chrome",
             title: "Dreaming: Better memory for a more helpful ChatGPT | OpenAI", text: "Memory in ChatGPT").category)
