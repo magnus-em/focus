@@ -205,3 +205,105 @@ final class PrepCoreTests: XCTestCase {
         XCTAssertFalse(CloudSyncMonitor.isTransient(hardErr))
     }
 }
+
+final class PrepRedoSoonTests: XCTestCase {
+    private var cal: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "America/New_York")!
+        return c
+    }
+
+    private func at(_ d: Int, _ h: Int, _ m: Int = 0) -> Date {
+        cal.date(from: DateComponents(year: 2026, month: 11, day: d, hour: h, minute: m))!
+    }
+
+    private func rep(_ date: Date, _ rating: Confidence = .solid, seconds: Double? = 1200,
+                     mode: PrepRepMode = .timed, redo: PrepRedoSoon? = nil, focus: String? = nil,
+                     followUp: String? = nil) -> PrepRep {
+        PrepRep(itemID: "lc:course-schedule", title: "Course Schedule", track: .swe, topic: "Graphs",
+                difficulty: .medium, date: date, rating: rating, seconds: seconds, targetMinutes: 25,
+                usedHelp: false, mode: mode, approaches: ["3-state DFS"],
+                followUpID: followUp, redoAt: redo.map { $0.date(after: date, calendar: cal) }, redoFocus: focus)
+    }
+
+    func testRedoDates() {
+        let logged = at(26, 14, 10)
+        XCTAssertEqual(PrepRedoSoon.inAnHour.date(after: logged, calendar: cal), at(26, 15, 10))
+        XCTAssertEqual(PrepRedoSoon.laterToday.date(after: logged, calendar: cal), at(26, 17, 10))
+        XCTAssertEqual(PrepRedoSoon.tomorrow.date(after: logged, calendar: cal), at(27, 0))
+        XCTAssertEqual(PrepRedoSoon.inTwoDays.date(after: logged, calendar: cal), at(28, 0))
+        XCTAssertEqual(PrepRedoSoon(agentValue: "later_today"), .laterToday)
+        XCTAssertEqual(PrepRedoSoon(agentValue: "in_2_days"), .inTwoDays)
+        XCTAssertNil(PrepRedoSoon(agentValue: "someday"))
+    }
+
+    func testRequestedRedoBecomesDueAtItsTimeNotBefore() {
+        let explore = rep(at(26, 14), .shaky, seconds: 5400, mode: .explore, redo: .laterToday, focus: "redo with Kahn's BFS")
+        let state = PrepScheduler.reviewState(for: [explore], calendar: cal)!
+        XCTAssertEqual(state.requestedRedoAt, at(26, 17))
+        XCTAssertEqual(state.requestedRedoFocus, "redo with Kahn's BFS")
+        XCTAssertFalse(state.isDue(at: at(26, 16, 59), calendar: cal))
+        XCTAssertTrue(state.isRequestedRedoPending(at: at(26, 16, 59)))
+        XCTAssertTrue(state.isDue(at: at(26, 17), calendar: cal))
+
+        let queue = PrepScheduler.dueQueue(reps: [explore], catalogByID: [:], now: at(26, 17, 30), calendar: cal)
+        XCTAssertEqual(queue.map(\.itemID), ["lc:course-schedule"])
+    }
+
+    func testAnyLaterRepAnswersTheRequest() {
+        let explore = rep(at(26, 14), mode: .explore, redo: .inAnHour)
+        let redo = rep(at(26, 15, 30))
+        let state = PrepScheduler.reviewState(for: [explore, redo], calendar: cal)!
+        XCTAssertNil(state.requestedRedoAt)
+        XCTAssertFalse(state.isDue(at: at(26, 20), calendar: cal))
+
+        let followUp = rep(at(26, 15, 30), followUp: "fu-1")
+        XCTAssertNil(PrepScheduler.reviewState(for: [explore, followUp], calendar: cal)!.requestedRedoAt)
+    }
+
+    func testSameDayRedoDoesNotClimbTheLadderOrCountAsSecondDay() {
+        // Clean timed first solve → 3d. A clean same-day redo can't push it to 7d.
+        let first = rep(at(26, 10))
+        let sameDay = rep(at(26, 15), seconds: 700)
+        let state = PrepScheduler.reviewState(for: [first, sameDay], calendar: cal)!
+        XCTAssertEqual(state.intervalDays, 3)
+        XCTAssertEqual(state.distinctCleanDays, 1)
+        XCTAssertEqual(PrepScheduler.previewNextDays(existingReps: [first], rating: .solid, usedHelp: false,
+                                                     seconds: 700, targetMinutes: 25,
+                                                     now: at(26, 15), calendar: cal), 3)
+        // A same-day failure still drops it.
+        let flop = rep(at(26, 15), .struggled)
+        XCTAssertEqual(PrepScheduler.reviewState(for: [first, flop], calendar: cal)!.intervalDays, 1)
+        // The next day climbs normally.
+        let nextDay = rep(at(27, 10), seconds: 700)
+        XCTAssertEqual(PrepScheduler.reviewState(for: [first, nextDay], calendar: cal)!.intervalDays, 14)
+    }
+
+    func testPlannerPutsRipeRequestedRedoFirstEvenIfDoneToday() {
+        let item = PrepItem(id: "lc:course-schedule", track: .swe, format: .algorithm, title: "Course Schedule",
+                            topic: "Graphs", difficulty: .medium, targetMinutes: 25)
+        let explore = rep(at(26, 14), .shaky, seconds: 5400, mode: .explore, redo: .inAnHour, focus: "Kahn's BFS")
+        let plan = PrepPlanner.plan(budgetMinutes: 60, config: PrepConfig(), catalog: [item], reps: [explore],
+                                    weeklyTrackMinutes: [:], todayDoneIDs: ["lc:course-schedule"],
+                                    now: at(26, 15, 30), calendar: cal)
+        XCTAssertEqual(plan.slots.first?.item.id, "lc:course-schedule")
+        XCTAssertEqual(plan.slots.first?.kind, .coldRedo)
+        XCTAssertTrue(plan.slots.first?.reason.contains("You asked to redo") ?? false)
+
+        let early = PrepPlanner.plan(budgetMinutes: 60, config: PrepConfig(), catalog: [item], reps: [explore],
+                                     weeklyTrackMinutes: [:], todayDoneIDs: ["lc:course-schedule"],
+                                     now: at(26, 14, 30), calendar: cal)
+        XCTAssertFalse(early.slots.contains { $0.item.id == "lc:course-schedule" })
+    }
+
+    func testDetectRedoRequestFromNotes() {
+        XCTAssertEqual(PrepNoteParser.detectRedoRequest(in: "spent forever on the DFS coloring, want to redo it tonight from blank"), .laterToday)
+        XCTAssertEqual(PrepNoteParser.detectRedoRequest(in: "Do it again in an hour"), .inAnHour)
+        XCTAssertEqual(PrepNoteParser.detectRedoRequest(in: "I'll try this again tomorrow with Kahn's"), .tomorrow)
+        XCTAssertEqual(PrepNoteParser.detectRedoRequest(in: "redo in 2 days"), .inTwoDays)
+        XCTAssertEqual(PrepNoteParser.detectRedoRequest(in: "should redo this soon"), .laterToday)
+        XCTAssertNil(PrepNoteParser.detectRedoRequest(in: "no need to redo, clean. tomorrow is graphs"))
+        XCTAssertNil(PrepNoteParser.detectRedoRequest(in: "tomorrow I'll start heaps"))
+        XCTAssertEqual(PrepNoteParser.parseSingleRules("got it, 3-state DFS. redo later today").redo, .laterToday)
+    }
+}

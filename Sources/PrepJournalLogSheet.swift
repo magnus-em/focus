@@ -38,6 +38,7 @@ struct PrepJournalLogSheet: View {
         var takeaway: String
         var notes: String
         var showDetails = false
+        var redo: PrepRedoSoon? = nil
 
         var canSave: Bool {
             !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && rating != nil
@@ -263,7 +264,8 @@ struct PrepJournalLogSheet: View {
                     externalBugs: entry.parsed.externalBugs,
                     approaches: entry.parsed.approaches,
                     takeaway: entry.parsed.takeaway ?? "",
-                    notes: entry.notes
+                    notes: entry.notes,
+                    redo: entry.parsed.redo
                 )
             }
             if drafts.isEmpty {
@@ -337,7 +339,8 @@ struct PrepJournalLogSheet: View {
                 aiWindowSeconds: draft.aiAssisted ? 60 : 0,
                 mode: draft.mode,
                 approaches: draft.approaches,
-                takeaway: draft.takeaway.isEmpty ? nil : draft.takeaway
+                takeaway: draft.takeaway.isEmpty ? nil : draft.takeaway,
+                redo: draft.redo
             )
             if !ok { failed = true }
         }
@@ -535,6 +538,12 @@ private struct JournalDraftCard: View {
                     if let b = draft.externalBugs, b > 0 {
                         removableChip("\(b) external bug\(b == 1 ? "" : "s")", color: .orange) { draft.externalBugs = nil }
                     }
+                }
+            }
+
+            if let redo = draft.redo {
+                HStack(spacing: 6) {
+                    removableChip("↻ Do it again: \(redo.rawValue.lowercased())", color: .accentColor) { draft.redo = nil }
                 }
             }
 

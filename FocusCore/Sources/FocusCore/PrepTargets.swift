@@ -434,12 +434,13 @@ public enum PrepTargetPlanner {
         var out: [RankedTarget] = []
 
         for t in list.items {
+            let state = states[t.itemID]
+            let askedRedoReady = state?.isRequestedRedoReady(at: now) ?? false
             guard !t.alreadyAsked,
-                  !todayDoneIDs.contains(t.itemID),
+                  !todayDoneIDs.contains(t.itemID) || askedRedoReady,
                   !skippedIDs.contains(t.itemID),
                   let item = catalogByID[t.itemID] else { continue }
 
-            let state = states[t.itemID]
             let itemReps = (repsByItem[t.itemID] ?? []).sorted { $0.date < $1.date }
             let lastRep = itemReps.last
 
@@ -563,6 +564,15 @@ public enum PrepTargetPlanner {
             if let fu = t.nextFollowUp, !reasons.contains(where: { $0.contains("follow-up:") }) && needMultiplier >= 1.45 {
                 let shortFU = fu.prompt.count > 46 ? String(fu.prompt.prefix(45)) + "…" : fu.prompt
                 reasons.append("next follow-up: \(shortFU)")
+            }
+
+            if askedRedoReady {
+                needMultiplier = max(needMultiplier, 3.0)
+                cooldownMultiplier = 1.0
+                phaseMultiplier = max(phaseMultiplier, 1.0)
+                var asked = "you asked to redo this from blank"
+                if let focus = state?.requestedRedoFocus, !focus.isEmpty { asked += " · \(focus)" }
+                reasons.insert(asked, at: min(1, reasons.count))
             }
 
             let urgency = tierBase * rankFactor * needMultiplier * cooldownMultiplier * phaseMultiplier

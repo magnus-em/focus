@@ -166,6 +166,43 @@ public enum PrepRepMode: String, Codable, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
+/// "Do it again soon": after sinking a long stretch into one approach, the user asks for the same
+/// problem back from a blank file shortly after, instead of waiting for the spaced-repetition rung.
+public enum PrepRedoSoon: String, Codable, CaseIterable, Identifiable, Sendable {
+    case inAnHour   = "In an hour"
+    case laterToday = "Later today"
+    case tomorrow   = "Tomorrow"
+    case inTwoDays  = "In 2 days"
+
+    public var id: String { rawValue }
+
+    public func date(after logged: Date, calendar: Calendar = .current) -> Date {
+        switch self {
+        case .inAnHour:   return logged.addingTimeInterval(3600)
+        case .laterToday: return logged.addingTimeInterval(3 * 3600)
+        case .tomorrow:
+            let start = calendar.startOfDay(for: logged)
+            return calendar.date(byAdding: .day, value: 1, to: start) ?? logged.addingTimeInterval(86400)
+        case .inTwoDays:
+            let start = calendar.startOfDay(for: logged)
+            return calendar.date(byAdding: .day, value: 2, to: start) ?? logged.addingTimeInterval(2 * 86400)
+        }
+    }
+
+    public var isSameDay: Bool { self == .inAnHour || self == .laterToday }
+
+    /// Agent/MCP spelling ("in_an_hour", "later_today", "tomorrow", "in_2_days").
+    public init?(agentValue: String) {
+        switch agentValue.lowercased().replacingOccurrences(of: " ", with: "_") {
+        case "in_an_hour", "hour", "1h", "soon": self = .inAnHour
+        case "later_today", "today", "tonight", "later": self = .laterToday
+        case "tomorrow": self = .tomorrow
+        case "in_2_days", "in_two_days", "2d": self = .inTwoDays
+        default: return nil
+        }
+    }
+}
+
 public enum PrepTargets {
     public static func minutes(track: ProblemDomain, format: PrepFormat, difficulty: ProblemDifficulty) -> Int {
         switch format {
@@ -346,6 +383,10 @@ public struct PrepRep: Identifiable, Equatable, Sendable {
     /// Non-nil when this rep was specifically a timed follow-up round (kept separate from base-solve readiness).
     public var followUpID: String?
     public var followUpPrompt: String?
+    /// The user asked for this problem back from blank at this time ("do it again soon").
+    public var redoAt: Date?
+    /// What to focus on in that redo (defaults to the approach they just spent time on).
+    public var redoFocus: String?
 
     public init(id: UUID = UUID(), itemID: String, title: String, track: ProblemDomain, topic: String,
                 difficulty: ProblemDifficulty, date: Date, rating: Confidence, seconds: Double?,
@@ -356,7 +397,8 @@ public struct PrepRep: Identifiable, Equatable, Sendable {
                 statedComplexity: Bool? = nil, fromBlank: Bool? = nil,
                 aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil,
                 mode: PrepRepMode = .timed, approaches: [String] = [], takeaway: String? = nil,
-                followUpID: String? = nil, followUpPrompt: String? = nil) {
+                followUpID: String? = nil, followUpPrompt: String? = nil,
+                redoAt: Date? = nil, redoFocus: String? = nil) {
         self.id = id
         self.itemID = itemID
         self.title = title
@@ -384,6 +426,8 @@ public struct PrepRep: Identifiable, Equatable, Sendable {
         self.takeaway = takeaway
         self.followUpID = followUpID
         self.followUpPrompt = followUpPrompt
+        self.redoAt = redoAt
+        self.redoFocus = redoFocus
     }
 
     public var isFollowUp: Bool { followUpID != nil }
@@ -416,6 +460,8 @@ public struct PrepRepMeta: Codable, Equatable, Sendable {
     public var takeaway: String?
     public var followUpID: String?
     public var followUpPrompt: String?
+    public var redoAt: Date?
+    public var redoFocus: String?
 
     public init(itemID: String, seconds: Double? = nil, targetMinutes: Int? = nil,
                 failureMode: PrepFailureMode? = nil, unrated: Bool = false,
@@ -424,7 +470,8 @@ public struct PrepRepMeta: Codable, Equatable, Sendable {
                 statedComplexity: Bool? = nil, fromBlank: Bool? = nil,
                 aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil,
                 mode: PrepRepMode? = nil, approaches: [String]? = nil, takeaway: String? = nil,
-                followUpID: String? = nil, followUpPrompt: String? = nil) {
+                followUpID: String? = nil, followUpPrompt: String? = nil,
+                redoAt: Date? = nil, redoFocus: String? = nil) {
         self.itemID = itemID
         self.seconds = seconds
         self.targetMinutes = targetMinutes
@@ -443,6 +490,8 @@ public struct PrepRepMeta: Codable, Equatable, Sendable {
         self.takeaway = takeaway
         self.followUpID = followUpID
         self.followUpPrompt = followUpPrompt
+        self.redoAt = redoAt
+        self.redoFocus = redoFocus
     }
 }
 
@@ -677,10 +726,22 @@ public enum PrepScheduler {
         public let lastFailureMode: PrepFailureMode?
         public let mastery: PrepMastery
         public let distinctCleanDays: Int
+        /// Open "do it again soon" request: no rep has been logged for the item since it was made.
+        public var requestedRedoAt: Date? = nil
+        public var requestedRedoFocus: String? = nil
         public var hasDistinctDayCleanRedo: Bool { distinctCleanDays >= 2 }
 
+        public func isRequestedRedoReady(at now: Date) -> Bool {
+            requestedRedoAt.map { now >= $0 } ?? false
+        }
+
+        public func isRequestedRedoPending(at now: Date) -> Bool {
+            requestedRedoAt.map { now < $0 } ?? false
+        }
+
         public func isDue(at now: Date, calendar: Calendar = .current) -> Bool {
-            calendar.startOfDay(for: now) >= calendar.startOfDay(for: nextDue)
+            if isRequestedRedoReady(at: now) { return true }
+            return calendar.startOfDay(for: now) >= calendar.startOfDay(for: nextDue)
         }
 
         public func overdueRatio(at now: Date) -> Double {
@@ -698,11 +759,7 @@ public enum PrepScheduler {
         let cleanDays = Set(rated.filter(\.isInterviewReady).map { calendar.startOfDay(for: $0.date) })
         let distinctCleanDays = cleanDays.count
 
-        var interval: Double = 0
-        for rep in rated {
-            interval = nextInterval(current: interval, rating: rep.rating, usedHelp: rep.usedHelp || rep.isAIAssisted,
-                                    seconds: rep.seconds, targetSeconds: rep.targetSeconds, mode: rep.mode)
-        }
+        let interval = replayInterval(rated, calendar: calendar)
         let due = calendar.date(byAdding: .day, value: max(1, Int(interval.rounded())),
                                 to: calendar.startOfDay(for: latest.date)) ?? latest.date
         let mastery: PrepMastery
@@ -716,11 +773,35 @@ public enum PrepScheduler {
             mastery = .learning
         }
 
-        return ReviewState(itemID: latest.itemID, ratedReps: rated.count, intervalDays: interval,
-                           lastDate: latest.date, nextDue: due, lastRating: latest.rating,
-                           lastUsedHelp: latest.usedHelp, lastOnPace: latest.onPace,
-                           lastFailureMode: latest.failureMode, mastery: mastery,
-                           distinctCleanDays: distinctCleanDays)
+        var state = ReviewState(itemID: latest.itemID, ratedReps: rated.count, intervalDays: interval,
+                                lastDate: latest.date, nextDue: due, lastRating: latest.rating,
+                                lastUsedHelp: latest.usedHelp, lastOnPace: latest.onPace,
+                                lastFailureMode: latest.failureMode, mastery: mastery,
+                                distinctCleanDays: distinctCleanDays)
+        // Any rep logged after the request (base or follow-up) answers it.
+        if let requester = allRated.last(where: { $0.redoAt != nil }),
+           !allRated.contains(where: { $0.date > requester.date }) {
+            state.requestedRedoAt = requester.redoAt
+            state.requestedRedoFocus = requester.redoFocus
+        }
+        return state
+    }
+
+    /// Replays the ladder over rated reps. A rep on the same calendar day as the previous one
+    /// can hold or drop the interval but never climb it: a same-day redo shows short-term recall,
+    /// not spacing, so the next cold check still lands on a later day.
+    static func replayInterval(_ rated: [PrepRep], calendar: Calendar) -> Double {
+        var interval: Double = 0
+        var previousDay: Date? = nil
+        for rep in rated {
+            let next = nextInterval(current: interval, rating: rep.rating, usedHelp: rep.usedHelp || rep.isAIAssisted,
+                                    seconds: rep.seconds, targetSeconds: rep.targetSeconds, mode: rep.mode)
+            let day = calendar.startOfDay(for: rep.date)
+            let sameDayClimb = previousDay == day && interval > 0 && next > interval
+            if !sameDayClimb { interval = next }
+            previousDay = day
+        }
+        return interval
     }
 
     public static func nextInterval(current: Double, rating: Confidence, usedHelp: Bool,
@@ -750,15 +831,15 @@ public enum PrepScheduler {
 
     public static func previewNextDays(existingReps: [PrepRep], rating: Confidence, usedHelp: Bool,
                                        seconds: Double?, targetMinutes: Int,
-                                       mode: PrepRepMode = .timed) -> Int {
+                                       mode: PrepRepMode = .timed,
+                                       now: Date = Date(), calendar: Calendar = .current) -> Int {
         let rated = existingReps.filter { !$0.unrated }.sorted { $0.date < $1.date }
-        var interval: Double = 0
-        for rep in rated {
-            interval = nextInterval(current: interval, rating: rep.rating, usedHelp: rep.usedHelp || rep.isAIAssisted,
-                                    seconds: rep.seconds, targetSeconds: rep.targetSeconds, mode: rep.mode)
-        }
-        let next = nextInterval(current: interval, rating: rating, usedHelp: usedHelp,
+        let interval = replayInterval(rated, calendar: calendar)
+        var next = nextInterval(current: interval, rating: rating, usedHelp: usedHelp,
                                 seconds: seconds, targetSeconds: Double(max(1, targetMinutes) * 60), mode: mode)
+        if let last = rated.last, calendar.isDate(last.date, inSameDayAs: now), interval > 0, next > interval {
+            next = interval
+        }
         return max(1, Int(next.rounded()))
     }
 
@@ -777,8 +858,8 @@ public enum PrepScheduler {
         allStates(reps, calendar: calendar).values
             .filter { $0.isDue(at: now, calendar: calendar) }
             .sorted { a, b in
-                let aUrgency = a.overdueRatio(at: now) + (a.lastRating == .struggled ? 1.0 : 0) + Double(catalogByID[a.itemID]?.frequency ?? 3) * 0.15
-                let bUrgency = b.overdueRatio(at: now) + (b.lastRating == .struggled ? 1.0 : 0) + Double(catalogByID[b.itemID]?.frequency ?? 3) * 0.15
+                let aUrgency = (a.isRequestedRedoReady(at: now) ? 5.0 : 0) + a.overdueRatio(at: now) + (a.lastRating == .struggled ? 1.0 : 0) + Double(catalogByID[a.itemID]?.frequency ?? 3) * 0.15
+                let bUrgency = (b.isRequestedRedoReady(at: now) ? 5.0 : 0) + b.overdueRatio(at: now) + (b.lastRating == .struggled ? 1.0 : 0) + Double(catalogByID[b.itemID]?.frequency ?? 3) * 0.15
                 if abs(aUrgency - bUrgency) > 0.001 { return aUrgency > bUrgency }
                 return a.itemID < b.itemID
             }
@@ -919,7 +1000,7 @@ public enum PrepPlanner {
         }
 
         let due = PrepScheduler.dueQueue(reps: reps, catalogByID: catalogByID, now: now, calendar: calendar)
-            .filter { !todayDoneIDs.contains($0.itemID) && !skippedIDs.contains($0.itemID) }
+            .filter { (!todayDoneIDs.contains($0.itemID) || $0.isRequestedRedoReady(at: now)) && !skippedIDs.contains($0.itemID) }
 
         let touchedIDs = Set(reps.map(\.itemID))
         let eligibleCatalog = catalog.filter {
@@ -1004,6 +1085,11 @@ public enum PrepPlanner {
     }
 
     private static func redoReason(_ state: PrepScheduler.ReviewState, now: Date, calendar: Calendar) -> String {
+        if state.isRequestedRedoReady(at: now) {
+            var parts = ["You asked to redo this from blank"]
+            if let focus = state.requestedRedoFocus, !focus.isEmpty { parts.append(focus) }
+            return parts.joined(separator: " · ")
+        }
         let daysAgo = max(0, calendar.dateComponents([.day], from: calendar.startOfDay(for: state.lastDate),
                                                      to: calendar.startOfDay(for: now)).day ?? 0)
         let ago = daysAgo == 0 ? "today" : daysAgo == 1 ? "yesterday" : "\(daysAgo)d ago"

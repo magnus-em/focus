@@ -185,7 +185,8 @@ final class AgentHarnessBridge {
                 failureMode: r.failureMode?.rawValue,
                 notes: r.notes,
                 mode: r.mode.rawValue,
-                approaches: r.approaches.isEmpty ? nil : r.approaches
+                approaches: r.approaches.isEmpty ? nil : r.approaches,
+                redoAt: r.redoAt == nil ? nil : prepStore.requestedRedo(for: r.itemID)
             )
         }
         let activeTarget = prepStore.activeTargetList
@@ -208,7 +209,8 @@ final class AgentHarnessBridge {
                 failureMode: r.failureMode?.rawValue,
                 notes: r.notes,
                 mode: r.mode.rawValue,
-                approaches: r.approaches.isEmpty ? nil : r.approaches
+                approaches: r.approaches.isEmpty ? nil : r.approaches,
+                redoAt: r.redoAt == nil ? nil : prepStore.requestedRedo(for: r.itemID)
             )
         }
         let todayDetectedUnlogged: [AgentHarness.Snapshot.PrepDigest.DetectedUnlogged] = prepStore.todayDetectedActivity.map { d in

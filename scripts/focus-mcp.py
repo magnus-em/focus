@@ -319,6 +319,8 @@ def tool_focus_log_prep_rep(args: dict[str, Any]) -> dict[str, Any]:
         "followUpID": args.get("follow_up_id"),
         "followUpStatus": args.get("follow_up_status"),
         "newDrills": args.get("new_drills"),
+        "redo": args.get("redo"),
+        "redoFocus": args.get("redo_focus"),
     }
     cmd = {
         "id": str(uuid.uuid4()),
@@ -546,6 +548,8 @@ TOOLS: list[dict[str, Any]] = [
                 "notes": {"type": "string", "description": "Crisp takeaway, bug, or proof gap to remember."},
                 "follow_up_id": {"type": "string"},
                 "follow_up_status": {"type": "string", "description": "'Unreviewed', 'Can explain', or 'Coded'."},
+                "redo": {"type": "string", "enum": ["in_an_hour", "later_today", "tomorrow", "in_2_days"], "description": "Set when the user wants this same problem back from a blank file soon (e.g. after sinking a long time into one approach). Only when they ask for it."},
+                "redo_focus": {"type": "string", "description": "What to focus on in that redo, e.g. 'from blank: Kahn's BFS' or 'try the heap approach instead'."},
                 "source_agent": {"type": "string", "description": "e.g. 'Gemini 4 Neon', 'Claude Code', 'Codex'."},
                 "new_drills": {
                     "type": "array",

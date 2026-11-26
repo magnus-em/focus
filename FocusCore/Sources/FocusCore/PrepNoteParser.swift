@@ -32,6 +32,8 @@ public enum PrepNoteParser {
         public var approaches: [String]
         public var takeaway: String?
         public var followUpStatus: PrepFollowUp.Status?
+        /// "Redo this tonight / again tomorrow": read by rules from the user's own words, never guessed by a model.
+        public var redo: PrepRedoSoon?
         public var source: Source
 
         public init(mode: PrepRepMode? = nil, rating: Confidence? = nil, minutes: Int? = nil,
@@ -71,6 +73,7 @@ public enum PrepNoteParser {
             if !approaches.isEmpty { n += 1 }
             if takeaway != nil { n += 1 }
             if followUpStatus != nil { n += 1 }
+            if redo != nil { n += 1 }
             return n
         }
     }
@@ -264,7 +267,20 @@ public enum PrepNoteParser {
     ) async -> ParsedRep {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return ParsedRep(source: .rules) }
+        var result = await parseSingleModel(text: trimmed, item: item, stopwatchSeconds: stopwatchSeconds,
+                                            detectedAI: detectedAI, activeFollowUp: activeFollowUp, cloud: cloud)
+        result.redo = result.redo ?? detectRedoRequest(in: trimmed)
+        return result
+    }
 
+    private static func parseSingleModel(
+        text trimmed: String,
+        item: PrepItem?,
+        stopwatchSeconds: Double?,
+        detectedAI: Bool,
+        activeFollowUp: String?,
+        cloud: (@Sendable (String, String) async -> Data?)?
+    ) async -> ParsedRep {
         let system = singleSystemPrompt()
         let user = singleUserPrompt(text: trimmed, item: item, stopwatchSeconds: stopwatchSeconds,
                                     detectedAI: detectedAI, activeFollowUp: activeFollowUp)
@@ -304,12 +320,12 @@ public enum PrepNoteParser {
             if let data = await cloud(system, user),
                let decoded = decodeSessionCloudJSON(data, byID: byID, catalog: catalog),
                !decoded.isEmpty {
-                return SessionParseResult(entries: decoded, source: .cloudAI)
+                return SessionParseResult(entries: withRedoRequests(decoded), source: .cloudAI)
             }
         }
 
         let fallback = parseSessionRules(trimmed, catalog: catalog, priorityItems: priorityItems)
-        return SessionParseResult(entries: fallback, source: .rules)
+        return SessionParseResult(entries: withRedoRequests(fallback), source: .rules)
     }
 
     // MARK: - Cloud JSON Decoders
@@ -671,7 +687,7 @@ public enum PrepNoteParser {
         let approaches = extractApproaches(from: text)
         let takeaway = synthesizeRuleTakeaway(from: text, approaches: approaches)
 
-        return ParsedRep(
+        var parsed = ParsedRep(
             mode: mode,
             rating: rating,
             minutes: minutes,
@@ -687,6 +703,8 @@ public enum PrepNoteParser {
             followUpStatus: nil,
             source: .rules
         )
+        parsed.redo = detectRedoRequest(in: text)
+        return parsed
     }
 
     public static func parseSessionRules(_ text: String, catalog: [PrepItem], priorityItems: [PrepItem] = []) -> [ParsedSessionEntry] {
@@ -790,6 +808,49 @@ public enum PrepNoteParser {
                     .trimmingCharacters(in: .whitespacesAndNewlines)
             )
         }
+    }
+
+    private static func withRedoRequests(_ entries: [ParsedSessionEntry]) -> [ParsedSessionEntry] {
+        entries.map { e in
+            var e = e
+            if e.parsed.redo == nil { e.parsed.redo = detectRedoRequest(in: e.notes) }
+            return e
+        }
+    }
+
+    // MARK: - Redo Requests
+
+    /// Reads an explicit ask to do the problem again soon ("redo this tonight", "do it again tomorrow",
+    /// "want to try it again in an hour"). Needs a redo verb next to a time word, so a plain
+    /// "tomorrow" in the notes or "no need to redo" doesn't count.
+    public static func detectRedoRequest(in text: String) -> PrepRedoSoon? {
+        let lower = text.lowercased()
+            .replacingOccurrences(of: "’", with: "'")
+            .replacingOccurrences(of: "-", with: " ")
+        let verb = #"(?:re ?do|re ?try|re ?attempt|re ?solve|do (?:it|this|that) again|try (?:it|this|that) again|solve (?:it|this|that) again|code (?:it|this|that) again|again from (?:blank|scratch)|come back to (?:it|this|that)|revisit (?:it|this|that)?)"#
+        let negation = #"(?:no need to|don't need to|dont need to|do not need to|don't want to|dont want to|won't|wont|not going to|no|never)\s+(?:\w+\s+){0,1}$"#
+        let windows: [(PrepRedoSoon, String)] = [
+            (.inAnHour, #"(?:in (?:an|1|one) (?:hour|hr)|in (?:30|45|60|90) ?(?:min|minutes|mins|m)\b|in a bit|in a little|shortly|after (?:a )?break|after lunch|after dinner)"#),
+            (.laterToday, #"(?:later today|later tonight|tonight|this evening|this afternoon|later on|before bed|end of (?:the )?day|later\b)"#),
+            (.inTwoDays, #"(?:in (?:2|two) days|in a couple (?:of )?days|day after tomorrow)"#),
+            (.tomorrow, #"(?:tomorrow|tmrw|tmr|next day|in the morning)"#),
+        ]
+        guard let verbRE = try? NSRegularExpression(pattern: verb),
+              let negRE = try? NSRegularExpression(pattern: negation) else { return nil }
+        let ns = lower as NSString
+        for match in verbRE.matches(in: lower, range: NSRange(location: 0, length: ns.length)) {
+            let before = ns.substring(to: match.range.location)
+            if negRE.firstMatch(in: before, range: NSRange(location: 0, length: (before as NSString).length)) != nil { continue }
+            let start = max(0, match.range.location - 40)
+            let end = min(ns.length, match.range.location + match.range.length + 40)
+            let around = ns.substring(with: NSRange(location: start, length: end - start))
+            for (choice, pattern) in windows {
+                if around.range(of: pattern, options: .regularExpression) != nil { return choice }
+            }
+            let soon = #"(?:soon|again later|asap|right after|same day)"#
+            if around.range(of: soon, options: .regularExpression) != nil { return .laterToday }
+        }
+        return nil
     }
 
     // MARK: - Helpers (Duration, Approaches, Text Normalization)

@@ -94,16 +94,18 @@ public enum AgentHarness {
                 public var notes: String
                 public var mode: String?
                 public var approaches: [String]?
+                /// Set while the user's "do it again soon" request for this rep is still open.
+                public var redoAt: Date?
 
                 public init(date: Date, itemID: String, title: String, track: String, topic: String,
                             rating: String, minutes: Double?, coldUnassisted: Bool, aiAssisted: Bool,
                             hintLevel: Int, failureMode: String?, notes: String,
-                            mode: String? = nil, approaches: [String]? = nil) {
+                            mode: String? = nil, approaches: [String]? = nil, redoAt: Date? = nil) {
                     self.date = date; self.itemID = itemID; self.title = title; self.track = track
                     self.topic = topic; self.rating = rating; self.minutes = minutes
                     self.coldUnassisted = coldUnassisted; self.aiAssisted = aiAssisted
                     self.hintLevel = hintLevel; self.failureMode = failureMode; self.notes = notes
-                    self.mode = mode; self.approaches = approaches
+                    self.mode = mode; self.approaches = approaches; self.redoAt = redoAt
                 }
             }
 
@@ -253,6 +255,9 @@ public enum AgentHarness {
             public var followUpID: String?
             public var followUpStatus: String?
             public var newDrills: [AddFundamentalPayload]?
+            /// "in_an_hour" | "later_today" | "tomorrow" | "in_2_days": hand the problem back from blank soon.
+            public var redo: String?
+            public var redoFocus: String?
 
             public init(itemID: String? = nil, title: String, track: String, format: String? = nil,
                         topic: String? = nil, difficulty: String? = nil, rating: String,
@@ -261,7 +266,8 @@ public enum AgentHarness {
                         selfCaughtBugs: Int? = nil, externalBugs: Int? = nil,
                         statedComplexity: Bool? = nil, fromBlank: Bool? = true,
                         notes: String? = nil, followUpID: String? = nil,
-                        followUpStatus: String? = nil, newDrills: [AddFundamentalPayload]? = nil) {
+                        followUpStatus: String? = nil, newDrills: [AddFundamentalPayload]? = nil,
+                        redo: String? = nil, redoFocus: String? = nil) {
                 self.itemID = itemID; self.title = title; self.track = track; self.format = format
                 self.topic = topic; self.difficulty = difficulty; self.rating = rating
                 self.seconds = seconds; self.hintLevel = hintLevel; self.failureMode = failureMode
@@ -270,6 +276,7 @@ public enum AgentHarness {
                 self.statedComplexity = statedComplexity; self.fromBlank = fromBlank
                 self.notes = notes; self.followUpID = followUpID; self.followUpStatus = followUpStatus
                 self.newDrills = newDrills
+                self.redo = redo; self.redoFocus = redoFocus
             }
         }
 

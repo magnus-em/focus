@@ -187,7 +187,7 @@ struct FocusApp: App {
             EveningReviewWindowController.shared.open(store: store, days: days, settings: appSettings, timer: timer, recall: recall)
         }
         CommitmentReminder.shared.onOtherTap = { id in
-            if id == PrepStore.nudgeID || id == "leetcode-nudge" {
+            if id == PrepStore.nudgeID || id == "leetcode-nudge" || id.hasPrefix(PrepStore.redoNotificationPrefix) {
                 prep.openPrepHub?()
             }
         }

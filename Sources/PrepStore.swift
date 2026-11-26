@@ -74,6 +74,7 @@ final class PrepStore: ObservableObject {
     private var lastAutoSyncAt: Date = .distantPast
     private var ticker: Timer?
     private var syncTimer: Timer?
+    private var redoWakeTimer: Timer?
     private var firedMockCheckpoints: Set<String> = []
     private var alertedAIAssistIDs: Set<UUID> = []
     private var alertedSyncIDs: Set<String> = []
@@ -600,7 +601,9 @@ final class PrepStore: ObservableObject {
                 approaches: meta?.approaches ?? [],
                 takeaway: meta?.takeaway,
                 followUpID: meta?.followUpID,
-                followUpPrompt: meta?.followUpPrompt
+                followUpPrompt: meta?.followUpPrompt,
+                redoAt: meta?.redoAt,
+                redoFocus: meta?.redoFocus
             ))
             solved.insert(itemID)
         }
@@ -612,6 +615,7 @@ final class PrepStore: ObservableObject {
         rebuildPlan()
         refreshTodayDetectedActivity()
         scheduleNudge()
+        scheduleRequestedRedos()
         publishMobileSummary()
         if Self.shared != nil {
             StrategistStore.shared.refreshDeterministic(selectRecommendedBucket: false)
@@ -1137,7 +1141,8 @@ final class PrepStore: ObservableObject {
                 aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil,
                 mode: PrepRepMode = .timed, approaches: [String] = [],
                 takeaway: String? = nil,
-                followUpID: String? = nil, followUpPrompt: String? = nil) -> Bool {
+                followUpID: String? = nil, followUpPrompt: String? = nil,
+                redo: PrepRedoSoon? = nil, redoFocus: String? = nil) -> Bool {
         let effectiveAI = aiAssisted ?? ((aiWindowSeconds ?? 0) >= 10)
         let effectiveUsedHelp = usedHelp || ((hintLevel ?? 0) > 0) || effectiveAI
         let entryID = UUID()
@@ -1181,7 +1186,9 @@ final class PrepStore: ObservableObject {
             approaches: cleanApproaches.isEmpty ? nil : cleanApproaches,
             takeaway: (cleanTakeaway?.isEmpty ?? true) ? nil : cleanTakeaway,
             followUpID: followUpID,
-            followUpPrompt: followUpPrompt
+            followUpPrompt: followUpPrompt,
+            redoAt: redo.map { $0.date(after: max(date, Date().addingTimeInterval(-600))) },
+            redoFocus: Self.cleanRedoFocus(redoFocus, approaches: cleanApproaches, requested: redo != nil)
         )
         if let stopwatchID {
             state.unloggedStopwatches.removeAll { $0.id == stopwatchID }
@@ -1206,7 +1213,8 @@ final class PrepStore: ObservableObject {
                    statedComplexity: Bool? = nil, fromBlank: Bool? = nil,
                    aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil,
                    mode: PrepRepMode = .timed, approaches: [String] = [],
-                   takeaway: String? = nil) -> Bool {
+                   takeaway: String? = nil,
+                   redoAt: Date? = nil, redoFocus: String? = nil) -> Bool {
         guard let existing = problemStore.problems.first(where: { $0.id == id }) else { return false }
         let effectiveAI = aiAssisted ?? ((aiWindowSeconds ?? 0) >= 10)
         let effectiveUsedHelp = usedHelp || ((hintLevel ?? 0) > 0) || effectiveAI
@@ -1250,11 +1258,92 @@ final class PrepStore: ObservableObject {
             approaches: cleanApproaches.isEmpty ? nil : cleanApproaches,
             takeaway: (cleanTakeaway?.isEmpty ?? true) ? nil : cleanTakeaway,
             followUpID: prevMeta?.followUpID,
-            followUpPrompt: prevMeta?.followUpPrompt
+            followUpPrompt: prevMeta?.followUpPrompt,
+            redoAt: redoAt,
+            redoFocus: Self.cleanRedoFocus(redoFocus, approaches: cleanApproaches, requested: redoAt != nil)
         )
         saveState()
         recomputeReps(from: problemStore.problems)
         return true
+    }
+
+    // MARK: - "Do it again soon"
+
+    private static func cleanRedoFocus(_ focus: String?, approaches: [String], requested: Bool) -> String? {
+        guard requested else { return nil }
+        let clean = focus?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !clean.isEmpty { return clean }
+        return approaches.first.map { "from blank: \($0)" }
+    }
+
+    /// Sets or clears the "do it again soon" request on an already-logged rep (from the Today list).
+    func setRedo(repID: UUID, choice: PrepRedoSoon?, now: Date = Date()) {
+        let key = repID.uuidString
+        guard var meta = state.metaByID[key] ?? reps.first(where: { $0.id == repID }).map({ PrepRepMeta(itemID: $0.itemID) }) else { return }
+        meta.redoAt = choice.map { $0.date(after: now) }
+        let approaches = meta.approaches ?? reps.first(where: { $0.id == repID })?.approaches ?? []
+        meta.redoFocus = Self.cleanRedoFocus(meta.redoFocus, approaches: approaches, requested: choice != nil)
+        state.metaByID[key] = meta
+        saveState()
+        recomputeReps(from: problemStore.problems)
+    }
+
+    /// Open requests that haven't come due yet, soonest first.
+    var pendingRequestedRedos: [PrepScheduler.ReviewState] {
+        let now = Date()
+        return reviewStates.values
+            .filter { $0.isRequestedRedoPending(at: now) }
+            .sorted { ($0.requestedRedoAt ?? .distantFuture) < ($1.requestedRedoAt ?? .distantFuture) }
+    }
+
+    func requestedRedo(for itemID: String) -> Date? {
+        reviewStates[itemID]?.requestedRedoAt
+    }
+
+    static let redoNotificationPrefix = "prep-redo-"
+
+    /// Wakes the queue when the earliest pending redo comes due, and posts a notification for
+    /// same-day ones at waking hours so "do it again in an hour" actually comes back.
+    private func scheduleRequestedRedos() {
+        redoWakeTimer?.invalidate()
+        redoWakeTimer = nil
+        let now = Date()
+        let pending = pendingRequestedRedos
+        if let next = pending.first?.requestedRedoAt {
+            let t = Timer(fire: next.addingTimeInterval(1), interval: 0, repeats: false) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.recomputeReps(from: self.problemStore.problems)
+                }
+            }
+            RunLoop.main.add(t, forMode: .common)
+            redoWakeTimer = t
+        }
+
+        let cal = Calendar.current
+        var wanted: [UNNotificationRequest] = []
+        for state in pending {
+            // Same-day asks only; tomorrow's show up in the morning's plan without a ping.
+            guard let fire = state.requestedRedoAt, cal.isDate(fire, inSameDayAs: now),
+                  (8..<23).contains(cal.component(.hour, from: fire)),
+                  let item = byID[state.itemID] else { continue }
+            let when = fire
+            let content = UNMutableNotificationContent()
+            content.title = "Redo \(item.displayTitle) from blank"
+            content.body = state.requestedRedoFocus.map { "You asked for this one back · \($0)" } ?? "You asked for this one back. Blank file, no notes."
+            content.sound = .default
+            let comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: when)
+            wanted.append(UNNotificationRequest(identifier: Self.redoNotificationPrefix + state.itemID, content: content,
+                                                trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
+        }
+        let center = UNUserNotificationCenter.current()
+        let keep = Set(wanted.map(\.identifier))
+        let prefix = Self.redoNotificationPrefix
+        center.getPendingNotificationRequests { requests in
+            let stale = requests.map(\.identifier).filter { $0.hasPrefix(prefix) && !keep.contains($0) }
+            center.removePendingNotificationRequests(withIdentifiers: stale)
+            for r in wanted { center.add(r) }
+        }
     }
 
     func isCourseShakyPromoted(course: String, text: String) -> Bool {
@@ -1383,7 +1472,9 @@ final class PrepStore: ObservableObject {
             statedComplexity: p.statedComplexity,
             fromBlank: p.fromBlank ?? true,
             aiAssisted: p.aiAssisted ?? false,
-            aiWindowSeconds: (p.aiAssisted ?? false) ? 60 : 0
+            aiWindowSeconds: (p.aiAssisted ?? false) ? 60 : 0,
+            redo: p.redo.flatMap(PrepRedoSoon.init(agentValue:)),
+            redoFocus: p.redoFocus
         )
 
         if let fuID = p.followUpID, let statusRaw = p.followUpStatus,

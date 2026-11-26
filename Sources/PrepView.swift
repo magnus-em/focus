@@ -833,6 +833,10 @@ struct PrepHubView: View {
                                         prepPill("Follow-up", color: .accentColor)
                                     }
                                     repBadge(rep)
+                                    if let back = openRedo(for: rep) {
+                                        prepPill(back <= Date() ? "↻ Redo now" : "↻ \(redoWhen(back))", color: .accentColor)
+                                            .help(store.reviewStates[rep.itemID]?.requestedRedoFocus.map { "You asked for this back from blank · \($0)" } ?? "You asked for this back from blank")
+                                    }
                                     if !rep.approaches.isEmpty {
                                         Text(rep.approaches.prefix(2).joined(separator: " · "))
                                             .font(.system(size: 11, weight: .medium))
@@ -864,6 +868,20 @@ struct PrepHubView: View {
                                     Text(rep.date.formatted(date: .omitted, time: .shortened))
                                         .font(.system(size: 11).monospacedDigit())
                                         .foregroundStyle(Color.secondaryText)
+                                    Menu {
+                                        redoMenuItems(for: rep)
+                                    } label: {
+                                        Image(systemName: "arrow.counterclockwise")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(openRedo(for: rep) != nil ? Color.accentColor : Color.secondaryText)
+                                            .frame(width: 26, height: 26)
+                                            .background(Capsule().fill(Color.primary.opacity(0.05)))
+                                    }
+                                    .menuStyle(.button)
+                                    .buttonStyle(.plainHit)
+                                    .menuIndicator(.hidden)
+                                    .fixedSize()
+                                    .help("Do it again soon from a blank file")
                                     Button("Edit") { editingRep = rep }
                                         .font(.system(size: 11.5, weight: .medium))
                                         .foregroundStyle(Color.secondaryText)
@@ -874,6 +892,7 @@ struct PrepHubView: View {
                                 .padding(.horizontal, 10).padding(.vertical, 7)
                                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.good.opacity(0.06)))
                                 .contextMenu {
+                                    Menu("Do it again") { redoMenuItems(for: rep) }
                                     Button("Edit rep…") { editingRep = rep }
                                     Button("Delete rep", role: .destructive) { store.deleteRep(id: rep.id) }
                                 }
@@ -1186,6 +1205,30 @@ struct PrepHubView: View {
             },
             cornerRadius: 16
         )
+    }
+
+    /// The rep's "do it again soon" time while that request is still open (nothing logged since).
+    private func openRedo(for rep: PrepRep) -> Date? {
+        guard let at = rep.redoAt, store.requestedRedo(for: rep.itemID) == at else { return nil }
+        return at
+    }
+
+    private func redoWhen(_ date: Date) -> String {
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { return date.formatted(date: .omitted, time: .shortened) }
+        if cal.isDateInTomorrow(date) { return "tomorrow" }
+        return date.formatted(.dateTime.weekday(.abbreviated))
+    }
+
+    @ViewBuilder
+    private func redoMenuItems(for rep: PrepRep) -> some View {
+        ForEach(PrepRedoSoon.allCases) { choice in
+            Button(choice.rawValue) { store.setRedo(repID: rep.id, choice: choice) }
+        }
+        if openRedo(for: rep) != nil {
+            Divider()
+            Button("Don't bring it back early") { store.setRedo(repID: rep.id, choice: nil) }
+        }
     }
 
     private func moreDueRedosCard(items: [PrepScheduler.ReviewState], title: String) -> some View {
@@ -1591,6 +1634,7 @@ struct PrepHubView: View {
                         }
                         .padding(.vertical, 3)
                         .contextMenu {
+                            Menu("Do it again") { redoMenuItems(for: rep) }
                             Button("Edit rep…") { editingRep = rep }
                             Button("Delete rep", role: .destructive) { store.deleteRep(id: rep.id) }
                         }
@@ -1987,6 +2031,7 @@ struct PrepHubView: View {
                                         .buttonStyle(.plainHit)
                                 }
                                 .contextMenu {
+                                    Menu("Do it again") { redoMenuItems(for: rep) }
                                     Button("Edit rep…") { editingRep = rep }
                                     Button("Delete", role: .destructive) { store.deleteRep(id: rep.id) }
                                 }
@@ -2174,7 +2219,7 @@ struct PrepDebriefSheet: View {
     let openAsk: (String, String?) -> Void
 
     private enum ManualField: Hashable {
-        case rating, mode, time, hint, ai, failureMode
+        case rating, mode, time, hint, ai, failureMode, redo
     }
 
     private struct Snapshot {
@@ -2191,6 +2236,7 @@ struct PrepDebriefSheet: View {
         let externalBugs: Int?
         let approaches: [String]
         let takeaway: String
+        let redoChoice: PrepRedoSoon?
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -2210,6 +2256,9 @@ struct PrepDebriefSheet: View {
     @State private var approaches: [String] = []
     @State private var takeaway: String = ""
     @State private var notes = ""
+    @State private var redoChoice: PrepRedoSoon? = nil
+    @State private var keptRedoAt: Date? = nil
+    @State private var redoFocus = ""
 
     @State private var touched: Set<ManualField> = []
     @State private var isParsing = false
@@ -2250,6 +2299,8 @@ struct PrepDebriefSheet: View {
             _approaches = State(initialValue: rep.approaches)
             _takeaway = State(initialValue: rep.takeaway ?? "")
             _notes = State(initialValue: rep.notes)
+            _keptRedoAt = State(initialValue: rep.redoAt)
+            _redoFocus = State(initialValue: rep.redoFocus ?? "")
         } else {
             _rating = State(initialValue: previewRating)
             let peeked = stopwatch?.peekedHelp ?? false
@@ -2436,6 +2487,10 @@ struct PrepDebriefSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 ZStack(alignment: .topLeading) {
                     TextEditor(text: $notes)
+                        .onChange(of: notes) { _, text in
+                            guard !touched.contains(.redo) else { return }
+                            redoChoice = PrepNoteParser.detectRedoRequest(in: text)
+                        }
                         .font(.system(size: 13.5))
                         .scrollContentBackground(.hidden)
                         .frame(minHeight: 110, maxHeight: 175)
@@ -2623,28 +2678,27 @@ struct PrepDebriefSheet: View {
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.accentColor.opacity(0.08)))
             }
 
-            // 6. Schedule preview
-            if let item = activeItem, let rating {
-                let nextDays = PrepScheduler.previewNextDays(
-                    existingReps: store.history(of: item.id),
-                    rating: rating,
-                    usedHelp: hintLevel > 0 || aiAssisted,
-                    seconds: effectiveSeconds,
-                    targetMinutes: item.targetMinutes,
-                    mode: mode
-                )
-                HStack(spacing: 6) {
-                    Image(systemName: mode == .explore ? "lightbulb" : "calendar.badge.clock")
-                        .foregroundStyle(mode == .explore ? Color.indigo : Color.secondaryText)
-                    if mode == .explore {
-                        Text(nextDays == 1 ? "Deep dive · cold timed check-in tomorrow" : "Deep dive · cold timed check-in in \(nextDays) days (no pace penalty)")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.secondaryText)
-                    } else {
-                        Text(nextDays == 1 ? "Next cold redo: tomorrow" : "Next cold redo: in \(nextDays) days")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.secondaryText)
+            // 6. Schedule preview + "do it again soon"
+            if let item = activeItem {
+                VStack(alignment: .leading, spacing: 7) {
+                    if let rating {
+                        let nextDays = PrepScheduler.previewNextDays(
+                            existingReps: store.history(of: item.id),
+                            rating: rating,
+                            usedHelp: hintLevel > 0 || aiAssisted,
+                            seconds: effectiveSeconds,
+                            targetMinutes: item.targetMinutes,
+                            mode: mode
+                        )
+                        HStack(spacing: 6) {
+                            Image(systemName: mode == .explore ? "lightbulb" : "calendar.badge.clock")
+                                .foregroundStyle(mode == .explore ? Color.indigo : Color.secondaryText)
+                            Text(schedulePreviewText(nextDays: nextDays))
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color.secondaryText)
+                        }
                     }
+                    redoSoonRow
                 }
             }
 
@@ -2701,6 +2755,71 @@ struct PrepDebriefSheet: View {
         }
         .padding(22)
         .frame(width: 530)
+    }
+
+    // MARK: Do it again soon
+
+    private var redoTarget: Date? {
+        redoChoice.map { $0.date(after: Date()) } ?? keptRedoAt
+    }
+
+    private func schedulePreviewText(nextDays: Int) -> String {
+        let spaced = nextDays == 1 ? "tomorrow" : "in \(nextDays) days"
+        if let at = redoTarget {
+            let when = Calendar.current.isDateInToday(at)
+                ? "at \(at.formatted(date: .omitted, time: .shortened))"
+                : (Calendar.current.isDateInTomorrow(at) ? "tomorrow" : at.formatted(.dateTime.weekday(.wide)))
+            return "Back in your queue \(when), blank file · spaced cold check after that"
+        }
+        if mode == .explore {
+            return nextDays == 1 ? "Deep dive · cold timed check-in tomorrow" : "Deep dive · cold timed check-in \(spaced) (no pace penalty)"
+        }
+        return "Next cold redo: \(spaced)"
+    }
+
+    private var redoSoonRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(redoTarget != nil ? Color.accentColor : Color.secondaryText)
+                Text("Do it again")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color.secondaryText)
+                if redoChoice == nil, let kept = keptRedoAt {
+                    redoChip(kept.formatted(date: .abbreviated, time: .shortened), selected: true) {
+                        keptRedoAt = nil
+                        touched.insert(.redo)
+                    }
+                }
+                ForEach(PrepRedoSoon.allCases) { choice in
+                    redoChip(choice.rawValue, selected: redoChoice == choice) {
+                        redoChoice = redoChoice == choice ? nil : choice
+                        if redoChoice != nil { keptRedoAt = nil }
+                        touched.insert(.redo)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .help("Bring this problem back from a blank file soon — e.g. after spending the session on one approach. A same-day redo doesn't count as the 2nd-day cold check.")
+            if redoTarget != nil {
+                TextField(approaches.first.map { "Focus for the redo (default: from blank: \($0))" } ?? "Focus for the redo (optional, e.g. try Kahn's BFS instead)",
+                          text: $redoFocus)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12))
+            }
+        }
+    }
+
+    private func redoChip(_ label: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                .padding(.horizontal, 8).frame(height: 24)
+                .foregroundStyle(selected ? Color.accentColor : Color.secondaryText)
+                .background(Capsule().fill(selected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05)))
+        }
+        .buttonStyle(.plainHit)
     }
 
     // MARK: Subviews
@@ -2891,7 +3010,7 @@ struct PrepDebriefSheet: View {
             hintLevel: hintLevel, aiAssisted: aiAssisted, failureMode: failureMode,
             assertsFirst: assertsFirst, statedComplexity: statedComplexity,
             selfCaughtBugs: selfCaughtBugs, externalBugs: externalBugs,
-            approaches: approaches, takeaway: takeaway
+            approaches: approaches, takeaway: takeaway, redoChoice: redoChoice
         )
         Task { @MainActor in
             let parsed = await store.parseDebrief(text: trimmed, item: activeItem, stopwatch: stopwatch)
@@ -2947,6 +3066,11 @@ struct PrepDebriefSheet: View {
             takeaway = t
             count += 1
         }
+        if !touched.contains(.redo), let r = p.redo, redoChoice != r {
+            redoChoice = r
+            keptRedoAt = nil
+            count += 1
+        }
         if let fuStatus = p.followUpStatus, let item = activeItem, let next = store.nextFollowUp(for: item.id) {
             store.setFollowUpStatus(listID: next.list.id, itemID: next.item.itemID,
                                     followUpID: next.followUp.id, status: fuStatus)
@@ -2970,6 +3094,7 @@ struct PrepDebriefSheet: View {
         externalBugs = snap.externalBugs
         approaches = snap.approaches
         takeaway = snap.takeaway
+        redoChoice = snap.redoChoice
         preParseSnapshot = nil
         parseStatus = nil
     }
@@ -3016,7 +3141,9 @@ struct PrepDebriefSheet: View {
                 aiWindowSeconds: editing.aiWindowSeconds ?? (aiAssisted ? 60 : 0),
                 mode: mode,
                 approaches: finalApproaches,
-                takeaway: takeaway.isEmpty ? nil : takeaway
+                takeaway: takeaway.isEmpty ? nil : takeaway,
+                redoAt: redoTarget,
+                redoFocus: redoFocus
             )
         } else {
             ok = store.logRep(
@@ -3040,7 +3167,9 @@ struct PrepDebriefSheet: View {
                 approaches: finalApproaches,
                 takeaway: takeaway.isEmpty ? nil : takeaway,
                 followUpID: stopwatch?.followUpID,
-                followUpPrompt: stopwatch?.followUpPrompt
+                followUpPrompt: stopwatch?.followUpPrompt,
+                redo: redoChoice,
+                redoFocus: redoFocus
             )
         }
         if ok {
