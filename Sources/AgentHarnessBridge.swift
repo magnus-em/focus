@@ -150,7 +150,8 @@ final class AgentHarnessBridge {
 
         let habits = prepStore.habitsSummary
         let weekTrack = Dictionary(uniqueKeysWithValues: prepStore.weeklyTrackMinutes(now: now).map { ($0.key.rawValue, ($0.value * 10).rounded() / 10) })
-        let dueItems: [AgentHarness.Snapshot.PrepDigest.DueItem] = prepStore.dueQueue.prefix(12).compactMap { st in
+        let dueSource = prepStore.focusedDueQueue.isEmpty ? prepStore.dueQueue : prepStore.focusedDueQueue
+        let dueItems: [AgentHarness.Snapshot.PrepDigest.DueItem] = dueSource.prefix(12).compactMap { st in
             guard let item = prepStore.item(for: st.itemID) else { return nil }
             return .init(
                 itemID: item.id,

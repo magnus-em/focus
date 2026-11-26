@@ -343,6 +343,9 @@ public struct PrepRep: Identifiable, Equatable, Sendable {
     public var approaches: [String]
     /// Crisp 1-line insight extracted from freeform reflection while `notes` keeps the raw journal text.
     public var takeaway: String?
+    /// Non-nil when this rep was specifically a timed follow-up round (kept separate from base-solve readiness).
+    public var followUpID: String?
+    public var followUpPrompt: String?
 
     public init(id: UUID = UUID(), itemID: String, title: String, track: ProblemDomain, topic: String,
                 difficulty: ProblemDifficulty, date: Date, rating: Confidence, seconds: Double?,
@@ -352,7 +355,8 @@ public struct PrepRep: Identifiable, Equatable, Sendable {
                 selfCaughtBugs: Int? = nil, externalBugs: Int? = nil,
                 statedComplexity: Bool? = nil, fromBlank: Bool? = nil,
                 aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil,
-                mode: PrepRepMode = .timed, approaches: [String] = [], takeaway: String? = nil) {
+                mode: PrepRepMode = .timed, approaches: [String] = [], takeaway: String? = nil,
+                followUpID: String? = nil, followUpPrompt: String? = nil) {
         self.id = id
         self.itemID = itemID
         self.title = title
@@ -378,8 +382,11 @@ public struct PrepRep: Identifiable, Equatable, Sendable {
         self.mode = mode
         self.approaches = approaches
         self.takeaway = takeaway
+        self.followUpID = followUpID
+        self.followUpPrompt = followUpPrompt
     }
 
+    public var isFollowUp: Bool { followUpID != nil }
     public var targetSeconds: Double { Double(targetMinutes * 60) }
     public var effectiveHintLevel: Int { hintLevel ?? (usedHelp ? 2 : 0) }
     public var isAIAssisted: Bool { aiAssisted ?? ((aiWindowSeconds ?? 0) >= 10) }
@@ -407,6 +414,8 @@ public struct PrepRepMeta: Codable, Equatable, Sendable {
     public var mode: PrepRepMode?
     public var approaches: [String]?
     public var takeaway: String?
+    public var followUpID: String?
+    public var followUpPrompt: String?
 
     public init(itemID: String, seconds: Double? = nil, targetMinutes: Int? = nil,
                 failureMode: PrepFailureMode? = nil, unrated: Bool = false,
@@ -414,7 +423,8 @@ public struct PrepRepMeta: Codable, Equatable, Sendable {
                 selfCaughtBugs: Int? = nil, externalBugs: Int? = nil,
                 statedComplexity: Bool? = nil, fromBlank: Bool? = nil,
                 aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil,
-                mode: PrepRepMode? = nil, approaches: [String]? = nil, takeaway: String? = nil) {
+                mode: PrepRepMode? = nil, approaches: [String]? = nil, takeaway: String? = nil,
+                followUpID: String? = nil, followUpPrompt: String? = nil) {
         self.itemID = itemID
         self.seconds = seconds
         self.targetMinutes = targetMinutes
@@ -431,6 +441,8 @@ public struct PrepRepMeta: Codable, Equatable, Sendable {
         self.mode = mode
         self.approaches = approaches
         self.takeaway = takeaway
+        self.followUpID = followUpID
+        self.followUpPrompt = followUpPrompt
     }
 }
 
@@ -677,7 +689,10 @@ public enum PrepScheduler {
     }
 
     public static func reviewState(for reps: [PrepRep], calendar: Calendar = .current) -> ReviewState? {
-        let rated = reps.filter { !$0.unrated }.sorted { $0.date < $1.date }
+        let allRated = reps.filter { !$0.unrated }.sorted { $0.date < $1.date }
+        let baseRated = allRated.filter { !$0.isFollowUp }
+        // Evaluate base-problem mastery strictly on base reps when present so a shaky follow-up doesn't regress a cold base.
+        let rated = baseRated.isEmpty ? allRated : baseRated
         guard let latest = rated.last else { return nil }
 
         let cleanDays = Set(rated.filter(\.isInterviewReady).map { calendar.startOfDay(for: $0.date) })
@@ -691,7 +706,7 @@ public enum PrepScheduler {
         let due = calendar.date(byAdding: .day, value: max(1, Int(interval.rounded())),
                                 to: calendar.startOfDay(for: latest.date)) ?? latest.date
         let mastery: PrepMastery
-        if latest.rating == .struggled || (latest.rating == .shaky && latest.usedHelp) {
+        if latest.rating == .struggled || (latest.rating == .shaky && (latest.usedHelp || latest.isAIAssisted || distinctCleanDays == 0)) {
             mastery = .shaky
         } else if interval >= 30 && distinctCleanDays >= 2 && (latest.isInterviewReady || (latest.mode == .explore && latest.isClean)) {
             mastery = .mastered
@@ -1290,9 +1305,12 @@ public enum PrepAnalytics {
 
         let aLogged = scoped.filter { $0.assertsFirst != nil }
         let aYes = aLogged.filter { $0.assertsFirst == true }.count
-        let hLogged = scoped.filter { $0.hintLevel != nil }
-        let zeroH = hLogged.filter { ($0.hintLevel ?? 0) == 0 }.count
-        let avgH = hLogged.isEmpty ? nil : Double(hLogged.reduce(0) { $0 + ($1.hintLevel ?? 0) }) / Double(hLogged.count)
+        let hLogged = scoped.filter { $0.hintLevel != nil || $0.usedHelp || $0.isAIAssisted }
+        let zeroH = hLogged.filter { $0.effectiveHintLevel == 0 && !$0.usedHelp && !$0.isAIAssisted }.count
+        let avgH = hLogged.isEmpty ? nil : Double(hLogged.reduce(0) { acc, r in
+            let lvl = r.effectiveHintLevel > 0 ? r.effectiveHintLevel : ((r.usedHelp || r.isAIAssisted) ? 1 : 0)
+            return acc + lvl
+        }) / Double(hLogged.count)
         let selfB = scoped.reduce(0) { $0 + max(0, $1.selfCaughtBugs ?? 0) }
         let extB = scoped.reduce(0) { $0 + max(0, $1.externalBugs ?? 0) }
         let cLogged = scoped.filter { $0.statedComplexity != nil }
@@ -1307,13 +1325,13 @@ public enum PrepAnalytics {
             let start = calendar.date(byAdding: .day, value: -7, to: end)!
             let slice = scoped.filter { $0.date >= start && $0.date < end }
             let sa = slice.filter { $0.assertsFirst != nil }
-            let sh = slice.filter { $0.hintLevel != nil }
+            let sh = slice.filter { $0.hintLevel != nil || $0.usedHelp || $0.isAIAssisted }
             let sc = slice.filter { $0.statedComplexity != nil }
             weekly.append(.init(
                 weekStart: start,
                 logged: slice.count,
                 assertsRate: sa.isEmpty ? nil : Double(sa.filter { $0.assertsFirst == true }.count) / Double(sa.count),
-                zeroHintRate: sh.isEmpty ? nil : Double(sh.filter { ($0.hintLevel ?? 0) == 0 }.count) / Double(sh.count),
+                zeroHintRate: sh.isEmpty ? nil : Double(sh.filter { $0.effectiveHintLevel == 0 && !$0.usedHelp && !$0.isAIAssisted }.count) / Double(sh.count),
                 cleanComplexityRate: sc.isEmpty ? nil : Double(sc.filter { $0.statedComplexity == true }.count) / Double(sc.count),
                 coldRate: slice.isEmpty ? nil : Double(slice.filter(\.isColdUnassisted).count) / Double(slice.count)
             ))

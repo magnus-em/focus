@@ -9,10 +9,17 @@ struct CompanyFinalBanner: View {
     @ObservedObject var store: PrepStore
     let list: PrepTargetList
     var openTargetsTab: () -> Void
+    var startAndOpen: ((PrepItem) -> Void)? = nil
+    var onLogItem: ((PrepItem, Int?) -> Void)? = nil
     @State private var showChecklist = false
+    @State private var showSprintGrid = true
 
     private var progress: PrepTargetProgress {
         store.targetProgress(for: list)
+    }
+
+    private var activeTier1: [PrepTargetItem] {
+        list.tier1Items.filter { !$0.alreadyAsked }
     }
 
     private var dateBadgeText: String? {
@@ -29,6 +36,10 @@ struct CompanyFinalBanner: View {
 
     var body: some View {
         let p = progress
+        let statuses = Dictionary(uniqueKeysWithValues: activeTier1.map { ($0.itemID, store.itemStatus(for: $0)) })
+        let untouchedCount = statuses.values.filter { $0.stage == .untouched }.count
+        let needsWorkCount = statuses.values.filter { $0.stage == .needsWork }.count
+
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -51,9 +62,22 @@ struct CompanyFinalBanner: View {
                             .padding(.horizontal, 8).padding(.vertical, 2)
                             .background(Capsule().fill(Color.primary.opacity(0.06)))
                     }
-                    Text("Bases cold: \(p.tier1BasesCold)/\(p.tier1Total) · 2nd-day verified: \(p.tier1SecondDayVerified)/\(p.tier1Total) · Follow-ups coded: \(p.tier1FollowUpsCoded)/\(p.tier1FollowUpsTotal)")
-                        .font(.system(size: 12).monospacedDigit())
-                        .foregroundStyle(Color.primary.opacity(0.85))
+                    HStack(spacing: 6) {
+                        Text("Bases cold \(p.tier1BasesCold)/\(p.tier1Total)")
+                            .foregroundStyle(p.tier1BasesCold == p.tier1Total ? Color.good : Color.primary.opacity(0.88))
+                        Text("·").foregroundStyle(Color.secondaryText)
+                        Text("2nd-day \(p.tier1SecondDayVerified)/\(p.tier1Total)")
+                            .foregroundStyle(Color.primary.opacity(0.85))
+                        Text("·").foregroundStyle(Color.secondaryText)
+                        Text("Follow-ups \(p.tier1FollowUpsCoded)/\(p.tier1FollowUpsTotal)")
+                            .foregroundStyle(Color.primary.opacity(0.85))
+                        if needsWorkCount > 0 || untouchedCount > 0 {
+                            Text("·").foregroundStyle(Color.secondaryText)
+                            Text("\(untouchedCount) untouched · \(needsWorkCount) shaky")
+                                .foregroundStyle(Color.secondaryText)
+                        }
+                    }
+                    .font(.system(size: 12).monospacedDigit())
                     Text("\(p.paceLine) — \(p.phase.guidance)")
                         .font(.system(size: 12))
                         .foregroundStyle(Color.secondaryText)
@@ -63,17 +87,18 @@ struct CompanyFinalBanner: View {
                 Button {
                     showChecklist.toggle()
                 } label: {
-                    Label("Pre-flight rules", systemImage: showChecklist ? "chevron.up" : "checklist")
+                    Label("Rules", systemImage: showChecklist ? "chevron.up" : "checklist")
                         .font(.system(size: 12, weight: .medium))
                         .padding(.horizontal, 10).frame(height: 30)
                         .background(Capsule().fill(Color.primary.opacity(0.07)))
                 }
                 .buttonStyle(.plainHit)
+                .help("Pre-flight interview habits checklist")
 
                 Button {
                     openTargetsTab()
                 } label: {
-                    Text("All \(list.items.count) targets")
+                    Text("Targets (\(list.items.count))")
                         .font(.system(size: 12, weight: .medium))
                         .padding(.horizontal, 10).frame(height: 30)
                         .background(Capsule().fill(Color.primary.opacity(0.07)))
@@ -83,7 +108,7 @@ struct CompanyFinalBanner: View {
                 Button {
                     store.startMock(preset: .swe60)
                 } label: {
-                    Label("60m Final Mock", systemImage: "timer")
+                    Label("60m Mock", systemImage: "timer")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 12).frame(height: 30)
@@ -111,6 +136,31 @@ struct CompanyFinalBanner: View {
                     }
                 }
             }
+
+            if !activeTier1.isEmpty {
+                Divider().opacity(0.4)
+                HStack {
+                    Text("Tier-1 sprint board (\(activeTier1.count) core problems · click any to start, follow up, or log)")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color.secondaryText)
+                    Spacer()
+                    Button(showSprintGrid ? "Hide board" : "Show board") {
+                        withAnimation(.easeInOut(duration: 0.15)) { showSprintGrid.toggle() }
+                    }
+                    .buttonStyle(.plainHit)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.secondaryText)
+                }
+
+                if showSprintGrid {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                        ForEach(activeTier1) { target in
+                            let st = statuses[target.itemID] ?? store.itemStatus(for: target)
+                            sprintTile(target: target, status: st)
+                        }
+                    }
+                }
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -120,6 +170,119 @@ struct CompanyFinalBanner: View {
                 .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .strokeBorder(list.track.color.opacity(0.28), lineWidth: 1))
         )
+    }
+
+    private func sprintTile(target: PrepTargetItem, status: PrepTargetItemStatus) -> some View {
+        let item = store.item(for: target.itemID)
+        let isRunning = store.state.running?.itemID == target.itemID
+        let detected = store.todayDetectedActivity.first { $0.item.id == target.itemID }
+        let dotColor = isRunning ? list.track.color : stageColor(status)
+        let statusLabel: String = {
+            if isRunning { return "Timing now" }
+            if detected != nil && !status.loggedToday { return "On screen" }
+            return status.badgeText
+        }()
+        let bgFill: Color = isRunning
+            ? list.track.color.opacity(0.12)
+            : (status.stage == .ready || status.stage == .secondDay ? Color.good.opacity(0.08) : Color.primary.opacity(0.04))
+
+        return Menu {
+            if let item {
+                Button {
+                    if let startAndOpen { startAndOpen(item) } else { store.start(item: item) }
+                } label: {
+                    Label("Start timed base (\(item.targetMinutes)m)", systemImage: "play.fill")
+                }
+                if let nextFU = target.nextFollowUp {
+                    Button {
+                        store.startFollowUp(item: item, followUp: nextFU, targetMinutes: 20)
+                        if item.supportsVSCode { store.openInVSCode(for: item, fresh: false) }
+                    } label: {
+                        Label("Start 20m follow-up", systemImage: "arrow.turn.down.right")
+                    }
+                }
+                Divider()
+                if item.supportsVSCode {
+                    Button {
+                        store.openInVSCode(for: item, fresh: false)
+                    } label: {
+                        Label("Open in VS Code", systemImage: "chevron.left.forwardslash.chevron.right")
+                    }
+                }
+                if let urlStr = item.leetCodeURL, let url = URL(string: urlStr) {
+                    Button {
+                        NSWorkspace.shared.open(url)
+                    } label: {
+                        Label("Open on LeetCode", systemImage: "arrow.up.right.square")
+                    }
+                }
+                if let onLogItem {
+                    Button {
+                        onLogItem(item, detected?.activeMinutes)
+                    } label: {
+                        Label("Log rep…", systemImage: "square.and.pencil")
+                    }
+                }
+            }
+            Divider()
+            Button {
+                openTargetsTab()
+            } label: {
+                Label("Inspect follow-ups in Targets", systemImage: "list.bullet.rectangle")
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) {
+                    Text("#\(target.rank)")
+                        .font(.system(size: 10.5, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(Color.secondaryText)
+                    Text(target.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    if status.loggedToday {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color.good)
+                    }
+                }
+                HStack(spacing: 5) {
+                    Circle().fill(dotColor).frame(width: 6, height: 6)
+                    Text(statusLabel)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(dotColor)
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    if status.followUpsTotal > 0 {
+                        let allDone = status.followUpsCoded >= status.followUpsTotal
+                        Text(allDone ? "✓ FU" : "\(status.followUpsCoded)/\(status.followUpsTotal) FU")
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(allDone ? Color.good : Color.secondaryText)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Capsule().fill(allDone ? Color.good.opacity(0.14) : Color.primary.opacity(0.06)))
+                    }
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(bgFill))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(isRunning ? list.track.color.opacity(0.45) : Color.primary.opacity(0.05), lineWidth: isRunning ? 1 : 0.5))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plainHit)
+        .help("\(target.title) — \(status.detail)")
+    }
+
+    private func stageColor(_ s: PrepTargetItemStatus) -> Color {
+        switch s.stage {
+        case .ready, .secondDay: return Color.good
+        case .baseCold:          return s.isSeedDoneOnly ? Color.accentColor : Color.good
+        case .needsWork:         return Color.orange
+        case .untouched:         return Color.secondaryText
+        }
     }
 }
 
@@ -131,8 +294,17 @@ struct PrepTargetsTabView: View {
     var onLogItem: (PrepItem, Int?) -> Void
     var openAsk: (String, String?) -> Void
 
+    private enum Tier1Filter: String, CaseIterable, Identifiable {
+        case all = "All"
+        case needsBase = "Needs base"
+        case followUps = "Follow-ups"
+        case cold = "Base cold"
+        var id: String { rawValue }
+    }
+
     @State private var selectedListID: String?
-    @State private var showTier2 = true
+    @State private var tier1Filter: Tier1Filter = .all
+    @State private var showTier2 = false
     @State private var showGenericFollowUps = false
     @State private var addingFollowUpForItemID: String?
     @State private var newFollowUpText = ""
@@ -144,13 +316,32 @@ struct PrepTargetsTabView: View {
         return store.activeTargetList ?? store.targetLists.first
     }
 
+    private func filteredTier1(_ items: [PrepTargetItem]) -> [PrepTargetItem] {
+        switch tier1Filter {
+        case .all:
+            return items
+        case .needsBase:
+            return items.filter { !$0.alreadyAsked && store.itemStatus(for: $0).needsBaseWork }
+        case .followUps:
+            return items.filter { !$0.alreadyAsked && !$0.uncodedFollowUps.isEmpty }
+        case .cold:
+            return items.filter { !$0.alreadyAsked && !store.itemStatus(for: $0).needsBaseWork }
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 topBar
                 if let list = currentList {
                     listHeaderCard(list)
-                    tierSection(title: "Tier 1 — High Frequency", subtitle: "Ranked by interview frequency; click follow-up pills to advance Unreviewed → Can explain → Coded.", list: list, items: list.tier1Items)
+                    tierSection(
+                        title: "Tier 1 — High Frequency Core",
+                        subtitle: "Ranked by interview frequency; click follow-up pills to advance Unreviewed → Can explain → Coded, or click ▶ 20m to time Round 2.",
+                        list: list,
+                        items: filteredTier1(list.tier1Items),
+                        showFilterBar: true
+                    )
                     DisclosureGroup(isExpanded: $showTier2) {
                         VStack(spacing: 8) {
                             ForEach(list.tier2Items) { target in
@@ -159,9 +350,12 @@ struct PrepTargetsTabView: View {
                         }
                         .padding(.top, 8)
                     } label: {
-                        HStack {
-                            Text("Tier 2 — Concept Coverage (\(list.tier2Items.count))")
+                        HStack(spacing: 8) {
+                            Text("Tier 2 — Backup Coverage (\(list.tier2Items.count))")
                                 .font(.system(size: 14, weight: .semibold))
+                            Text("Open only if ahead on Tier 1")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.secondaryText)
                             Spacer()
                         }
                     }
@@ -293,14 +487,34 @@ struct PrepTargetsTabView: View {
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
     }
 
-    private func tierSection(title: String, subtitle: String, list: PrepTargetList, items: [PrepTargetItem]) -> some View {
+    private func tierSection(title: String, subtitle: String, list: PrepTargetList, items: [PrepTargetItem], showFilterBar: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 15, weight: .semibold))
-                Text(subtitle).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 15, weight: .semibold))
+                    Text(subtitle).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                }
+                Spacer(minLength: 8)
+                if showFilterBar {
+                    Picker("", selection: $tier1Filter) {
+                        ForEach(Tier1Filter.allCases) { f in
+                            Text(f.rawValue).tag(f)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 290)
+                }
             }
-            ForEach(items) { target in
-                targetRow(target, in: list)
+            if items.isEmpty {
+                Text("No Tier-1 problems in this filter.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color.secondaryText)
+                    .padding(.vertical, 6)
+            } else {
+                ForEach(items) { target in
+                    targetRow(target, in: list)
+                }
             }
         }
         .padding(16)
@@ -311,10 +525,13 @@ struct PrepTargetsTabView: View {
     private func targetRow(_ target: PrepTargetItem, in list: PrepTargetList) -> some View {
         let catalogItem = store.item(for: target.itemID)
         let state = store.reviewStates[target.itemID]
-        let statusInfo = displayStatus(target: target, state: state)
+        let itemStatus = store.itemStatus(for: target)
+        let statusInfo = displayStatus(status: itemStatus, target: target)
         let todayRep = store.todayReps.first(where: { $0.itemID == target.itemID })
         let detectedToday = store.todayDetectedActivity.first(where: { $0.item.id == target.itemID })
-        let lastRep = store.history(of: target.itemID).first(where: { !$0.unrated })
+        let allHistory = store.history(of: target.itemID)
+        let lastRatedBase = allHistory.first(where: { !$0.unrated && !$0.isFollowUp }) ?? allHistory.first(where: { !$0.unrated })
+        let lastUnrated = allHistory.first(where: { $0.unrated })
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 10) {
@@ -333,9 +550,18 @@ struct PrepTargetsTabView: View {
                             .foregroundStyle(statusInfo.color)
                             .padding(.horizontal, 7).padding(.vertical, 2)
                             .background(Capsule().fill(statusInfo.color.opacity(0.14)))
+                        if itemStatus.followUpsTotal > 0 {
+                            let allFU = itemStatus.followUpsCoded >= itemStatus.followUpsTotal
+                            Text(allFU ? "FU ✓" : "\(itemStatus.followUpsCoded)/\(itemStatus.followUpsTotal) FU")
+                                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                .foregroundStyle(allFU ? Color.good : Color.secondaryText)
+                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                .background(Capsule().fill(allFU ? Color.good.opacity(0.12) : Color.primary.opacity(0.06)))
+                        }
                         if let todayRep {
                             let mins = todayRep.seconds.map { " · \(PrepClock.minutesLabel($0 / 60))" } ?? ""
-                            Label("Logged today (\(todayRep.rating.rawValue)\(mins))", systemImage: "checkmark.circle.fill")
+                            let fuTag = todayRep.isFollowUp ? "FU " : ""
+                            Label("Logged today (\(fuTag)\(todayRep.rating.rawValue)\(mins))", systemImage: "checkmark.circle.fill")
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(Color.good)
                                 .padding(.horizontal, 7).padding(.vertical, 2)
@@ -353,14 +579,21 @@ struct PrepTargetsTabView: View {
                         }
                     }
                     if todayRep == nil {
-                        if let lastRep {
+                        if let lastRep = lastRatedBase {
                             let mins = lastRep.seconds.map { " · \(PrepClock.minutesLabel($0 / 60))" } ?? ""
                             let modeStr = lastRep.mode == .explore ? " · Deep dive" : ""
-                            Text("Last logged \(lastRep.date.formatted(.dateTime.month(.abbreviated).day())): \(lastRep.rating.rawValue)\(modeStr)\(mins)")
+                            let aiStr = lastRep.isAIAssisted ? " · AI" : ""
+                            Text("Last timed rep \(lastRep.date.formatted(.dateTime.month(.abbreviated).day())): \(lastRep.rating.rawValue)\(modeStr)\(aiStr)\(mins)")
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(Color.secondaryText)
+                        } else if let unrated = lastUnrated {
+                            let mins = unrated.seconds.map { " (\(PrepClock.minutesLabel($0 / 60)))" } ?? ""
+                            let seedHint = target.seedStatus == .done ? " · Seed: Done (verify timed cold)" : " — needs timed cold rep"
+                            Text("Accepted on LeetCode \(unrated.date.formatted(.dateTime.month(.abbreviated).day()))\(mins), unrated\(seedHint)")
                                 .font(.system(size: 11).monospacedDigit())
                                 .foregroundStyle(Color.secondaryText)
                         } else if !target.alreadyAsked {
-                            Text("No logged reps in Focus yet")
+                            Text(itemStatus.detail)
                                 .font(.system(size: 11))
                                 .foregroundStyle(Color.secondaryText)
                         }
@@ -525,23 +758,17 @@ struct PrepTargetsTabView: View {
         newFollowUpText = ""
     }
 
-    private func displayStatus(target: PrepTargetItem, state: PrepScheduler.ReviewState?) -> (text: String, color: Color) {
+    private func displayStatus(status: PrepTargetItemStatus, target: PrepTargetItem) -> (text: String, color: Color) {
         if target.alreadyAsked { return ("Asked in screen", Color.secondaryText) }
-        if let state {
-            switch state.mastery {
-            case .mastered: return ("Mastered", Color.good)
-            case .solid: return (state.hasDistinctDayCleanRedo ? "Clean" : "Solid (1 day)", Color.good)
-            case .learning: return ("Learning", Color.accentColor)
-            case .shaky: return ("Needs redo", Color.orange)
-            case .untouched: break
-            }
-        }
-        switch target.seedStatus {
-        case .redo: return ("REDO", Color.orange)
-        case .attempted: return ("Coded w/ help", Color.orange)
-        case .notDone: return ("New", Color.accentColor)
-        case .done: return ("Base done", Color.good)
-        case .asked: return ("Asked in screen", Color.secondaryText)
+        switch status.stage {
+        case .ready, .secondDay:
+            return (status.badgeText, Color.good)
+        case .baseCold:
+            return (status.badgeText, status.isSeedDoneOnly ? Color.accentColor : Color.good)
+        case .needsWork:
+            return (status.badgeText, Color.orange)
+        case .untouched:
+            return (status.badgeText, status.hasUnratedAccept ? Color.accentColor : Color.secondaryText)
         }
     }
 

@@ -398,10 +398,34 @@ public enum Strategist {
             minutes: 25
         )
 
+        let inCompanyFinal = input.activeTargetCompany != nil && !input.topTargets.isEmpty
+        let secondTargetStep: PlanStep? = inCompanyFinal && input.topTargets.count >= 2 ? {
+            let t = input.topTargets[1]
+            let company = input.activeTargetCompany ?? "Target"
+            return PlanStep(
+                id: "secondary-target", kind: .coldPrep, category: FocusCategories.leetCode,
+                title: "Cold rep: \(t.title) (\(company))",
+                detail: t.reason,
+                minutes: 25, itemID: t.itemID
+            )
+        }() : nil
+
+        let thirdTargetStep: PlanStep? = inCompanyFinal && input.topTargets.count >= 3 ? {
+            let t = input.topTargets[2]
+            let company = input.activeTargetCompany ?? "Target"
+            return PlanStep(
+                id: "third-target", kind: .coldPrep, category: FocusCategories.leetCode,
+                title: "Follow-up / redo: \(t.title) (\(company))",
+                detail: t.reason,
+                minutes: 25, itemID: t.itemID
+            )
+        }() : nil
+
         let warmupStep = PlanStep(
-            id: "warmup", kind: .calibration, category: "Quant",
-            title: "5m Quant Flash / 90% Calibration",
-            detail: "Quick mental math or confidence-interval sprint to lock in focus.",
+            id: "warmup", kind: inCompanyFinal ? .coldPrep : .calibration,
+            category: inCompanyFinal ? FocusCategories.leetCode : "Quant",
+            title: inCompanyFinal ? "5m debrief & edge-case check" : "5m Quant Flash / 90% Calibration",
+            detail: inCompanyFinal ? "Log asserts-first, bugs, and complexity cleanly before moving on." : "Quick mental math or confidence-interval sprint to lock in focus.",
             minutes: 5
         )
 
@@ -413,26 +437,50 @@ public enum Strategist {
         )
 
         let b30 = BucketPlan(budgetMinutes: 30, theme: "Fast cold win", steps: [primaryStep, warmupStep])
-        let b60 = BucketPlan(budgetMinutes: 60, theme: "Cold prep + live grill", steps: [primaryStep, grillStep])
+        let b60 = BucketPlan(
+            budgetMinutes: 60,
+            theme: secondTargetStep != nil ? "2 cold \(input.activeTargetCompany ?? "target") reps" : "Cold prep + live grill",
+            steps: secondTargetStep != nil ? [primaryStep, secondTargetStep!, breakStep] : [primaryStep, grillStep]
+        )
         let b90 = BucketPlan(
             budgetMinutes: 90,
-            theme: input.urgentCourseCode != nil ? "Cold prep + \(input.urgentCourseCode!) + warmup" : "Cold prep + fundamentals",
-            steps: [primaryStep, courseStep, PlanStep(id: "b90-rec", kind: input.recruitingUntouchedToday ? .recruiting : .agentGrill,
-                                                      category: input.recruitingUntouchedToday ? "Recruiting" : "Quant",
-                                                      title: input.recruitingUntouchedToday ? "Recruiting floor (2 apps)" : "25m Neon fundamentals grill",
-                                                      detail: input.recruitingUntouchedToday ? "Clear today's avoided recruiting floor." : "Zero-hint CS/Math derivation drill.",
-                                                      minutes: 25, skillName: input.recruitingUntouchedToday ? nil : "cs-systems-grill")]
+            theme: inCompanyFinal
+                ? "\(input.activeTargetCompany ?? "Target") double + \(input.urgentCourseCode ?? "debrief")"
+                : (input.urgentCourseCode != nil ? "Cold prep + \(input.urgentCourseCode!) + warmup" : "Cold prep + fundamentals"),
+            steps: secondTargetStep != nil
+                ? [primaryStep, secondTargetStep!, courseStep]
+                : [primaryStep, courseStep, PlanStep(id: "b90-rec", kind: input.recruitingUntouchedToday ? .recruiting : .agentGrill,
+                                                     category: input.recruitingUntouchedToday ? "Recruiting" : "Quant",
+                                                     title: input.recruitingUntouchedToday ? "Recruiting floor (2 apps)" : "25m Neon fundamentals grill",
+                                                     detail: input.recruitingUntouchedToday ? "Clear today's avoided recruiting floor." : "Zero-hint CS/Math derivation drill.",
+                                                     minutes: 25, skillName: input.recruitingUntouchedToday ? nil : "cs-systems-grill")]
         )
         let b120 = BucketPlan(
             budgetMinutes: 120,
-            theme: "Deep double-block",
-            steps: [primaryStep, grillStep, breakStep, courseStep, PlanStep(id: "b120-cal", kind: .calibration, category: "Quant",
-                                                                            title: "10m calibration + debrief", detail: "Log notes and check cold-unassisted rate.", minutes: 10)]
+            theme: inCompanyFinal ? "\(input.activeTargetCompany ?? "Target") sprint + course block" : "Deep double-block",
+            steps: secondTargetStep != nil
+                ? [primaryStep, secondTargetStep!, breakStep, thirdTargetStep ?? courseStep, courseStep]
+                : [primaryStep, grillStep, breakStep, courseStep, PlanStep(id: "b120-cal", kind: .calibration, category: "Quant",
+                                                                           title: "10m calibration + debrief", detail: "Log notes and check cold-unassisted rate.", minutes: 10)]
         )
         let b240 = BucketPlan(
             budgetMinutes: 240,
-            theme: "Full high-leverage study half-day",
-            steps: [
+            theme: inCompanyFinal ? "\(input.activeTargetCompany ?? "Target") final rehearsal + coursework" : "Full high-leverage study half-day",
+            steps: inCompanyFinal ? [
+                PlanStep(id: "b240-mock", kind: .coldPrep, category: primaryStep.category,
+                         title: input.activeTargetCompany.map { "60m \($0) timed mock (zero AI)" } ?? "60m timed mock (zero AI)",
+                         detail: "Strict checkpoints (5m asserts, 20m green base, 45m follow-up).",
+                         minutes: 60, itemID: primaryStep.itemID),
+                breakStep,
+                secondTargetStep ?? primaryStep,
+                thirdTargetStep ?? PlanStep(id: "b240-fu", kind: .coldPrep, category: FocusCategories.leetCode,
+                                            title: "30m Tier-1 follow-ups", detail: "Code top uncoded follow-up variations cold.", minutes: 30),
+                breakStep,
+                PlanStep(id: "b240-course", kind: courseStep.kind, category: courseStep.category,
+                         title: courseStep.title, detail: courseStep.detail, minutes: 50),
+                recruitingStep,
+                breakStep
+            ] : [
                 PlanStep(id: "b240-mock", kind: .coldPrep, category: primaryStep.category,
                          title: input.activeTargetCompany.map { "60m \($0) timed mock (zero AI)" } ?? "60m timed mock (zero AI)",
                          detail: "Strict checkpoints (5m asserts, 20m green base, 45m follow-up).",

@@ -229,6 +229,33 @@ final class PrepStore: ObservableObject {
         PrepTargetPlanner.progress(for: list, reps: reps, states: reviewStates, now: now)
     }
 
+    func itemStatus(for target: PrepTargetItem, now: Date = Date()) -> PrepTargetItemStatus {
+        PrepTargetPlanner.itemStatus(for: target, reps: reps, state: reviewStates[target.itemID], now: now)
+    }
+
+    var activeTargetProgress: PrepTargetProgress? {
+        activeTargetList.map { targetProgress(for: $0) }
+    }
+
+    var activeTargetItemIDs: Set<String> {
+        Set(activeTargetList?.items.map(\.itemID) ?? [])
+    }
+
+    /// Due cold redos scoped to the active company target list during Company Final Mode,
+    /// or the full spaced-repetition queue otherwise.
+    var focusedDueQueue: [PrepScheduler.ReviewState] {
+        guard activeTargetList != nil else { return dueQueue }
+        let ids = activeTargetItemIDs
+        return dueQueue.filter { ids.contains($0.itemID) }
+    }
+
+    /// Legacy off-target redos paused while Company Final Mode is active.
+    var offTargetDueQueue: [PrepScheduler.ReviewState] {
+        guard activeTargetList != nil else { return [] }
+        let ids = activeTargetItemIDs
+        return dueQueue.filter { !ids.contains($0.itemID) }
+    }
+
     func rankedTargets(for list: PrepTargetList, respectTodayState: Bool = false, now: Date = Date()) -> [PrepTargetPlanner.RankedTarget] {
         resetDailySkipsIfNeeded()
         let todayDone: Set<String> = respectTodayState
@@ -255,7 +282,7 @@ final class PrepStore: ObservableObject {
             }
         }
         rebuildPlan()
-        StrategistStore.shared.refreshDeterministic(selectRecommendedBucket: false)
+        StrategistStore.shared.notifyPrepProgressChanged(forceRefresh: true)
         AgentHarnessBridge.shared.requestExport()
     }
 
@@ -276,7 +303,7 @@ final class PrepStore: ObservableObject {
         if changed {
             saveTargets()
             rebuildPlan()
-            StrategistStore.shared.refreshDeterministic(selectRecommendedBucket: false)
+            StrategistStore.shared.notifyPrepProgressChanged(forceRefresh: true)
             AgentHarnessBridge.shared.requestExport()
         }
     }
@@ -361,7 +388,7 @@ final class PrepStore: ObservableObject {
             targetLists[li].updatedAt = Date()
             saveTargets()
             rebuildPlan()
-            StrategistStore.shared.refreshDeterministic(selectRecommendedBucket: false)
+            StrategistStore.shared.notifyPrepProgressChanged(forceRefresh: true)
             AgentHarnessBridge.shared.requestExport()
         }
     }
@@ -390,6 +417,8 @@ final class PrepStore: ObservableObject {
         }
         saveTargets()
         rebuildPlan()
+        StrategistStore.shared.notifyPrepProgressChanged(forceRefresh: true)
+        AgentHarnessBridge.shared.requestExport()
     }
 
     func cycleFollowUpStatus(listID: String, itemID: String, followUpID: String) {
@@ -401,6 +430,8 @@ final class PrepStore: ObservableObject {
         targetLists[li].updatedAt = Date()
         saveTargets()
         rebuildPlan()
+        StrategistStore.shared.notifyPrepProgressChanged(loggedItemID: itemID)
+        AgentHarnessBridge.shared.requestExport()
     }
 
     func setFollowUpStatus(listID: String, itemID: String, followUpID: String, status: PrepFollowUp.Status) {
@@ -412,6 +443,8 @@ final class PrepStore: ObservableObject {
         targetLists[li].updatedAt = Date()
         saveTargets()
         rebuildPlan()
+        StrategistStore.shared.notifyPrepProgressChanged(loggedItemID: itemID)
+        AgentHarnessBridge.shared.requestExport()
     }
 
     func addFollowUp(listID: String, itemID: String, prompt: String) {
@@ -523,6 +556,9 @@ final class PrepStore: ObservableObject {
         var solved = Set<String>()
 
         for e in sorted {
+            let trimmedTitle = e.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedURL = e.url.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedTitle.isEmpty || !trimmedURL.isEmpty else { continue }
             let meta = state.metaByID[e.id.uuidString]
             let matchedItem = resolveItem(for: e, meta: meta)
             let itemID = meta?.itemID ?? matchedItem?.id ?? syntheticID(for: e)
@@ -556,7 +592,9 @@ final class PrepStore: ObservableObject {
                 aiWindowSeconds: meta?.aiWindowSeconds,
                 mode: meta?.mode ?? .timed,
                 approaches: meta?.approaches ?? [],
-                takeaway: meta?.takeaway
+                takeaway: meta?.takeaway,
+                followUpID: meta?.followUpID,
+                followUpPrompt: meta?.followUpPrompt
             ))
             solved.insert(itemID)
         }
@@ -1049,7 +1087,8 @@ final class PrepStore: ObservableObject {
                 statedComplexity: Bool? = nil, fromBlank: Bool? = nil,
                 aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil,
                 mode: PrepRepMode = .timed, approaches: [String] = [],
-                takeaway: String? = nil) -> Bool {
+                takeaway: String? = nil,
+                followUpID: String? = nil, followUpPrompt: String? = nil) -> Bool {
         let effectiveAI = aiAssisted ?? ((aiWindowSeconds ?? 0) >= 10)
         let effectiveUsedHelp = usedHelp || ((hintLevel ?? 0) > 0) || effectiveAI
         let entryID = UUID()
@@ -1091,7 +1130,9 @@ final class PrepStore: ObservableObject {
             aiWindowSeconds: aiWindowSeconds,
             mode: mode,
             approaches: cleanApproaches.isEmpty ? nil : cleanApproaches,
-            takeaway: (cleanTakeaway?.isEmpty ?? true) ? nil : cleanTakeaway
+            takeaway: (cleanTakeaway?.isEmpty ?? true) ? nil : cleanTakeaway,
+            followUpID: followUpID,
+            followUpPrompt: followUpPrompt
         )
         if let stopwatchID {
             state.unloggedStopwatches.removeAll { $0.id == stopwatchID }
@@ -1102,6 +1143,7 @@ final class PrepStore: ObservableObject {
         }
         saveState()
         recomputeReps(from: problemStore.problems)
+        StrategistStore.shared.notifyPrepProgressChanged(loggedItemID: item.id)
         return true
     }
 
@@ -1157,7 +1199,9 @@ final class PrepStore: ObservableObject {
             aiWindowSeconds: aiWindowSeconds ?? prevMeta?.aiWindowSeconds,
             mode: mode,
             approaches: cleanApproaches.isEmpty ? nil : cleanApproaches,
-            takeaway: (cleanTakeaway?.isEmpty ?? true) ? nil : cleanTakeaway
+            takeaway: (cleanTakeaway?.isEmpty ?? true) ? nil : cleanTakeaway,
+            followUpID: prevMeta?.followUpID,
+            followUpPrompt: prevMeta?.followUpPrompt
         )
         saveState()
         recomputeReps(from: problemStore.problems)
@@ -1778,7 +1822,8 @@ final class PrepStore: ObservableObject {
         let weekStart = Calendar.current.date(byAdding: .day, value: -6, to: Calendar.current.startOfDay(for: now)) ?? .distantPast
         let w = PrepAnalytics.window(prep.reps.filter { $0.date >= weekStart })
         let failures = PrepAnalytics.failureModes(prep.reps, days: 30, now: now).prefix(5)
-        let due = prep.dueQueue.prefix(detailed ? 10 : 5).compactMap { state -> String? in
+        let scopedDue = prep.focusedDueQueue
+        let due = scopedDue.prefix(detailed ? 10 : 5).compactMap { state -> String? in
             guard let item = prep.item(for: state.itemID) else { return nil }
             return "\(item.title) [\(item.track.rawValue)]"
         }
@@ -1791,12 +1836,26 @@ final class PrepStore: ObservableObject {
             "- Last 7 days: \(PrepClock.minutesLabel(week.values.reduce(0, +))) (\(fmtTracks(week))); \(w.ratedReps) rated reps"
                 + (w.readyShare.map { ", \(Int(($0 * 100).rounded()))% interview-ready" } ?? ""),
         ]
-        if let u = prep.state.config.upcomingInterview {
-            let trackName = u.track?.rawValue ?? "All tracks"
-            lines.append("- Upcoming interview: \(u.title) (\(trackName)) on \(u.date.formatted(date: .abbreviated, time: .omitted))")
-        }
-        if !due.isEmpty {
-            lines.append("- Due cold redos (\(prep.dueQueue.count)): " + due.joined(separator: "; "))
+        if let active = prep.activeTargetList {
+            let prog = prep.targetProgress(for: active, now: now)
+            lines.append("- Active Company Final Mode: \(active.company) \(active.role) (\(prog.paceLine); Bases cold \(prog.tier1BasesCold)/\(prog.tier1Total), 2nd-day \(prog.tier1SecondDayVerified)/\(prog.tier1Total), Tier-1 follow-ups \(prog.tier1FollowUpsCoded)/\(prog.tier1FollowUpsTotal))")
+            let t1 = active.tier1Items.filter { !$0.alreadyAsked }
+            let untouched = t1.filter { prep.itemStatus(for: $0, now: now).stage == .untouched }.map(\.title)
+            let needsWork = t1.filter { prep.itemStatus(for: $0, now: now).stage == .needsWork }.map(\.title)
+            if !untouched.isEmpty { lines.append("  - Tier-1 untouched (priority sweep): \(untouched.joined(separator: ", "))") }
+            if !needsWork.isEmpty { lines.append("  - Tier-1 shaky/needs timed clean rep: \(needsWork.joined(separator: ", "))") }
+            if !due.isEmpty {
+                lines.append("- Target-list cold redos due (\(scopedDue.count)): " + due.joined(separator: "; "))
+            }
+            lines.append("- Note: \(prep.offTargetDueQueue.count) off-target legacy LeetCode redos are paused during \(active.company) Final Mode — do NOT assign off-target problems like Add Binary or Two Sum.")
+        } else {
+            if let u = prep.state.config.upcomingInterview {
+                let trackName = u.track?.rawValue ?? "All tracks"
+                lines.append("- Upcoming interview: \(u.title) (\(trackName)) on \(u.date.formatted(date: .abbreviated, time: .omitted))")
+            }
+            if !due.isEmpty {
+                lines.append("- Due cold redos (\(scopedDue.count)): " + due.joined(separator: "; "))
+            }
         }
         if !failures.isEmpty {
             lines.append("- Top failure modes (30d): " + failures.map { "\($0.mode.rawValue) (\($0.count)×)" }.joined(separator: ", "))

@@ -554,4 +554,99 @@ final class NextWaveCoreTests: XCTestCase {
         XCTAssertEqual(cDecoded.followUpID, "noi-uf")
         XCTAssertEqual(cDecoded.withinTarget, true)
     }
+
+    func testHabitsZeroHintCountsAIAssistAndUsedHelp() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let clean = PrepRep(
+            itemID: "lc:daily-temperatures", title: "Daily Temperatures", track: .swe, topic: "Stack",
+            difficulty: .medium, date: now.addingTimeInterval(-3600), rating: .solid, seconds: 720,
+            targetMinutes: 25, usedHelp: false, hintLevel: 0, aiAssisted: false
+        )
+        let aiUsedWithZeroHintLevel = PrepRep(
+            itemID: "lc:number-of-islands", title: "Number of Islands", track: .swe, topic: "Graphs",
+            difficulty: .medium, date: now, rating: .shaky, seconds: 1440,
+            targetMinutes: 25, usedHelp: true, hintLevel: 0, aiAssisted: true
+        )
+        let h = PrepAnalytics.habits([clean, aiUsedWithZeroHintLevel], days: 28, now: now)
+        XCTAssertEqual(h.hintLogged, 2)
+        XCTAssertEqual(h.zeroHintCount, 1)
+        XCTAssertEqual(h.zeroHintRate ?? -1, 0.5, accuracy: 0.001)
+    }
+
+    func testTargetItemStatusSeparatesFollowUpsBaseRegressionsAndUnratedLC() {
+        let cal = Calendar(identifier: .gregorian)
+        let nov24 = cal.date(from: DateComponents(year: 2026, month: 11, day: 24, hour: 12))!
+        let nov26 = cal.date(from: DateComponents(year: 2026, month: 11, day: 26, hour: 12))!
+
+        let targetA = PrepTargetItem(
+            itemID: "lc:daily-temperatures", rank: 11, tier: 1, title: "Daily Temperatures",
+            seedStatus: .done, followUps: [PrepFollowUp(id: "dt-circ", prompt: "Circular array")]
+        )
+        let cleanBase = PrepRep(
+            itemID: "lc:daily-temperatures", title: "Daily Temperatures", track: .swe, topic: "Stack",
+            difficulty: .medium, date: nov24, rating: .solid, seconds: 720,
+            targetMinutes: 25, usedHelp: false, aiAssisted: false
+        )
+        let shakyFollowUp = PrepRep(
+            itemID: "lc:daily-temperatures", title: "Daily Temperatures", track: .swe, topic: "Stack",
+            difficulty: .medium, date: nov26, rating: .shaky, seconds: 1100,
+            targetMinutes: 20, usedHelp: false, aiAssisted: false,
+            followUpID: "dt-circ", followUpPrompt: "Circular array"
+        )
+        let statesA = PrepScheduler.allStates([cleanBase, shakyFollowUp], calendar: cal)
+        let statusA = PrepTargetPlanner.itemStatus(for: targetA, reps: [cleanBase, shakyFollowUp], state: statesA[targetA.itemID], now: nov26, calendar: cal)
+        // Shaky follow-up must NOT regress a clean base solve.
+        XCTAssertEqual(statusA.stage, .baseCold)
+        XCTAssertEqual(statusA.badgeText, "Base cold")
+        XCTAssertTrue(statusA.loggedToday)
+
+        // Base regression AFTER an older clean base MUST be detected.
+        let targetB = PrepTargetItem(itemID: "lc:number-of-islands", rank: 1, tier: 1, title: "Number of Islands", seedStatus: .redo)
+        let oldClean = PrepRep(
+            itemID: "lc:number-of-islands", title: "Number of Islands", track: .swe, topic: "Graphs",
+            difficulty: .medium, date: nov24, rating: .solid, seconds: 1100,
+            targetMinutes: 25, usedHelp: false, aiAssisted: false
+        )
+        let regressedBase = PrepRep(
+            itemID: "lc:number-of-islands", title: "Number of Islands", track: .swe, topic: "Graphs",
+            difficulty: .medium, date: nov26, rating: .shaky, seconds: 1440,
+            targetMinutes: 25, usedHelp: true, aiAssisted: true
+        )
+        let statesB = PrepScheduler.allStates([oldClean, regressedBase], calendar: cal)
+        let statusB = PrepTargetPlanner.itemStatus(for: targetB, reps: [oldClean, regressedBase], state: statesB[targetB.itemID], now: nov26, calendar: cal)
+        XCTAssertEqual(statusB.stage, .needsWork)
+        XCTAssertEqual(statusB.badgeText, "AI help")
+
+        // Unrated LeetCode accept surfaces honestly instead of pretending untouched.
+        let targetC = PrepTargetItem(itemID: "lc:making-a-large-island", rank: 5, tier: 1, title: "Making A Large Island", seedStatus: .attempted)
+        let unratedLC = PrepRep(
+            itemID: "lc:making-a-large-island", title: "Making A Large Island", track: .swe, topic: "Graphs",
+            difficulty: .hard, date: nov24, rating: .solid, seconds: 5160,
+            targetMinutes: 35, usedHelp: false, unrated: true
+        )
+        let statusC = PrepTargetPlanner.itemStatus(for: targetC, reps: [unratedLC], state: nil, now: nov26, calendar: cal)
+        XCTAssertEqual(statusC.stage, .untouched)
+        XCTAssertEqual(statusC.badgeText, "LC unrated")
+        XCTAssertTrue(statusC.hasUnratedAccept)
+    }
+
+    func testDeterministicStrategistUsesCompanyTargetsInsteadOfQuantFlash() {
+        let inputs = Strategist.Inputs(
+            activeTargetCompany: "Anduril (Lattice)",
+            topTargetItemID: "lc:pacific-atlantic-water-flow",
+            topTargetTitle: "Pacific Atlantic Water Flow",
+            topTargetReason: "Anduril #4 · not attempted yet",
+            topTargets: [
+                .init(itemID: "lc:pacific-atlantic-water-flow", title: "Pacific Atlantic Water Flow", reason: "Anduril #4"),
+                .init(itemID: "lc:design-circular-queue", title: "Design Circular Queue", reason: "Anduril #8"),
+                .init(itemID: "lc:rotting-oranges", title: "Rotting Oranges", reason: "Anduril #7"),
+            ]
+        )
+        let plan = Strategist.deterministicPlan(inputs)
+        let b60 = plan.bucket(for: 60)
+        XCTAssertNotNil(b60)
+        let itemIDs = b60?.steps.compactMap(\.itemID) ?? []
+        XCTAssertEqual(itemIDs, ["lc:pacific-atlantic-water-flow", "lc:design-circular-queue"])
+        XCTAssertFalse(b60?.steps.contains { $0.category == "Quant" } ?? true)
+    }
 }

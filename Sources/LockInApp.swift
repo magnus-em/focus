@@ -278,8 +278,9 @@ struct FocusApp: App {
                                   initialScroll: galleryScroll)
                     .modelContainer(focusContainer),
                     name: name, dark: dark, size: NSSize(width: 1240, height: 860))
-            case "prep-today", "prep-bank", "prep-readiness", "leetcode-stats", "leetcode-grind":
+            case "prep-today", "prep-targets", "prep-bank", "prep-readiness", "leetcode-stats", "leetcode-grind":
                 let prepTab: PrepHubView.Tab = (base == "prep-readiness" || base == "leetcode-stats") ? .readiness
+                    : base == "prep-targets" ? .targets
                     : base == "prep-bank" ? .bank : .today
                 DesignGallery.show(PrepHubView(store: prep, settings: appSettings, initialTab: prepTab),
                     name: name, dark: dark, size: NSSize(width: 1140, height: 960))

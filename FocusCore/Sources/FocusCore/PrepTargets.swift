@@ -213,6 +213,40 @@ public struct PrepTargetProgress: Equatable, Sendable {
     }
 }
 
+public struct PrepTargetItemStatus: Equatable, Sendable {
+    public enum Stage: String, Equatable, Sendable {
+        case untouched  = "Untouched"
+        case needsWork  = "Needs work"
+        case baseCold   = "Base cold"
+        case secondDay  = "2nd-day clean"
+        case ready      = "Ready"
+    }
+
+    public var stage: Stage
+    public var badgeText: String
+    public var detail: String
+    public var followUpsCoded: Int
+    public var followUpsTotal: Int
+    public var hasUnratedAccept: Bool
+    public var loggedToday: Bool
+    public var isSeedDoneOnly: Bool
+    public var needsBaseWork: Bool { stage == .untouched || stage == .needsWork }
+
+    public init(stage: Stage, badgeText: String, detail: String,
+                followUpsCoded: Int, followUpsTotal: Int,
+                hasUnratedAccept: Bool = false, loggedToday: Bool = false,
+                isSeedDoneOnly: Bool = false) {
+        self.stage = stage
+        self.badgeText = badgeText
+        self.detail = detail
+        self.followUpsCoded = followUpsCoded
+        self.followUpsTotal = followUpsTotal
+        self.hasUnratedAccept = hasUnratedAccept
+        self.loggedToday = loggedToday
+        self.isSeedDoneOnly = isSeedDoneOnly
+    }
+}
+
 // MARK: - Company Final Mode Planner
 
 public enum PrepTargetPlanner {
@@ -227,12 +261,127 @@ public enum PrepTargetPlanner {
         public var isCleanlyMastered: Bool
     }
 
+    public static func itemStatus(for target: PrepTargetItem,
+                                  reps: [PrepRep],
+                                  state: PrepScheduler.ReviewState?,
+                                  now: Date = Date(),
+                                  calendar: Calendar = .current) -> PrepTargetItemStatus {
+        let itemAll = reps.filter { $0.itemID == target.itemID }.sorted { $0.date < $1.date }
+        let ratedAll = itemAll.filter { !$0.unrated }
+        let baseReps = ratedAll.filter { !$0.isFollowUp }
+        let unratedReps = itemAll.filter { $0.unrated }
+        let loggedToday = ratedAll.contains { calendar.isDate($0.date, inSameDayAs: now) }
+        let fuCoded = target.followUps.filter { $0.status == .coded }.count
+        let fuTotal = target.followUps.count
+        let allFUsDone = target.uncodedFollowUps.isEmpty
+
+        if target.alreadyAsked {
+            return PrepTargetItemStatus(
+                stage: .ready, badgeText: "Asked in screen",
+                detail: "Already asked in screen",
+                followUpsCoded: fuCoded, followUpsTotal: fuTotal,
+                hasUnratedAccept: !unratedReps.isEmpty, loggedToday: loggedToday
+            )
+        }
+
+        if let lastBase = baseReps.last {
+            let hasSecondDay = state?.hasDistinctDayCleanRedo ?? false
+            let minStr = lastBase.seconds.map { "\(max(1, Int(($0 / 60).rounded())))m" }
+            if lastBase.isInterviewReady {
+                if hasSecondDay && allFUsDone {
+                    return PrepTargetItemStatus(
+                        stage: .ready, badgeText: "Ready",
+                        detail: "2nd-day cold + follow-ups coded",
+                        followUpsCoded: fuCoded, followUpsTotal: fuTotal,
+                        hasUnratedAccept: !unratedReps.isEmpty, loggedToday: loggedToday
+                    )
+                } else if hasSecondDay {
+                    return PrepTargetItemStatus(
+                        stage: .secondDay, badgeText: "2nd-day ✓",
+                        detail: "2nd-day cold · \(fuTotal - fuCoded) follow-up\(fuTotal - fuCoded == 1 ? "" : "s") left",
+                        followUpsCoded: fuCoded, followUpsTotal: fuTotal,
+                        hasUnratedAccept: !unratedReps.isEmpty, loggedToday: loggedToday
+                    )
+                } else {
+                    let prefix = minStr.map { "\($0) cold" } ?? "Cold base"
+                    return PrepTargetItemStatus(
+                        stage: .baseCold, badgeText: "Base cold",
+                        detail: "\(prefix) · needs 2nd-day check",
+                        followUpsCoded: fuCoded, followUpsTotal: fuTotal,
+                        hasUnratedAccept: !unratedReps.isEmpty, loggedToday: loggedToday
+                    )
+                }
+            } else {
+                let badge: String
+                if lastBase.isAIAssisted {
+                    badge = "AI help"
+                } else if lastBase.usedHelp || lastBase.effectiveHintLevel > 0 {
+                    badge = "Used hint"
+                } else if lastBase.mode == .explore {
+                    badge = "Deep dive"
+                } else if lastBase.rating == .struggled {
+                    badge = "Struggled"
+                } else if lastBase.rating == .shaky {
+                    badge = "Shaky"
+                } else if lastBase.onPace == false {
+                    badge = "Over pace"
+                } else {
+                    badge = "Redo"
+                }
+                let timeBit = minStr.map { " (\($0))" } ?? ""
+                return PrepTargetItemStatus(
+                    stage: .needsWork, badgeText: badge,
+                    detail: "\(badge)\(timeBit) · needs clean timed rep",
+                    followUpsCoded: fuCoded, followUpsTotal: fuTotal,
+                    hasUnratedAccept: !unratedReps.isEmpty, loggedToday: loggedToday
+                )
+            }
+        }
+
+        // No rated base rep logged in Focus yet — check seed status and unrated LeetCode accepts.
+        let unratedNote: String? = unratedReps.last.map { r in
+            let mins = r.seconds.map { " (\(max(1, Int(($0 / 60).rounded())))m)" } ?? ""
+            return "Accepted on LeetCode\(mins), unrated — needs timed cold rep"
+        }
+
+        if target.seedStatus == .done {
+            return PrepTargetItemStatus(
+                stage: .baseCold, badgeText: "Seed done",
+                detail: unratedNote ?? "Marked done in seed — verify timed cold",
+                followUpsCoded: fuCoded, followUpsTotal: fuTotal,
+                hasUnratedAccept: !unratedReps.isEmpty, loggedToday: loggedToday,
+                isSeedDoneOnly: true
+            )
+        }
+        if !unratedReps.isEmpty {
+            return PrepTargetItemStatus(
+                stage: .untouched, badgeText: "LC unrated",
+                detail: unratedNote ?? "Accepted on LeetCode — needs timed cold rep",
+                followUpsCoded: fuCoded, followUpsTotal: fuTotal,
+                hasUnratedAccept: true, loggedToday: loggedToday
+            )
+        }
+        let seedBadge: String = switch target.seedStatus {
+        case .notDone:   "Untouched"
+        case .attempted: "With help"
+        case .redo:      "Untouched"
+        case .done:      "Seed done"
+        case .asked:     "Asked"
+        }
+        return PrepTargetItemStatus(
+            stage: .untouched, badgeText: seedBadge,
+            detail: "No timed rep in Focus yet",
+            followUpsCoded: fuCoded, followUpsTotal: fuTotal,
+            hasUnratedAccept: false, loggedToday: loggedToday
+        )
+    }
+
     public static func progress(for list: PrepTargetList,
                                 reps: [PrepRep],
                                 states: [String: PrepScheduler.ReviewState],
                                 now: Date = Date(),
                                 calendar: Calendar = .current) -> PrepTargetProgress {
-        let repsByItem = Dictionary(grouping: reps.filter { !$0.unrated }, by: \.itemID)
+        let repsByItem = Dictionary(grouping: reps.filter { !$0.unrated && !$0.isFollowUp }, by: \.itemID)
         let activeT1 = list.tier1Items.filter { !$0.alreadyAsked }
         let daysLeft = list.daysUntilInterview(at: now, calendar: calendar)
         var basesCold = 0
@@ -240,15 +389,15 @@ public enum PrepTargetPlanner {
         var cleanlyMastered = 0
 
         for t in activeT1 {
-            let itemReps = (repsByItem[t.itemID] ?? []).sorted { $0.date < $1.date }
+            let baseReps = (repsByItem[t.itemID] ?? []).sorted { $0.date < $1.date }
             let state = states[t.itemID]
-            let lastRep = itemReps.last
+            let lastBase = baseReps.last
             let hasDifferentDayClean = state?.hasDistinctDayCleanRedo ?? false
-            let hasColdBase = itemReps.isEmpty
+            let hasColdBase = baseReps.isEmpty
                 ? (t.seedStatus == .done)
-                : itemReps.contains { $0.isInterviewReady }
-            let baseClean = lastRep != nil
-                ? ((lastRep?.isInterviewReady ?? false) && hasDifferentDayClean)
+                : (lastBase?.isInterviewReady ?? false)
+            let baseClean = lastBase != nil
+                ? ((lastBase?.isInterviewReady ?? false) && hasDifferentDayClean)
                 : (t.seedStatus == .done)
             if hasColdBase { basesCold += 1 }
             if hasDifferentDayClean { secondDay += 1 }
@@ -279,7 +428,7 @@ public enum PrepTargetPlanner {
                                    skippedIDs: Set<String> = [],
                                    now: Date = Date(),
                                    calendar: Calendar = .current) -> [RankedTarget] {
-        let repsByItem = Dictionary(grouping: reps.filter { !$0.unrated }, by: \.itemID)
+        let repsByItem = Dictionary(grouping: reps.filter { !$0.unrated && !$0.isFollowUp }, by: \.itemID)
         let daysLeft = list.daysUntilInterview(at: now, calendar: calendar)
         let phase = PrepTargetPhase.forDaysLeft(daysLeft)
         var out: [RankedTarget] = []
@@ -298,7 +447,7 @@ public enum PrepTargetPlanner {
             let hasDifferentDayClean = state?.hasDistinctDayCleanRedo ?? false
             let hasColdBase = itemReps.isEmpty
                 ? (t.seedStatus == .done)
-                : itemReps.contains { $0.isInterviewReady }
+                : cleanLive
             let baseClean = lastRep != nil ? (cleanLive && hasDifferentDayClean) : (t.seedStatus == .done)
             let uncodedFUs = t.uncodedFollowUps
 

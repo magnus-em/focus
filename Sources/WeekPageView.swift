@@ -242,8 +242,9 @@ struct WeekPage: View {
         let totalMins = trackMins.values.reduce(0, +)
         let minWeekly = Double(prep.state.config.dailyMinMinutes * 7)
         let targetWeekly = Double(prep.state.config.dailyTargetMinutes * 7)
-        let dueCount = isCurrentWeek ? prep.dueQueue.count : 0
+        let dueCount = isCurrentWeek ? prep.focusedDueQueue.count : 0
         let inboxCount = isCurrentWeek ? prep.state.pendingSync.count : 0
+        let activeTarget = isCurrentWeek ? prep.activeTargetList : nil
         let ratedCount = prepRepsThisWeek.filter { !$0.unrated }.count
         let weeklyGoalStr: String = {
             func fmt(_ m: Int) -> String { m % 60 == 0 ? "\(m / 60)h" : String(format: "%.1fh", Double(m) / 60.0) }
@@ -277,7 +278,17 @@ struct WeekPage: View {
                     Text(ratedCount == prepRepsThisWeek.count ? "reps logged" : "reps (\(ratedCount) rated)")
                         .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
                 }
-                if isCurrentWeek && (dueCount > 0 || inboxCount > 0) {
+                if let activeTarget {
+                    let p = prep.targetProgress(for: activeTarget)
+                    let shortName = activeTarget.company.split(separator: " ").first.map(String.init) ?? activeTarget.company
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(p.tier1BasesCold)/\(p.tier1Total)")
+                            .font(.system(size: 22, weight: .semibold)).monospacedDigit()
+                            .foregroundStyle(activeTarget.track.color)
+                        Text("\(shortName) Tier-1 cold · \(p.tier1FollowUpsCoded)/\(p.tier1FollowUpsTotal) FU")
+                            .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                    }
+                } else if isCurrentWeek && (dueCount > 0 || inboxCount > 0) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(dueCount + inboxCount)")
                             .font(.system(size: 22, weight: .semibold)).monospacedDigit()

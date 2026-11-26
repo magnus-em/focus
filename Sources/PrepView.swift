@@ -211,6 +211,8 @@ struct PrepHubView: View {
     @State private var showPlanSettings = false
     @State private var readinessTrack: ProblemDomain = .swe
     @State private var showAllDays = false
+    @State private var showOffTargetRedos = false
+    @State private var showOtherTracks = false
     @State private var showInlinePrompt = true
     @State private var revealedHints: [String: Int] = [:]
     @State private var revealedAnswers: Set<String> = []
@@ -362,16 +364,26 @@ struct PrepHubView: View {
 
     @ViewBuilder
     private var todayTab: some View {
-        todayBudgetHero
-        quickJournalStrip
-        if let activeList = store.activeTargetList {
-            CompanyFinalBanner(store: store, list: activeList, openTargetsTab: { tab = .targets })
-        }
+        let activeList = store.activeTargetList
+        let isFocusedTrackFinal = activeList != nil
         if let mock = store.activeMock {
             PrepActiveMockCard(store: store, mock: mock)
         }
         if let running = store.state.running {
             activeStopwatchCard(running)
+        }
+        todayBudgetHero
+        if let activeList {
+            CompanyFinalBanner(
+                store: store,
+                list: activeList,
+                openTargetsTab: { tab = .targets },
+                startAndOpen: startAndOpen,
+                onLogItem: { item, mins in
+                    logSuggestedMinutes = mins
+                    logTarget = item
+                }
+            )
         }
         if !store.state.unloggedStopwatches.isEmpty && store.pendingDebrief == nil {
             unloggedStopwatchesCard
@@ -381,12 +393,58 @@ struct PrepHubView: View {
             pendingSyncInboxCard
         }
         dailyQueueCard
-        if store.activeMock == nil {
-            PrepMockLauncherCard(store: store)
-        }
-        mentalMathStrip
-        if store.dueQueue.count > store.dailyPlan.slots.filter({ $0.kind == .coldRedo }).count {
-            moreDueRedosCard
+        quickJournalStrip
+        if isFocusedTrackFinal {
+            let plannedIDs = Set(store.dailyPlan.slots.map(\.item.id))
+            let targetExtraDue = store.focusedDueQueue.filter { !plannedIDs.contains($0.itemID) }
+            if !targetExtraDue.isEmpty {
+                moreDueRedosCard(items: targetExtraDue, title: "More target redos due")
+            }
+            let offTarget = store.offTargetDueQueue
+            if !offTarget.isEmpty {
+                DisclosureGroup(isExpanded: $showOffTargetRedos) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(offTarget.prefix(8), id: \.itemID) { state in
+                            dueRedoRow(state)
+                        }
+                    }
+                    .padding(.top, 10)
+                } label: {
+                    HStack(spacing: 8) {
+                        Text("\(offTarget.count) off-target redos paused during \(activeList?.company ?? "final")")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Color.secondaryText)
+                        Spacer()
+                    }
+                }
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.035)))
+            }
+            if store.activeMock == nil {
+                DisclosureGroup(isExpanded: $showOtherTracks) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        PrepMockLauncherCard(store: store)
+                        mentalMathStrip
+                    }
+                    .padding(.top, 10)
+                } label: {
+                    Text("Other tracks & mocks (Quant, ML, Zetamac)")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color.secondaryText)
+                }
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.035)))
+            }
+        } else {
+            if store.activeMock == nil {
+                PrepMockLauncherCard(store: store)
+            }
+            mentalMathStrip
+            let plannedIDs = Set(store.dailyPlan.slots.map(\.item.id))
+            let extraDue = store.dueQueue.filter { !plannedIDs.contains($0.itemID) }
+            if !extraDue.isEmpty {
+                moreDueRedosCard(items: extraDue, title: "More cold redos due")
+            }
         }
     }
 
@@ -424,14 +482,19 @@ struct PrepHubView: View {
                                  ? (mins >= targetMin ? "Daily target hit" : "1h floor hit — keep stacking")
                                  : "\(PrepClock.minutesLabel(floorMin - mins)) to your 1h floor")
                                 .font(.system(size: 18, weight: .semibold))
-                            if let interview = store.state.config.upcomingInterview,
+                            if store.activeTargetList == nil,
+                               let interview = store.state.config.upcomingInterview,
                                let d = interview.daysLeft(from: Date()) {
                                 prepPill("\(interview.title) · \(d == 0 ? "today" : "\(d)d")",
                                          color: interview.track?.color ?? ProblemDomain.swe.color)
                             }
                         }
                         HStack(spacing: 14) {
-                            ForEach(ProblemDomain.allCases, id: \.self) { track in
+                            let visibleTracks: [ProblemDomain] = {
+                                guard let active = store.activeTargetList else { return ProblemDomain.allCases }
+                                return ProblemDomain.allCases.filter { $0 == active.track || (trackMins[$0] ?? 0) >= 0.5 }
+                            }()
+                            ForEach(visibleTracks, id: \.self) { track in
                                 HStack(spacing: 5) {
                                     Circle().fill(track.color).frame(width: 7, height: 7)
                                     Text(track.rawValue).font(.system(size: 12, weight: .medium))
@@ -443,6 +506,11 @@ struct PrepHubView: View {
                             Text("· \(store.todayRatedCount) rep\(store.todayRatedCount == 1 ? "" : "s") rated")
                                 .font(.system(size: 12).monospacedDigit())
                                 .foregroundStyle(Color.secondaryText)
+                            if let active = store.activeTargetList, visibleTracks.count < ProblemDomain.allCases.count {
+                                Text("· other tracks paused for \(active.company)")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(Color.secondaryText)
+                            }
                         }
                         HStack(spacing: 6) {
                             Text("Today's budget")
@@ -752,6 +820,8 @@ struct PrepHubView: View {
                     if !logged.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(logged) { rep in
+                                let nextFU = store.nextFollowUp(for: rep.itemID)
+                                let repItem = store.item(for: rep.itemID)
                                 HStack(spacing: 8) {
                                     Image(systemName: "checkmark.circle.fill")
                                         .font(.system(size: 13))
@@ -759,6 +829,9 @@ struct PrepHubView: View {
                                     Text(rep.title)
                                         .font(.system(size: 13, weight: .semibold))
                                         .lineLimit(1)
+                                    if rep.isFollowUp {
+                                        prepPill("Follow-up", color: .accentColor)
+                                    }
                                     repBadge(rep)
                                     if !rep.approaches.isEmpty {
                                         Text(rep.approaches.prefix(2).joined(separator: " · "))
@@ -774,6 +847,20 @@ struct PrepHubView: View {
                                             .lineLimit(1)
                                     }
                                     Spacer(minLength: 6)
+                                    if store.state.running == nil, let repItem, let nextFU {
+                                        Button {
+                                            store.startFollowUp(item: repItem, followUp: nextFU.followUp, targetMinutes: 20)
+                                            if repItem.supportsVSCode { store.openInVSCode(for: repItem, fresh: false) }
+                                        } label: {
+                                            Label("Follow-up 20m", systemImage: "arrow.turn.down.right")
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .foregroundStyle(Color.accentColor)
+                                                .padding(.horizontal, 9).frame(height: 26)
+                                                .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                                        }
+                                        .buttonStyle(.plainHit)
+                                        .help("Start Round 2 follow-up: \(nextFU.followUp.prompt)")
+                                    }
                                     Text(rep.date.formatted(date: .omitted, time: .shortened))
                                         .font(.system(size: 11).monospacedDigit())
                                         .foregroundStyle(Color.secondaryText)
@@ -1020,6 +1107,21 @@ struct PrepHubView: View {
                     }
                     .buttonStyle(.plainHit)
 
+                    if let nextFU = store.nextFollowUp(for: item.id) {
+                        Button {
+                            store.startFollowUp(item: item, followUp: nextFU.followUp, targetMinutes: 20)
+                            if item.supportsVSCode { store.openInVSCode(for: item, fresh: false) }
+                        } label: {
+                            Label("20m FU", systemImage: "arrow.turn.down.right")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .padding(.horizontal, 10).frame(height: 32)
+                                .foregroundStyle(Color.accentColor)
+                                .background(Capsule().fill(Color.accentColor.opacity(0.13)))
+                        }
+                        .buttonStyle(.plainHit)
+                        .help("Start 20m follow-up: \(nextFU.followUp.prompt)")
+                    }
+
                     Button {
                         startAndOpen(item)
                     } label: {
@@ -1086,49 +1188,52 @@ struct PrepHubView: View {
         )
     }
 
-    private var moreDueRedosCard: some View {
-        let plannedIDs = Set(store.dailyPlan.slots.map(\.item.id))
-        let extra = store.dueQueue.filter { !plannedIDs.contains($0.itemID) }
-        return prepCardSurface(
+    private func moreDueRedosCard(items: [PrepScheduler.ReviewState], title: String) -> some View {
+        prepCardSurface(
             VStack(alignment: .leading, spacing: 10) {
-                SectionTitle("More cold redos due (\(extra.count))",
+                SectionTitle("\(title) (\(items.count))",
                              subtitle: "Ordered most overdue first. Redo cold without peeking.")
-                ForEach(extra.prefix(6), id: \.itemID) { state in
-                    if let item = store.item(for: state.itemID) {
-                        HStack(spacing: 10) {
-                            Circle().fill(item.track.color).frame(width: 7, height: 7)
-                            Text(item.displayTitle).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                            prepPill(state.lastRating.rawValue, color: state.lastRating.color)
-                            Spacer()
-                            Text("last \(relativeDay(state.lastDate))")
-                                .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
-                            if item.supportsVSCode {
-                                Button {
-                                    store.openInVSCode(for: item, fresh: NSEvent.modifierFlags.contains(.option))
-                                } label: {
-                                    Label("VS Code", systemImage: "chevron.left.forwardslash.chevron.right")
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .padding(.horizontal, 8).frame(height: 28)
-                                        .background(Capsule().fill(Color.primary.opacity(0.06)))
-                                }
-                                .buttonStyle(.plainHit)
-                                .help("Open blank Python file in VS Code (⌥-click for a fresh blank redo)")
-                            }
-                            Button {
-                                startAndOpen(item)
-                            } label: {
-                                Text("Redo")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .padding(.horizontal, 10).frame(height: 28)
-                                    .background(Capsule().fill(item.track.color.opacity(0.15)))
-                                    .foregroundStyle(item.track.color)
-                            }
-                            .buttonStyle(.plainHit)
-                        }
-                    }
+                ForEach(items.prefix(6), id: \.itemID) { state in
+                    dueRedoRow(state)
                 }
             }
         )
+    }
+
+    @ViewBuilder
+    private func dueRedoRow(_ state: PrepScheduler.ReviewState) -> some View {
+        if let item = store.item(for: state.itemID) {
+            HStack(spacing: 10) {
+                Circle().fill(item.track.color).frame(width: 7, height: 7)
+                Text(item.displayTitle).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                prepPill(state.lastRating.rawValue, color: state.lastRating.color)
+                Spacer()
+                Text("last \(relativeDay(state.lastDate))")
+                    .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                if item.supportsVSCode {
+                    Button {
+                        store.openInVSCode(for: item, fresh: NSEvent.modifierFlags.contains(.option))
+                    } label: {
+                        Label("VS Code", systemImage: "chevron.left.forwardslash.chevron.right")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .padding(.horizontal, 8).frame(height: 28)
+                            .background(Capsule().fill(Color.primary.opacity(0.06)))
+                    }
+                    .buttonStyle(.plainHit)
+                    .help("Open blank Python file in VS Code (⌥-click for a fresh blank redo)")
+                }
+                Button {
+                    startAndOpen(item)
+                } label: {
+                    Text("Redo")
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 10).frame(height: 28)
+                        .background(Capsule().fill(item.track.color.opacity(0.15)))
+                        .foregroundStyle(item.track.color)
+                }
+                .buttonStyle(.plainHit)
+            }
+        }
     }
 
     // MARK: Bank tab
@@ -1589,6 +1694,56 @@ struct PrepHubView: View {
         let failures = PrepAnalytics.failureModes(store.reps, days: 30, now: now)
         let redos = PrepAnalytics.redos(store.reps)
 
+        // 0. Company Final Sprint Readiness (when active)
+        if let activeList = store.activeTargetList {
+            let p = store.targetProgress(for: activeList, now: now)
+            let t1IDs = Set(activeList.tier1Items.filter { !$0.alreadyAsked }.map(\.itemID))
+            let t1BaseReps = store.reps.filter { !$0.unrated && !$0.isFollowUp && t1IDs.contains($0.itemID) }
+            let t1TimedSecs = t1BaseReps.filter { $0.mode == .timed }.compactMap(\.seconds).sorted()
+            let t1MedianSec: Double? = t1TimedSecs.isEmpty ? nil : (t1TimedSecs.count % 2 == 1 ? t1TimedSecs[t1TimedSecs.count / 2] : (t1TimedSecs[t1TimedSecs.count / 2 - 1] + t1TimedSecs[t1TimedSecs.count / 2]) / 2)
+            let t1ColdRate: Double? = t1BaseReps.isEmpty ? nil : Double(t1BaseReps.filter(\.isColdUnassisted).count) / Double(t1BaseReps.count)
+
+            prepCardSurface(
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        SectionTitle("\(activeList.company) final readiness",
+                                     subtitle: "\(p.paceLine) · \(p.phase.guidance)")
+                        Spacer()
+                        Button("Open Targets") { tab = .targets }
+                            .buttonStyle(.plainHit)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(activeList.track.color)
+                    }
+                    HStack(alignment: .top, spacing: 16) {
+                        readinessMetric(
+                            "\(p.tier1BasesCold)/\(p.tier1Total)",
+                            label: "Tier-1 bases cold",
+                            delta: "\(p.remainingBases) left",
+                            better: p.remainingBases == 0
+                        )
+                        readinessMetric(
+                            "\(p.tier1SecondDayVerified)/\(p.tier1Total)",
+                            label: "2nd-day verified",
+                            delta: nil,
+                            better: true
+                        )
+                        readinessMetric(
+                            "\(p.tier1FollowUpsCoded)/\(p.tier1FollowUpsTotal)",
+                            label: "Tier-1 follow-ups coded",
+                            delta: "\(p.remainingTier1FollowUps) left",
+                            better: p.remainingTier1FollowUps == 0
+                        )
+                        readinessMetric(
+                            t1MedianSec.map(PrepClock.format) ?? "—",
+                            label: "median Tier-1 base (goal ≤20m)",
+                            delta: t1ColdRate.map { "\(Int(($0 * 100).rounded()))% cold" },
+                            better: (t1MedianSec ?? 0) <= 1200
+                        )
+                    }
+                }
+            )
+        }
+
         // 1. 7-day summary
         prepCardSurface(
             VStack(alignment: .leading, spacing: 14) {
@@ -1624,28 +1779,34 @@ struct PrepHubView: View {
         )
 
         // 2. Track balance + Failure modes side by side
+        let activeFinalTrack = store.activeTargetList?.track
         HStack(alignment: .top, spacing: 16) {
             prepCardSurface(
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        SectionTitle("Track balance (7 days)",
-                                     subtitle: "Actual time share vs your target split.")
+                        SectionTitle(
+                            "Track balance (7 days)",
+                            subtitle: activeFinalTrack.map { "\(store.activeTargetList?.company ?? "Company") \($0.rawValue) Final active — other tracks paused." }
+                                ?? "Actual time share vs your target split."
+                        )
                         Spacer()
                         Button("Edit split") { showPlanSettings = true }
                             .buttonStyle(.plainHit).font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Color.secondaryText)
                     }
                     ForEach(trackShares) { s in
+                        let paused = activeFinalTrack != nil && activeFinalTrack != s.track
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
-                                Circle().fill(s.track.color).frame(width: 8, height: 8)
+                                Circle().fill(s.track.color.opacity(paused ? 0.45 : 1)).frame(width: 8, height: 8)
                                 Text(s.track.rawValue).font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(paused ? Color.secondaryText : Color.primary)
                                 Text("\(PrepClock.minutesLabel(s.minutes)) · \(s.ratedReps) rep\(s.ratedReps == 1 ? "" : "s")")
                                     .font(.system(size: 12).monospacedDigit()).foregroundStyle(Color.secondaryText)
                                 Spacer()
-                                Text("\(Int((s.actualShare * 100).rounded()))% / \(Int((s.targetShare * 100).rounded()))%")
+                                Text(paused ? "paused" : "\(Int((s.actualShare * 100).rounded()))% / \(Int((s.targetShare * 100).rounded()))%")
                                     .font(.system(size: 12, weight: .medium).monospacedDigit())
-                                    .foregroundStyle(s.actualShare + 0.08 < s.targetShare ? Color.orange : Color.secondaryText)
+                                    .foregroundStyle(!paused && s.actualShare + 0.08 < s.targetShare ? Color.orange : Color.secondaryText)
                             }
                             GeometryReader { g in
                                 ZStack(alignment: .leading) {
@@ -2257,7 +2418,17 @@ struct PrepDebriefSheet: View {
                         .frame(height: 28)
                     }
                     .buttonStyle(.plainHit)
-                    .help("Manually edit approaches, slowdown, or interview habits")
+                    .help("Manually edit approaches, slowdown, or bug counts")
+                }
+
+                // Always-visible 1-tap process habits strip (core interview habits)
+                HStack(spacing: 6) {
+                    triHabitPill("Asserts first", value: $assertsFirst)
+                    triHabitPill("Complexity O(__)", value: $statedComplexity)
+                    Spacer(minLength: 4)
+                    Text("1-tap habits")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.secondaryText.opacity(0.75))
                 }
             }
 
@@ -2659,12 +2830,6 @@ struct PrepDebriefSheet: View {
                 }
             }
 
-            HStack(spacing: 10) {
-                triHabitPill("Asserts first", value: $assertsFirst)
-                triHabitPill("Complexity O(__)", value: $statedComplexity)
-                Spacer()
-            }
-
             HStack(spacing: 14) {
                 Stepper("Self-caught bugs: \(selfCaughtBugs ?? 0)", value: Binding(
                     get: { selfCaughtBugs ?? 0 },
@@ -2873,7 +3038,9 @@ struct PrepDebriefSheet: View {
                 aiWindowSeconds: stopwatch?.aiWindowSeconds ?? (aiAssisted ? 60 : 0),
                 mode: mode,
                 approaches: finalApproaches,
-                takeaway: takeaway.isEmpty ? nil : takeaway
+                takeaway: takeaway.isEmpty ? nil : takeaway,
+                followUpID: stopwatch?.followUpID,
+                followUpPrompt: stopwatch?.followUpPrompt
             )
         }
         if ok {
@@ -3128,6 +3295,41 @@ struct PrepPopoverTab: View {
                 .padding(14)
                 .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.05)))
 
+                if let activeList = store.activeTargetList {
+                    let prog = store.targetProgress(for: activeList)
+                    Button {
+                        openPrepHub()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "scope")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(activeList.track.color)
+                                Text(activeList.company)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                if let d = prog.daysUntilInterview, d >= 0 {
+                                    Text(d == 0 ? "today" : "\(d)d left")
+                                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                                        .foregroundStyle(activeList.track.color)
+                                        .padding(.horizontal, 6).padding(.vertical, 1)
+                                        .background(Capsule().fill(activeList.track.color.opacity(0.14)))
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(Color.secondaryText)
+                            }
+                            Text("Bases cold \(prog.tier1BasesCold)/\(prog.tier1Total) · 2nd-day \(prog.tier1SecondDayVerified)/\(prog.tier1Total) · FU \(prog.tier1FollowUpsCoded)/\(prog.tier1FollowUpsTotal)")
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(Color.secondaryText)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(activeList.track.color.opacity(0.08)))
+                    }
+                    .buttonStyle(.plainHit)
+                }
+
                 if store.isRunning || !store.state.unloggedStopwatches.isEmpty {
                     PrepPopoverCard(store: store, openPrepHub: openPrepHub)
                 }
@@ -3195,20 +3397,34 @@ struct PrepPopoverTab: View {
                 }
 
                 HStack(spacing: 8) {
-                    Button {
-                        openZetamac()
-                    } label: {
-                        Label("Math Sprint", systemImage: "plus.forwardslash.minus")
-                            .font(.system(size: 12, weight: .medium))
-                            .frame(maxWidth: .infinity, minHeight: 34)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
+                    if store.activeTargetList?.track == .swe {
+                        Button {
+                            store.startMock(preset: .swe60)
+                            openPrepHub()
+                        } label: {
+                            Label("60m Final Mock", systemImage: "timer")
+                                .font(.system(size: 12, weight: .medium))
+                                .frame(maxWidth: .infinity, minHeight: 34)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(ProblemDomain.swe.color.opacity(0.12)))
+                                .foregroundStyle(ProblemDomain.swe.color)
+                        }
+                        .buttonStyle(.plainHit)
+                    } else {
+                        Button {
+                            openZetamac()
+                        } label: {
+                            Label("Math Sprint", systemImage: "plus.forwardslash.minus")
+                                .font(.system(size: 12, weight: .medium))
+                                .frame(maxWidth: .infinity, minHeight: 34)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
+                        }
+                        .buttonStyle(.plainHit)
                     }
-                    .buttonStyle(.plainHit)
 
                     Button {
                         openPrepHub()
                     } label: {
-                        Label("Full Bank & Stats", systemImage: "arrow.up.right.square")
+                        Label("Full Hub & Targets", systemImage: "arrow.up.right.square")
                             .font(.system(size: 12, weight: .medium))
                             .frame(maxWidth: .infinity, minHeight: 34)
                             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
@@ -3403,7 +3619,15 @@ struct PrepPopoverCard: View {
                     }
                 }
             }
-            Text("\(store.todayRatedCount) rated today · \(store.dueQueue.count) due · ⌃⌥⌘]")
+            let footerStatus: String = {
+                if let active = store.activeTargetList {
+                    let p = store.targetProgress(for: active)
+                    let shortName = active.company.split(separator: " ").first.map(String.init) ?? active.company
+                    return "\(store.todayRatedCount) rated today · \(shortName) \(p.tier1BasesCold)/\(p.tier1Total) cold · ⌃⌥⌘]"
+                }
+                return "\(store.todayRatedCount) rated today · \(store.dueQueue.count) due · ⌃⌥⌘]"
+            }()
+            Text(footerStatus)
                 .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(Color.secondaryText)
                 .lineLimit(1)

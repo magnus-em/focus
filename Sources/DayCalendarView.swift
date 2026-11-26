@@ -1445,8 +1445,9 @@ struct DayCalendarPage: View {
                 let m = byTrack[track, default: 0]
                 return m >= 0.5 ? (track, m) : nil
             }
-            let dueCount = isToday ? prep.dueQueue.count : 0
+            let dueCount = isToday ? prep.focusedDueQueue.count : 0
             let inboxCount = isToday ? prep.state.pendingSync.count : 0
+            let activeTarget = isToday ? prep.activeTargetList : nil
             card {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -1480,6 +1481,20 @@ struct DayCalendarPage: View {
                     }
                     .frame(height: 6)
                 }
+                if let activeTarget {
+                    let p = prep.targetProgress(for: activeTarget)
+                    let shortName = activeTarget.company.split(separator: " ").first.map(String.init) ?? activeTarget.company
+                    let dayBit = p.daysUntilInterview.map { $0 == 0 ? "today" : "\($0)d" } ?? ""
+                    HStack(spacing: 6) {
+                        Image(systemName: "scope")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(activeTarget.track.color)
+                        Text("\(shortName)\(dayBit.isEmpty ? "" : " · \(dayBit)") · \(p.tier1BasesCold)/\(p.tier1Total) cold · \(p.tier1FollowUpsCoded)/\(p.tier1FollowUpsTotal) FU")
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .foregroundStyle(Color.secondaryText)
+                            .lineLimit(1)
+                    }
+                }
                 if !trackMins.isEmpty {
                     FlowLayout(spacing: 6) {
                         ForEach(trackMins, id: \.0) { track, mins in
@@ -1493,9 +1508,9 @@ struct DayCalendarPage: View {
                         }
                     }
                 }
-                if isToday && (dueCount > 0 || inboxCount > 0) {
+                if isToday && (inboxCount > 0 || (activeTarget == nil && dueCount > 0)) {
                     HStack(spacing: 10) {
-                        if dueCount > 0 {
+                        if activeTarget == nil && dueCount > 0 {
                             Label("\(dueCount) due redo\(dueCount == 1 ? "" : "s")", systemImage: "arrow.counterclockwise")
                                 .foregroundStyle(Color.attention)
                         }

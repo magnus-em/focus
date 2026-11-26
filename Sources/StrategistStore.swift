@@ -63,6 +63,13 @@ final class StrategistStore: ObservableObject {
         started = true
 
         refreshDeterministic(selectRecommendedBucket: true)
+        let todayDoneIDs = Set(prepStore.todayReps.map(\.itemID))
+        let hasCompletedStep = !todayDoneIDs.isEmpty && plan.buckets.contains { b in
+            b.steps.contains { step in step.itemID.map { todayDoneIDs.contains($0) } ?? false }
+        }
+        if hasCompletedStep {
+            notifyPrepProgressChanged(forceRefresh: true)
+        }
 
         PresenceMonitor.shared.addAwayListener { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -155,6 +162,31 @@ final class StrategistStore: ObservableObject {
             let det = Strategist.deterministicPlan(buildInputs(now: now))
             plan = det
             Self.encode(det, to: Self.planURL)
+        }
+    }
+
+    /// Invalidates a stale AI/deterministic plan when a planned problem is logged today
+    /// or when the target list / interview date changes, so Today's plan never stays frozen.
+    func notifyPrepProgressChanged(loggedItemID: String? = nil, forceRefresh: Bool = false) {
+        let now = Date()
+        let referencesLogged = loggedItemID.map { id in
+            plan.buckets.contains { b in b.steps.contains { $0.itemID == id } }
+        } ?? false
+        let isStale = forceRefresh
+            || referencesLogged
+            || plan.model == "deterministic"
+            || !Calendar.current.isDateInToday(plan.generatedAt)
+        guard isStale else { return }
+
+        let det = Strategist.deterministicPlan(buildInputs(now: now))
+        plan = det
+        Self.encode(det, to: Self.planURL)
+        AgentHarnessBridge.shared.requestExport()
+
+        if !refreshingAI && Date().timeIntervalSince(lastPrecomputeAt) >= 90 {
+            Task { @MainActor [weak self] in
+                await self?.refreshAIPlan(reason: forceRefresh ? "target-update" : "rep-logged")
+            }
         }
     }
 
@@ -317,7 +349,7 @@ final class StrategistStore: ObservableObject {
             return "\(list.company): \(prog.paceLine) · Bases cold \(prog.tier1BasesCold)/\(prog.tier1Total) · 2nd-day \(prog.tier1SecondDayVerified)/\(prog.tier1Total) · Follow-ups \(prog.tier1FollowUpsCoded)/\(prog.tier1FollowUpsTotal) (\(prog.phase.guidance))"
         }
         let todayLoggedTitles = (prepStore?.todayReps ?? []).map { "\($0.title) (\($0.rating.rawValue))" }
-        let dueFirst = prepStore?.dueQueue.first
+        let dueFirst = prepStore?.focusedDueQueue.first
         let dueItem = dueFirst.flatMap { prepStore?.item(for: $0.itemID) }
         let urgentCourse = CourseHubStore.shared.courses.first
         let recToday = (totals.byCat["Recruiting"] ?? 0) < 10 && RecruitingStore.shared.applications.filter { Calendar.current.isDateInToday($0.at) }.isEmpty

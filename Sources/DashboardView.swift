@@ -709,6 +709,14 @@ struct DashboardView: View {
             if let m = prepStore.activeMock, m.finishedAt == nil {
                 return ("Mock", Color.accentColor)
             }
+            if let active = prepStore.activeTargetList {
+                let p = prepStore.targetProgress(for: active)
+                if let d = p.daysUntilInterview, d >= 0 {
+                    let dayLabel = d == 0 ? "today" : "\(d)d"
+                    return ("\(dayLabel) · \(p.tier1BasesCold)/\(p.tier1Total)", active.track.color)
+                }
+                return ("\(p.tier1BasesCold)/\(p.tier1Total)", active.track.color)
+            }
             let due = prepStore.dueQueue.count
             if due > 0 { return ("\(due) due", Color.attention) }
             let mins = prepStore.todayPrepMinutes
