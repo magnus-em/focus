@@ -196,7 +196,7 @@ struct CompanyFinalBanner: View {
                 if let nextFU = target.nextFollowUp {
                     Button {
                         store.startFollowUp(item: item, followUp: nextFU, targetMinutes: 20)
-                        if item.supportsVSCode { store.openInVSCode(for: item, fresh: false) }
+                        if item.supportsVSCode { store.openInVSCode(for: item, fresh: false, followUp: nextFU) }
                     } label: {
                         Label("Start 20m follow-up", systemImage: "arrow.turn.down.right")
                     }
@@ -304,6 +304,7 @@ struct PrepTargetsTabView: View {
 
     @State private var selectedListID: String?
     @State private var tier1Filter: Tier1Filter = .all
+    @State private var showStudyNotes = false
     @State private var showTier2 = false
     @State private var showGenericFollowUps = false
     @State private var addingFollowUpForItemID: String?
@@ -411,6 +412,19 @@ struct PrepTargetsTabView: View {
                     .foregroundStyle(Color.good)
             }
             Spacer()
+            Button {
+                showStudyNotes.toggle()
+            } label: {
+                Label(showStudyNotes ? "Hide notes" : "Show notes",
+                      systemImage: showStudyNotes ? "eye.slash" : "eye")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(showStudyNotes ? Color.accentColor : Color.secondaryText)
+                    .padding(.horizontal, 12).frame(height: 32)
+                    .background(Capsule().fill(showStudyNotes ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.07)))
+            }
+            .buttonStyle(.plainHit)
+            .help("Reveal or hide personal study notes & algorithm hints (hidden by default for blind practice)")
+
             Button {
                 showImportSheet = true
             } label: {
@@ -598,7 +612,7 @@ struct PrepTargetsTabView: View {
                                 .foregroundStyle(Color.secondaryText)
                         }
                     }
-                    if !target.notes.isEmpty {
+                    if showStudyNotes && !target.notes.isEmpty {
                         Text(target.notes)
                             .font(.system(size: 12))
                             .foregroundStyle(Color.secondaryText)
@@ -660,18 +674,26 @@ struct PrepTargetsTabView: View {
                             .buttonStyle(.plainHit)
                             .help("Click to cycle: Unreviewed → Can explain → Coded")
 
-                            Text(fu.prompt)
-                                .font(.system(size: 12))
-                                .foregroundStyle(fu.status == .coded ? Color.secondaryText : .primary)
-                                .strikethrough(fu.status == .coded, color: .secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(fu.prompt)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(fu.status == .coded ? Color.secondaryText : .primary)
+                                    .strikethrough(fu.status == .coded, color: .secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if showStudyNotes && !fu.notes.isEmpty {
+                                    Text("Hint: \(fu.notes)")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(Color.secondaryText)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
 
                             Spacer(minLength: 4)
 
                             if let item = catalogItem, fu.status != .coded {
                                 Button {
                                     store.startFollowUp(item: item, followUp: fu, targetMinutes: 20)
-                                    if item.supportsVSCode { store.openInVSCode(for: item, fresh: false) }
+                                    if item.supportsVSCode { store.openInVSCode(for: item, fresh: false, followUp: fu) }
                                 } label: {
                                     Label("20m", systemImage: "play.fill")
                                         .font(.system(size: 10.5, weight: .semibold))

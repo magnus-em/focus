@@ -1635,26 +1635,30 @@ public enum PrepStarterGenerator {
         return "\(stem)_\(stamp)_\(n).py"
     }
 
-    public static func pythonStarter(for item: PrepItem, targetNotes: String? = nil, followUps: [String] = []) -> String {
+    /// Generates a zero-spoiler blank coding file: never prints topic tags, personal study notes,
+    /// or future follow-up hints so every timed rep feels like a real blind interview.
+    public static func pythonStarter(for item: PrepItem, activeFollowUp: String? = nil,
+                                     followUpMinutes: Int = 20) -> String {
+        let cleanFollowUp = activeFollowUp?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isFollowUp = !(cleanFollowUp?.isEmpty ?? true)
+        let target = isFollowUp ? followUpMinutes : item.targetMinutes
         var metaLines: [String] = [
-            "\(item.displayTitle) [\(item.difficulty.rawValue) · \(item.topic) · Target: \(item.targetMinutes)m]"
+            isFollowUp
+                ? "\(item.displayTitle) — Follow-up (Target: \(target)m)"
+                : "\(item.displayTitle) (Target: \(target)m)"
         ]
         if let lc = item.leetCodeURL { metaLines.append("LeetCode: \(lc)") }
         else if !item.url.isEmpty { metaLines.append("Link: \(item.url)") }
-        if let nc = item.neetCodeURL { metaLines.append("NeetCode: \(nc)") }
-        if let targetNotes, !targetNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            metaLines.append("Notes: \(targetNotes.trimmingCharacters(in: .whitespacesAndNewlines))")
-        }
-        if !followUps.isEmpty {
-            metaLines.append("Follow-ups:")
-            for fu in followUps {
-                metaLines.append("  - \(fu)")
-            }
-        }
-        let cleanPrompt = item.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cleanPrompt.isEmpty {
+        if let cleanFollowUp, !cleanFollowUp.isEmpty {
             metaLines.append("")
-            metaLines.append(cleanPrompt)
+            metaLines.append("Follow-up:")
+            metaLines.append(contentsOf: wrap(cleanFollowUp, width: 78))
+        } else {
+            let cleanPrompt = item.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleanPrompt.isEmpty {
+                metaLines.append("")
+                metaLines.append(cleanPrompt)
+            }
         }
         let header = "\"\"\"\n" + metaLines.joined(separator: "\n") + "\n\"\"\"\n"
 
@@ -1686,6 +1690,38 @@ public enum PrepStarterGenerator {
                 pass
             """
         }
+    }
+
+    /// Plain-English follow-up comment block appended when pivoting an existing Round 1 file into Round 2.
+    public static func followUpAppendix(prompt: String, targetMinutes: Int = 20) -> String {
+        let clean = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return "" }
+        let wrapped = wrap(clean, width: 76).map { "# \($0)" }.joined(separator: "\n")
+        return "\n\n# --- Follow-up (Target: \(targetMinutes)m) ---\n\(wrapped)\n\n"
+    }
+
+    private static func wrap(_ text: String, width: Int) -> [String] {
+        var result: [String] = []
+        for para in text.components(separatedBy: .newlines) {
+            let words = para.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            if words.isEmpty {
+                result.append("")
+                continue
+            }
+            var line = ""
+            for word in words {
+                if line.isEmpty {
+                    line = word
+                } else if line.count + 1 + word.count <= width {
+                    line += " " + word
+                } else {
+                    result.append(line)
+                    line = word
+                }
+            }
+            if !line.isEmpty { result.append(line) }
+        }
+        return result
     }
 }
 

@@ -776,7 +776,7 @@ public enum PrepTargetImporter {
 
 public enum PrepTargetSeeds {
     public static let andurilSeedID = "anduril-swe-intern-final-2026"
-    public static let currentAndurilSeedVersion = 2
+    public static let currentAndurilSeedVersion = 3
 
     public static func defaultAndurilDate(now: Date = Date(), calendar: Calendar = .current) -> Date {
         if let dec1 = calendar.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 12)),
@@ -816,15 +816,30 @@ public enum PrepTargetSeeds {
                 "Shortest path family: return route (parent pointers), multi-source, A* Chebyshev, clear k obstacles BFS (r,c,k)"
             ],
             items: [
-                // MARK: Tier 1 — 12-Problem Must-Have-Cold Core
+                // MARK: Tier 1 — 12-Problem Must-Have-Cold Core (spoiler-free English follow-up prompts; hints live in notes)
                 PrepTargetItem(
                     itemID: "lc:number-of-islands", rank: 1, tier: 1, title: "Number of Islands",
                     seedStatus: .redo,
                     notes: "Nov 18 mock: flood fill right after 3 bugs + missing return. Union-find crashed on find(tuple) vs find(*tuple); tested only non-merging reveals. Focus on Union-Find merging reveal + 8-dir visited set.",
                     followUps: [
-                        PrepFollowUp(id: "noi-uf", prompt: "Land appears one cell at a time (Union-Find; test a merging reveal)", status: .unreviewed),
-                        PrepFollowUp(id: "noi-8dir", prompt: "8-directional diagonals + no grid mutation (visited set)", status: .unreviewed),
-                        PrepFollowUp(id: "noi-stream", prompt: "Grid too big for memory (row-by-row streaming + Union-Find)", status: .unreviewed),
+                        PrepFollowUp(
+                            id: "noi-uf",
+                            prompt: "Start with an empty m x n water grid. Land cells now appear one at a time via add_land(r, c). After each addition, return the current number of islands.",
+                            status: .unreviewed,
+                            notes: "Union-Find; test duplicate add_land and a cell that merges 2–4 existing islands."
+                        ),
+                        PrepFollowUp(
+                            id: "noi-8dir",
+                            prompt: "Two land cells now count as connected diagonally as well as orthogonally, and you are not allowed to modify the caller's input grid.",
+                            status: .unreviewed,
+                            notes: "8-directional neighbors + separate visited set."
+                        ),
+                        PrepFollowUp(
+                            id: "noi-stream",
+                            prompt: "The grid is far too large to fit in memory at once — you can only read it one row at a time from a stream. How would you still count the islands?",
+                            status: .unreviewed,
+                            notes: "Row-by-row streaming + Union-Find over active frontier rows."
+                        ),
                     ]
                 ),
                 PrepTargetItem(
@@ -832,9 +847,24 @@ public enum PrepTargetSeeds {
                     seedStatus: .done,
                     notes: "Kahn's working ~26 min. Priority follow-up coded (heap of (-priority, id)). Lattice tasking angle.",
                     followUps: [
-                        PrepFollowUp(id: "cs2-priority", prompt: "Tie-break / priority order (heap of (-priority, id))", status: .coded),
-                        PrepFollowUp(id: "cs2-durations", prompt: "Task durations → earliest finish time (longest path in topo order)", status: .unreviewed),
-                        PrepFollowUp(id: "cs2-cycle-nodes", prompt: "Which tasks are on a cycle? / Does adding a new edge create a cycle?", status: .unreviewed),
+                        PrepFollowUp(
+                            id: "cs2-priority",
+                            prompt: "When multiple tasks are ready to run at the same time, always pick the one with the highest priority (ties broken by smaller task ID). Return the execution order.",
+                            status: .coded,
+                            notes: "Min-heap keyed by (-priority, id)."
+                        ),
+                        PrepFollowUp(
+                            id: "cs2-durations",
+                            prompt: "Each task now has a known execution duration, and independent tasks can run in parallel with unlimited workers. What is the minimum total time to finish all tasks?",
+                            status: .unreviewed,
+                            notes: "Longest path / DP in topological order."
+                        ),
+                        PrepFollowUp(
+                            id: "cs2-cycle-nodes",
+                            prompt: "If no valid ordering exists, return the exact set of tasks stuck in a dependency cycle. Second: given an existing valid schedule, how would you efficiently check if a new prerequisite edge introduces a cycle?",
+                            status: .unreviewed,
+                            notes: "Remaining nodes after Kahn's / 3-state DFS; reachability check for incremental edge."
+                        ),
                     ]
                 ),
                 PrepTargetItem(
@@ -842,7 +872,12 @@ public enum PrepTargetSeeds {
                     seedStatus: .attempted,
                     notes: "Sort by start; extend to farthest reach among clips starting <= current end; if no progress -> -1.",
                     followUps: [
-                        PrepFollowUp(id: "vs-clips", prompt: "Return the actual clips used (track best clip index per jump)", status: .unreviewed),
+                        PrepFollowUp(
+                            id: "vs-clips",
+                            prompt: "Instead of only returning the minimum count, return the actual sequence of clips chosen to cover [0, time] (or an empty list if impossible).",
+                            status: .unreviewed,
+                            notes: "Track winning clip index per chosen greedy jump."
+                        ),
                     ]
                 ),
                 PrepTargetItem(
@@ -850,7 +885,12 @@ public enum PrepTargetSeeds {
                     seedStatus: .notDone,
                     notes: "2026 Anduril screen report ('water flowing across a grid'). Reverse multi-source BFS/DFS from each ocean border, intersect the two sets.",
                     followUps: [
-                        PrepFollowUp(id: "pawf-flow", prompt: "Return drainage basin size / handle flat plateaus accurately", status: .unreviewed),
+                        PrepFollowUp(
+                            id: "pawf-flow",
+                            prompt: "For any cell, define its drainage basin as all cells from which water can flow into it. Find the largest drainage basin on the grid, making sure flat plateaus of equal elevation are handled accurately.",
+                            status: .unreviewed,
+                            notes: "Handle equal-elevation plateaus without cycles or double-counting."
+                        ),
                     ]
                 ),
                 PrepTargetItem(
@@ -858,7 +898,12 @@ public enum PrepTargetSeeds {
                     seedStatus: .attempted,
                     notes: "Label islands with ids + sizes; for each 0 sum distinct neighbor ids + 1. Watch all-0 (return 1) and all-1 (return n*n) grids.",
                     followUps: [
-                        PrepFollowUp(id: "mali-kflips", prompt: "What if all 1s (return n*n) or all 0s (return 1)? Write asserts first.", status: .unreviewed),
+                        PrepFollowUp(
+                            id: "mali-kflips",
+                            prompt: "Suppose you may flip up to k water cells to land (and the grid may start as all land or all water). First verify your edge cases on all-0 and all-1 grids, then discuss how your design changes for general k.",
+                            status: .unreviewed,
+                            notes: "All-0 -> 1, all-1 -> n*n; deduplicate adjacent island IDs."
+                        ),
                     ]
                 ),
                 PrepTargetItem(
@@ -866,9 +911,24 @@ public enum PrepTargetSeeds {
                     seedStatus: .redo,
                     notes: "8-dir BFS; don't mutate caller grid across repeated calls; 1x1 edge. Dijkstra follow-up: init dist[start], push (cost, r, c), skip stale.",
                     followUps: [
-                        PrepFollowUp(id: "spbm-dijkstra", prompt: "Weighted terrain costs (Dijkstra: init dist[start], push (cost, r, c), skip stale)", status: .unreviewed),
-                        PrepFollowUp(id: "spbm-route", prompt: "Return the actual shortest path (parent pointers)", status: .unreviewed),
-                        PrepFollowUp(id: "spbm-obstacles", prompt: "Clear up to k obstacles (BFS over (r, c, k))", status: .unreviewed),
+                        PrepFollowUp(
+                            id: "spbm-dijkstra",
+                            prompt: "Instead of uniform step lengths, each passable cell now has a positive integer traversal cost (walls remain impassable). Return the minimum total cost from top-left to bottom-right moving in 8 directions, or -1 if unreachable.",
+                            status: .unreviewed,
+                            notes: "Dijkstra: init dist[start] = cost[0][0], push (cost, r, c), skip stale heap entries."
+                        ),
+                        PrepFollowUp(
+                            id: "spbm-route",
+                            prompt: "Instead of only returning the path length, return the actual ordered list of (row, col) coordinates along one shortest path from start to goal.",
+                            status: .unreviewed,
+                            notes: "Track parent pointers and reconstruct from goal back to start."
+                        ),
+                        PrepFollowUp(
+                            id: "spbm-obstacles",
+                            prompt: "You are now allowed to clear at most k blocked cells along your journey. Return the shortest path length from top-left to bottom-right, or -1 if still unreachable.",
+                            status: .unreviewed,
+                            notes: "State-space BFS over (r, c, remaining_k)."
+                        ),
                     ]
                 ),
                 PrepTargetItem(
@@ -876,7 +936,12 @@ public enum PrepTargetSeeds {
                     seedStatus: .redo,
                     notes: "Multi-source BFS; watch empty-fresh-oranges edge case (return 0, not -1).",
                     followUps: [
-                        PrepFollowUp(id: "ro-walls", prompt: "Track which source infected each cell / variable spread speeds (Dijkstra)", status: .unreviewed),
+                        PrepFollowUp(
+                            id: "ro-walls",
+                            prompt: "Each initial rotten source now has a unique ID and spreads at its own speed (minutes per step). For every fresh orange, report when it rots and which source infected it first.",
+                            status: .unreviewed,
+                            notes: "Multi-source Dijkstra carrying (time, source_id, r, c) with deterministic tie-breaking."
+                        ),
                     ]
                 ),
                 PrepTargetItem(
@@ -884,7 +949,12 @@ public enum PrepTargetSeeds {
                     seedStatus: .notDone,
                     notes: "Reported as Anduril debugging / state-machine task (ring buffer). Watch head/tail/count invariants, full vs empty, modulo wrap.",
                     followUps: [
-                        PrepFollowUp(id: "dcq-resize", prompt: "Dynamic resizing / overwrite-oldest mode + off-by-one wrap tests", status: .unreviewed),
+                        PrepFollowUp(
+                            id: "dcq-resize",
+                            prompt: "Extend your ring buffer with two modes: (1) an overwrite-oldest mode when full instead of rejecting writes, and (2) a resize operation that doubles capacity while preserving FIFO order.",
+                            status: .unreviewed,
+                            notes: "Check wraparound copy order on resize and full vs empty invariants."
+                        ),
                     ]
                 ),
                 PrepTargetItem(
@@ -892,7 +962,12 @@ public enum PrepTargetSeeds {
                     seedStatus: .redo,
                     notes: "Key: atan2 -> degrees, sort, append angle+360 (or modular PBC window), sliding window; count observer points separately.",
                     followUps: [
-                        PrepFollowUp(id: "mvp-eps", prompt: "Floating-point boundary precision (1e-9 epsilon) and observer-point edge case", status: .unreviewed),
+                        PrepFollowUp(
+                            id: "mvp-eps",
+                            prompt: "Suppose points lie right on the boundary of the field of view, or multiple points share your exact standing coordinates. Ensure floating-point rounding never drops valid boundary points and observer points are counted accurately.",
+                            status: .unreviewed,
+                            notes: "1e-9 epsilon tolerance on window bound; count observer-coincident points separately."
+                        ),
                     ]
                 ),
                 PrepTargetItem(
@@ -900,7 +975,12 @@ public enum PrepTargetSeeds {
                     seedStatus: .redo,
                     notes: "Reported in 2026 screens. Quick clean retype: two heaps, add O(log n), median O(1).",
                     followUps: [
-                        PrepFollowUp(id: "fmds-window", prompt: "Sliding window median / lazy heap deletion / numbers in [0, 100]", status: .unreviewed),
+                        PrepFollowUp(
+                            id: "fmds-window",
+                            prompt: "Two extensions: (1) maintain the median of only the most recent k numbers in the stream instead of all numbers ever seen; (2) what if every incoming integer is guaranteed to lie in [0, 100]?",
+                            status: .unreviewed,
+                            notes: "Sliding window median with lazy heap deletion; fixed 101-bucket frequency array for [0, 100]."
+                        ),
                     ]
                 ),
                 PrepTargetItem(
@@ -908,8 +988,18 @@ public enum PrepTargetSeeds {
                     seedStatus: .done,
                     notes: "Base monotonic stack done (12m clean). Focus on circular & streaming follow-ups.",
                     followUps: [
-                        PrepFollowUp(id: "dt-circular", prompt: "Circular array (iterate 2n, index i % n)", status: .unreviewed),
-                        PrepFollowUp(id: "dt-stream", prompt: "Streaming readings (emit answers as warmer temps arrive)", status: .unreviewed),
+                        PrepFollowUp(
+                            id: "dt-circular",
+                            prompt: "The temperature schedule now wraps around circularly — after the last day, you keep checking from day 0. For each day, find how many days until a strictly warmer temperature (or 0 if none exists).",
+                            status: .unreviewed,
+                            notes: "Iterate 2n using index i % n on monotonic stack."
+                        ),
+                        PrepFollowUp(
+                            id: "dt-stream",
+                            prompt: "Readings now arrive one at a time in a live stream rather than all upfront. As each new reading arrives, emit (day_index, wait_days) for every earlier day that just found its first warmer day.",
+                            status: .unreviewed,
+                            notes: "Maintain monotonic stack of (day_index, temp) across streaming events."
+                        ),
                     ]
                 ),
                 PrepTargetItem(
@@ -917,7 +1007,12 @@ public enum PrepTargetSeeds {
                     seedStatus: .redo,
                     notes: "word -> sorted index lists, two-pointer merge advancing the smaller; watch index bounds.",
                     followUps: [
-                        PrepFollowUp(id: "swd2-cache", prompt: "Called millions of times: memoize frequent pairs or binary search when lists are asymmetric", status: .unreviewed),
+                        PrepFollowUp(
+                            id: "swd2-cache",
+                            prompt: "Your shortest(word1, word2) method is now called millions of times, often repeating hot pairs or pairing a rare word (10 occurrences) with a common word (100,000 occurrences). How do you optimize both average and worst-case query time?",
+                            status: .unreviewed,
+                            notes: "Memoize canonical pairs + binary search into the larger sorted index list when sizes are asymmetric."
+                        ),
                     ]
                 ),
                 PrepTargetItem(
@@ -926,7 +1021,12 @@ public enum PrepTargetSeeds {
                     notes: "ASKED IN NOV 19 SCREEN ('towers & border crossings'). Bisect version solid; fixed crossing left of only tower -> inf.",
                     alreadyAsked: true,
                     followUps: [
-                        PrepFollowUp(id: "ht-most", prompt: "At radius r, which tower covers the most crossings? bisect_right(c, t+r) - bisect_left(c, t-r)", status: .canExplain),
+                        PrepFollowUp(
+                            id: "ht-most",
+                            prompt: "Given a fixed coverage radius r, which single tower covers the most border crossings?",
+                            status: .canExplain,
+                            notes: "Sort crossings; for each tower t, count = bisect_right(c, t+r) - bisect_left(c, t-r)."
+                        ),
                     ]
                 ),
 
@@ -936,7 +1036,11 @@ public enum PrepTargetSeeds {
                     seedStatus: .redo,
                     notes: "Warm-up for Shortest Word Distance II (last-seen indices starting at None).",
                     followUps: [
-                        PrepFollowUp(id: "swd-same", prompt: "Shortest Word Distance III: word1 == word2", status: .unreviewed),
+                        PrepFollowUp(
+                            id: "swd-same",
+                            prompt: "What if word1 and word2 are allowed to be the exact same word (still requiring two distinct positions in the list)?",
+                            status: .unreviewed
+                        ),
                     ]
                 ),
                 PrepTargetItem(
@@ -944,7 +1048,11 @@ public enum PrepTargetSeeds {
                     seedStatus: .done,
                     notes: "Subset of Course Schedule II (cycle detection baseline).",
                     followUps: [
-                        PrepFollowUp(id: "cs1-dynamic", prompt: "Incremental dependency edge queries", status: .unreviewed),
+                        PrepFollowUp(
+                            id: "cs1-dynamic",
+                            prompt: "Prerequisites now arrive one edge at a time; after each addition, immediately report whether the dependency graph is still cycle-free.",
+                            status: .unreviewed
+                        ),
                     ]
                 ),
                 PrepTargetItem(
@@ -952,7 +1060,12 @@ public enum PrepTargetSeeds {
                     seedStatus: .redo,
                     notes: "Solved in 19m incl. rotation/mirror; backup if ahead on Tier 1.",
                     followUps: [
-                        PrepFollowUp(id: "ndi-rot", prompt: "Canonicalize 8 dihedral symmetries (rotations + reflections)", status: .canExplain),
+                        PrepFollowUp(
+                            id: "ndi-rot",
+                            prompt: "Two islands now count as the same shape even if one is a rotation (90/180/270 degrees) or mirror reflection of the other. Return the number of unique shapes.",
+                            status: .canExplain,
+                            notes: "Canonicalize all 8 dihedral symmetries."
+                        ),
                     ]
                 ),
                 PrepTargetItem(itemID: "lc:lru-cache", rank: 17, tier: 2, title: "LRU Cache", seedStatus: .notDone, notes: "Doubly-linked list + dict (or OrderedDict)."),
@@ -973,7 +1086,12 @@ public enum PrepTargetSeeds {
                     seedStatus: .done,
                     notes: "Know the 26-count tuple key (O(nk) vs O(nk log k)).",
                     followUps: [
-                        PrepFollowUp(id: "ga-unicode", prompt: "Arbitrary Unicode characters (sorted tuple of Counter items or frozenset)", status: .unreviewed),
+                        PrepFollowUp(
+                            id: "ga-unicode",
+                            prompt: "Input strings can now contain arbitrary Unicode characters rather than only lowercase English letters. Adapt your solution and discuss the trade-off.",
+                            status: .unreviewed,
+                            notes: "Sorted tuple of Counter items or sorted string instead of 26-int tuple."
+                        ),
                     ]
                 ),
                 PrepTargetItem(
@@ -981,7 +1099,12 @@ public enum PrepTargetSeeds {
                     seedStatus: .redo,
                     notes: "String parsing was new; redo only if ahead on higher-frequency items.",
                     followUps: [
-                        PrepFollowUp(id: "be-nested", prompt: "Nested braces (Brace Expansion II) via recursive descent / stack", status: .unreviewed),
+                        PrepFollowUp(
+                            id: "be-nested",
+                            prompt: "Braces can now be arbitrarily nested and concatenated (e.g. '{a,b}{c,{d,e}}'). Return the sorted list of all unique expanded strings.",
+                            status: .unreviewed,
+                            notes: "Brace Expansion II — recursive descent or stack parsing."
+                        ),
                     ]
                 ),
             ],
@@ -990,12 +1113,13 @@ public enum PrepTargetSeeds {
         )
     }
 
-    /// Non-destructively upgrades an older Anduril seed (`seedVersion < 2`) to the Dec 1, 12-problem
-    /// Tier-1 core while preserving every follow-up progress mark, custom follow-up, and extra item.
+    /// Non-destructively upgrades older Anduril seeds (`seedVersion < currentAndurilSeedVersion`)
+    /// while preserving follow-up progress marks, custom follow-ups, custom dates (v2+), and extra items.
     public static func mergeSeedV2(into existing: PrepTargetList, now: Date = Date(), calendar: Calendar = .current) -> PrepTargetList {
         guard existing.id == andurilSeedID, (existing.seedVersion ?? 1) < currentAndurilSeedVersion else {
             return existing
         }
+        let prevVersion = existing.seedVersion ?? 1
         let fresh = andurilFinal(now: now, calendar: calendar)
         let oldByID = Dictionary(existing.items.map { ($0.itemID, $0) }, uniquingKeysWith: { a, _ in a })
 
@@ -1039,7 +1163,9 @@ public enum PrepTargetSeeds {
         }
 
         var out = existing
-        out.interviewDate = fresh.interviewDate
+        if prevVersion < 2 || out.interviewDate == nil {
+            out.interviewDate = fresh.interviewDate
+        }
         out.items = mergedItems
         out.seedVersion = currentAndurilSeedVersion
         out.updatedAt = now

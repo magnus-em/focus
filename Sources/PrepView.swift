@@ -850,7 +850,7 @@ struct PrepHubView: View {
                                     if store.state.running == nil, let repItem, let nextFU {
                                         Button {
                                             store.startFollowUp(item: repItem, followUp: nextFU.followUp, targetMinutes: 20)
-                                            if repItem.supportsVSCode { store.openInVSCode(for: repItem, fresh: false) }
+                                            if repItem.supportsVSCode { store.openInVSCode(for: repItem, fresh: false, followUp: nextFU.followUp) }
                                         } label: {
                                             Label("Follow-up 20m", systemImage: "arrow.turn.down.right")
                                                 .font(.system(size: 11, weight: .semibold))
@@ -1110,7 +1110,7 @@ struct PrepHubView: View {
                     if let nextFU = store.nextFollowUp(for: item.id) {
                         Button {
                             store.startFollowUp(item: item, followUp: nextFU.followUp, targetMinutes: 20)
-                            if item.supportsVSCode { store.openInVSCode(for: item, fresh: false) }
+                            if item.supportsVSCode { store.openInVSCode(for: item, fresh: false, followUp: nextFU.followUp) }
                         } label: {
                             Label("20m FU", systemImage: "arrow.turn.down.right")
                                 .font(.system(size: 11.5, weight: .semibold))
@@ -2682,7 +2682,7 @@ struct PrepDebriefSheet: View {
                         Button("Save & 20m follow-up") {
                             if save() {
                                 store.startFollowUp(item: item, followUp: next.followUp, targetMinutes: 20)
-                                if item.supportsVSCode { store.openInVSCode(for: item, fresh: false) }
+                                if item.supportsVSCode { store.openInVSCode(for: item, fresh: false, followUp: next.followUp) }
                             }
                         }
                         .disabled(rating == nil || isParsing)

@@ -416,17 +416,47 @@ final class NextWaveCoreTests: XCTestCase {
         XCTAssertEqual(course2.neetCodeURL, "https://neetcode.io/problems/course-schedule-ii")
         XCTAssertNil(video.neetCodeURL)
 
-        let starter = PrepStarterGenerator.pythonStarter(
+        let baseStarter = PrepStarterGenerator.pythonStarter(for: islands)
+        XCTAssertTrue(baseStarter.contains("200. Number of Islands (Target: 25m)"))
+        XCTAssertTrue(baseStarter.contains("https://leetcode.com/problems/number-of-islands/"))
+        // Zero-spoiler guarantee: no topic tag, no target notes, no follow-up dump in base starter.
+        XCTAssertFalse(baseStarter.contains("Graphs"))
+        XCTAssertFalse(baseStarter.contains("Notes:"))
+        XCTAssertFalse(baseStarter.contains("Follow-ups:"))
+        XCTAssertTrue(baseStarter.contains("if __name__ == \"__main__\":"))
+        XCTAssertFalse(baseStarter.contains("class Solution"))
+        XCTAssertFalse(baseStarter.contains("def solve"))
+
+        let fuStarter = PrepStarterGenerator.pythonStarter(
             for: islands,
-            targetNotes: "Union-find crashed on tuple unpack",
-            followUps: ["Land appears one cell at a time"]
+            activeFollowUp: "Start with an empty water grid. Land cells now appear one at a time via add_land(r, c). Return island count after each addition.",
+            followUpMinutes: 20
         )
-        XCTAssertTrue(starter.contains("200. Number of Islands"))
-        XCTAssertTrue(starter.contains("Union-find crashed on tuple unpack"))
-        XCTAssertTrue(starter.contains("Land appears one cell at a time"))
-        XCTAssertTrue(starter.contains("if __name__ == \"__main__\":"))
-        XCTAssertFalse(starter.contains("class Solution"))
-        XCTAssertFalse(starter.contains("def solve"))
+        XCTAssertTrue(fuStarter.contains("Follow-up (Target: 20m)"))
+        XCTAssertTrue(fuStarter.contains("add_land(r, c)"))
+        XCTAssertFalse(fuStarter.contains("Graphs"))
+        XCTAssertFalse(fuStarter.contains("Notes:"))
+
+        let appendix = PrepStarterGenerator.followUpAppendix(
+            prompt: "Each traversable cell now has a positive integer traversal cost.",
+            targetMinutes: 20
+        )
+        XCTAssertTrue(appendix.contains("# --- Follow-up (Target: 20m) ---"))
+        XCTAssertTrue(appendix.contains("# Each traversable cell now has a positive integer traversal cost."))
+
+        // Guard against algorithm spoilers leaking back into seeded Tier-1 follow-up prompts.
+        let seeded = PrepTargetSeeds.andurilFinal()
+        let forbiddenSpoilers = ["Dijkstra", "Union-Find", "parent pointers", "bisect_right", "iterate 2n", "BFS over"]
+        for item in seeded.tier1Items {
+            for fu in item.followUps {
+                for bad in forbiddenSpoilers {
+                    XCTAssertFalse(
+                        fu.prompt.localizedCaseInsensitiveContains(bad),
+                        "Follow-up prompt for \(item.title) leaked spoiler '\(bad)': \(fu.prompt)"
+                    )
+                }
+            }
+        }
 
         let cal = Calendar(identifier: .gregorian)
         let day = cal.date(from: DateComponents(year: 2026, month: 11, day: 24))!

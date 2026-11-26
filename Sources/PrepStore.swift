@@ -205,6 +205,12 @@ final class PrepStore: ObservableObject {
                        let d = anduril.interviewDate {
                         syncUpcomingInterviewDate(company: anduril.company, date: d, track: anduril.track)
                     }
+                    if var run = state.running, let fuID = run.followUpID, let itemID = run.itemID,
+                       let updatedFU = targetItem(for: itemID)?.item.followUps.first(where: { $0.id == fuID }) {
+                        run.followUpPrompt = updatedFU.prompt
+                        state.running = run
+                        saveState()
+                    }
                 }
                 return
             }
@@ -938,7 +944,8 @@ final class PrepStore: ObservableObject {
     }
 
     @discardableResult
-    func ensureStarterFile(for item: PrepItem, fresh: Bool = false) -> (root: URL, file: URL) {
+    func ensureStarterFile(for item: PrepItem, fresh: Bool = false,
+                           followUp: PrepFollowUp? = nil, followUpMinutes: Int = 20) -> (root: URL, file: URL, jumpToEnd: Bool) {
         let root = starterDirectory(for: item)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let existingNames = Set((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [])
@@ -946,21 +953,58 @@ final class PrepStore: ObservableObject {
             ? PrepStarterGenerator.freshFileName(for: item, existingNames: existingNames)
             : PrepStarterGenerator.fileName(for: item)
         let fileURL = root.appendingPathComponent(name)
+        let activeFU = followUp?.prompt ?? (state.running?.itemID == item.id ? state.running?.followUpPrompt : nil)
+        let fuMinutes = followUp != nil ? followUpMinutes : (state.running?.targetMinutes ?? followUpMinutes)
+        var jumpToEnd = false
+
         if fresh || !FileManager.default.fileExists(atPath: fileURL.path) {
-            let targetMatch = targetItem(for: item.id)?.item
-            let followUpPrompts = targetMatch?.followUps.filter { $0.status != .coded }.map(\.prompt) ?? []
             let starter = PrepStarterGenerator.pythonStarter(
                 for: item,
-                targetNotes: targetMatch?.notes,
-                followUps: followUpPrompts
+                activeFollowUp: activeFU,
+                followUpMinutes: fuMinutes
             )
             try? Data(starter.utf8).write(to: fileURL, options: .atomic)
+        } else if let existing = try? String(contentsOf: fileURL, encoding: .utf8) {
+            if Self.isUntouchedStarterBoilerplate(existing) {
+                let starter = PrepStarterGenerator.pythonStarter(
+                    for: item,
+                    activeFollowUp: activeFU,
+                    followUpMinutes: fuMinutes
+                )
+                try? Data(starter.utf8).write(to: fileURL, options: .atomic)
+            } else if let activeFU, !activeFU.isEmpty {
+                let snippet = String(activeFU.prefix(40))
+                if !existing.contains(snippet) {
+                    let appended = existing + PrepStarterGenerator.followUpAppendix(prompt: activeFU, targetMinutes: fuMinutes)
+                    try? Data(appended.utf8).write(to: fileURL, options: .atomic)
+                }
+                jumpToEnd = true
+            }
         }
-        return (root, fileURL)
+        return (root, fileURL, jumpToEnd)
     }
 
-    func openInVSCode(for item: PrepItem, fresh: Bool = false) {
-        let (root, fileURL) = ensureStarterFile(for: item, fresh: fresh)
+    private static func isUntouchedStarterBoilerplate(_ text: String) -> Bool {
+        let lines = text.components(separatedBy: .newlines)
+        var inDocstring = false
+        for raw in lines {
+            let t = raw.trimmingCharacters(in: .whitespaces)
+            if t == "\"\"\"" {
+                inDocstring.toggle()
+                continue
+            }
+            if inDocstring || t.isEmpty || t.hasPrefix("#") { continue }
+            if t == "if __name__ == \"__main__\":" || t == "pass" { continue }
+            return false
+        }
+        return true
+    }
+
+    func openInVSCode(for item: PrepItem, fresh: Bool = false,
+                      followUp: PrepFollowUp? = nil, followUpMinutes: Int = 20) {
+        let (root, fileURL, jumpToEnd) = ensureStarterFile(
+            for: item, fresh: fresh, followUp: followUp, followUpMinutes: followUpMinutes
+        )
         let homeApps = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true).path
         let vsCodeApps = [
             "/Applications/Visual Studio Code.app",
@@ -971,7 +1015,7 @@ final class PrepStore: ObservableObject {
             let cliPath = "\(appPath)/Contents/Resources/app/bin/code"
             let appURL = URL(fileURLWithPath: appPath)
             if FileManager.default.isExecutableFile(atPath: cliPath) {
-                let targetLine = Self.firstBlankCodingLine(in: fileURL)
+                let targetLine = jumpToEnd ? Self.lastLineNumber(in: fileURL) : Self.firstBlankCodingLine(in: fileURL)
                 DispatchQueue.global(qos: .userInitiated).async {
                     let proc = Process()
                     proc.executableURL = URL(fileURLWithPath: cliPath)
@@ -1018,8 +1062,13 @@ final class PrepStore: ObservableObject {
     }
 
     func revealStarterInFinder(for item: PrepItem) {
-        let (_, fileURL) = ensureStarterFile(for: item, fresh: false)
+        let (_, fileURL, _) = ensureStarterFile(for: item, fresh: false)
         NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+    }
+
+    private static func lastLineNumber(in fileURL: URL) -> Int? {
+        guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { return nil }
+        return max(1, text.components(separatedBy: .newlines).count)
     }
 
     private static func firstBlankCodingLine(in fileURL: URL) -> Int? {
