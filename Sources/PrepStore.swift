@@ -30,6 +30,7 @@ final class PrepStore: ObservableObject {
     @Published var finishedMockForDebrief: PrepMockSession?
     @Published var ideLaunchStatus: String?
     @Published private(set) var targetLists: [PrepTargetList] = []
+    @Published private(set) var todayDetectedActivity: [PrepScreenActivity.DetectedProblem] = []
     @Published var selectedBudget: Int = 90 {
         didSet {
             if selectedBudget != oldValue {
@@ -64,9 +65,13 @@ final class PrepStore: ObservableObject {
 
     private var swapOffsets: [String: Int] = [:]
     private var skippedToday: Set<String> = []
+    private var dismissedDetectedToday: Set<String> = []
+    private var observedPracticeSlugsToday: [String: (seconds: Double, lastSeen: Date)] = [:]
     private var skippedDay: Date = Calendar.current.startOfDay(for: Date())
     private var screenSlug: String?
     private var screenAt: Date?
+    private var lastLeetCodeActivityAt: Date?
+    private var lastAutoSyncAt: Date = .distantPast
     private var ticker: Timer?
     private var syncTimer: Timer?
     private var firedMockCheckpoints: Set<String> = []
@@ -118,8 +123,26 @@ final class PrepStore: ObservableObject {
         ScreenWatcher.shared.practiceObservations
             .sink { [weak self] obs in
                 guard let self, abs(Date().timeIntervalSince(obs.at)) < 45 else { return }
+                let prevSlug = self.screenSlug
                 self.screenSlug = obs.slug
                 self.screenAt = obs.at
+                self.resetDailySkipsIfNeeded()
+                if let slug = obs.slug, !slug.isEmpty {
+                    let prev = self.observedPracticeSlugsToday[slug]
+                    let delta: Double = prev.map { min(60, max(5, obs.at.timeIntervalSince($0.lastSeen))) } ?? 15
+                    self.observedPracticeSlugsToday[slug] = (seconds: (prev?.seconds ?? 0) + delta, lastSeen: obs.at)
+                    self.lastLeetCodeActivityAt = obs.at
+                    self.refreshTodayDetectedActivity()
+                } else if prevSlug != nil {
+                    // User just stepped off a LeetCode problem tab — poll recent accepted submissions soon.
+                    self.triggerQuickSyncIfDue(minGap: 180)
+                }
+            }
+            .store(in: &cancellables)
+        ScreenWatcher.shared.sampleDidRecord
+            .debounce(for: .seconds(8), scheduler: DispatchQueue.main)
+            .sink { [weak self] in
+                self?.refreshTodayDetectedActivity()
             }
             .store(in: &cancellables)
         NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
@@ -135,6 +158,7 @@ final class PrepStore: ObservableObject {
             .sink { [weak self] in self?.scheduleNudge() }
             .store(in: &cancellables)
 
+        refreshTodayDetectedActivity()
         scheduleSync()
         Self.shared = self
     }
@@ -165,12 +189,27 @@ final class PrepStore: ObservableObject {
         if let data = try? Data(contentsOf: Self.targetsURL) {
             let dec = JSONDecoder()
             dec.dateDecodingStrategy = .iso8601
-            if let decoded = try? dec.decode([PrepTargetList].self, from: data) {
+            if var decoded = try? dec.decode([PrepTargetList].self, from: data) {
+                var migrated = false
+                for i in decoded.indices {
+                    let upgraded = PrepTargetSeeds.mergeSeedV2(into: decoded[i])
+                    if upgraded != decoded[i] {
+                        decoded[i] = upgraded
+                        migrated = true
+                    }
+                }
                 targetLists = decoded
+                if migrated {
+                    saveTargets()
+                    if let anduril = targetLists.first(where: { $0.id == PrepTargetSeeds.andurilSeedID }),
+                       let d = anduril.interviewDate {
+                        syncUpcomingInterviewDate(company: anduril.company, date: d, track: anduril.track)
+                    }
+                }
                 return
             }
         }
-        // First-run editable seed from the user's Nov 23 Anduril SWE Intern Final tracker.
+        // First-run editable seed for the tightened Anduril SWE Intern Final 12-problem core.
         targetLists = [PrepTargetSeeds.andurilFinal()]
         saveTargets()
     }
@@ -186,10 +225,145 @@ final class PrepStore: ObservableObject {
         }
     }
 
-    func rankedTargets(for list: PrepTargetList, now: Date = Date()) -> [PrepTargetPlanner.RankedTarget] {
-        PrepTargetPlanner.rankedQueue(
-            list: list, catalogByID: byID, reps: reps, states: reviewStates, now: now
+    func targetProgress(for list: PrepTargetList, now: Date = Date()) -> PrepTargetProgress {
+        PrepTargetPlanner.progress(for: list, reps: reps, states: reviewStates, now: now)
+    }
+
+    func rankedTargets(for list: PrepTargetList, respectTodayState: Bool = false, now: Date = Date()) -> [PrepTargetPlanner.RankedTarget] {
+        resetDailySkipsIfNeeded()
+        let todayDone: Set<String> = respectTodayState
+            ? Set(reps.filter { !$0.unrated && Calendar.current.isDate($0.date, inSameDayAs: now) }.map(\.itemID))
+            : []
+        let skipped: Set<String> = respectTodayState ? skippedToday : []
+        return PrepTargetPlanner.rankedQueue(
+            list: list, catalogByID: byID, reps: reps, states: reviewStates,
+            todayDoneIDs: todayDone, skippedIDs: skipped, now: now
         )
+    }
+
+    func setTargetInterviewDate(listID: String, date: Date?, syncRecruiting: Bool = true) {
+        guard let idx = targetLists.firstIndex(where: { $0.id == listID }) else { return }
+        targetLists[idx].interviewDate = date
+        targetLists[idx].updatedAt = Date()
+        let company = targetLists[idx].company
+        let track = targetLists[idx].track
+        saveTargets()
+        if let date {
+            syncUpcomingInterviewDate(company: company, date: date, track: track)
+            if syncRecruiting {
+                RecruitingStore.shared.syncInterviewDateFromTarget(company: company, date: date)
+            }
+        }
+        rebuildPlan()
+        StrategistStore.shared.refreshDeterministic(selectRecommendedBucket: false)
+        AgentHarnessBridge.shared.requestExport()
+    }
+
+    func syncTargetDateFromRecruiting(company: String, date: Date) {
+        let key = company.lowercased()
+        var changed = false
+        for i in targetLists.indices {
+            let listKey = targetLists[i].company.lowercased()
+            let firstWord = listKey.split(separator: " ").first.map(String.init) ?? listKey
+            if listKey == key || key.contains(firstWord) || listKey.contains(key) {
+                if let existing = targetLists[i].interviewDate,
+                   Calendar.current.isDate(existing, inSameDayAs: date) { continue }
+                targetLists[i].interviewDate = date
+                targetLists[i].updatedAt = Date()
+                changed = true
+            }
+        }
+        if changed {
+            saveTargets()
+            rebuildPlan()
+            StrategistStore.shared.refreshDeterministic(selectRecommendedBucket: false)
+            AgentHarnessBridge.shared.requestExport()
+        }
+    }
+
+    private func syncUpcomingInterviewDate(company: String, date: Date, track: ProblemDomain) {
+        if var u = state.config.upcomingInterview {
+            let key = company.lowercased().split(separator: " ").first.map(String.init) ?? company.lowercased()
+            if u.title.lowercased().contains(key) {
+                if !Calendar.current.isDate(u.date, inSameDayAs: date) {
+                    u.date = date
+                    state.config.upcomingInterview = u
+                    saveState()
+                }
+            }
+        } else {
+            state.config.upcomingInterview = UpcomingInterview(title: company, date: date, track: track)
+            saveState()
+        }
+    }
+
+    func ingestTargetListUpdate(_ payload: AgentHarness.InboxCommand.UpdateTargetListPayload) {
+        let idx: Int?
+        if let id = payload.listID, !id.isEmpty {
+            idx = targetLists.firstIndex { $0.id == id }
+        } else {
+            idx = targetLists.firstIndex { $0.active } ?? (targetLists.isEmpty ? nil : 0)
+        }
+        guard let li = idx else { return }
+
+        if let active = payload.active {
+            setTargetListActive(targetLists[li].id, active: active)
+        }
+        if let date = payload.interviewDate {
+            setTargetInterviewDate(listID: targetLists[li].id, date: date, syncRecruiting: true)
+        }
+        if let patches = payload.items {
+            for patch in patches {
+                if let ii = targetLists[li].items.firstIndex(where: { $0.itemID == patch.itemID }) {
+                    if let tier = patch.tier { targetLists[li].items[ii].tier = tier }
+                    if let rank = patch.rank { targetLists[li].items[ii].rank = rank }
+                    if let notes = patch.notes { targetLists[li].items[ii].notes = notes }
+                    if let asked = patch.alreadyAsked { targetLists[li].items[ii].alreadyAsked = asked }
+                    if let rawStatus = patch.seedStatus, let st = PrepTargetItem.SeedStatus(rawValue: rawStatus) {
+                        targetLists[li].items[ii].seedStatus = st
+                    }
+                    if let fuPatches = patch.followUps {
+                        for fp in fuPatches {
+                            if let fi = targetLists[li].items[ii].followUps.firstIndex(where: { $0.id == fp.id }) {
+                                if let prompt = fp.prompt { targetLists[li].items[ii].followUps[fi].prompt = prompt }
+                                if let notes = fp.notes { targetLists[li].items[ii].followUps[fi].notes = notes }
+                                if let stRaw = fp.status {
+                                    let st: PrepFollowUp.Status = PrepFollowUp.Status(rawValue: stRaw)
+                                        ?? (stRaw.lowercased().contains("cod") ? .coded : (stRaw.lowercased().contains("exp") ? .canExplain : .unreviewed))
+                                    targetLists[li].items[ii].followUps[fi].status = st
+                                    targetLists[li].items[ii].followUps[fi].updatedAt = Date()
+                                }
+                            } else if let prompt = fp.prompt, !prompt.isEmpty {
+                                let st = fp.status.flatMap(PrepFollowUp.Status.init(rawValue:)) ?? .unreviewed
+                                targetLists[li].items[ii].followUps.append(PrepFollowUp(id: fp.id, prompt: prompt, status: st, notes: fp.notes ?? "", updatedAt: Date()))
+                            }
+                        }
+                    }
+                } else {
+                    let itemTitle = patch.title ?? byID[patch.itemID]?.title ?? patch.itemID
+                    let nextRank = patch.rank ?? (targetLists[li].items.map(\.rank).max() ?? 0) + 1
+                    let st = patch.seedStatus.flatMap(PrepTargetItem.SeedStatus.init(rawValue:)) ?? .notDone
+                    let fus = (patch.followUps ?? []).compactMap { fp -> PrepFollowUp? in
+                        guard let prompt = fp.prompt, !prompt.isEmpty else { return nil }
+                        let fst = fp.status.flatMap(PrepFollowUp.Status.init(rawValue:)) ?? .unreviewed
+                        return PrepFollowUp(id: fp.id, prompt: prompt, status: fst, notes: fp.notes ?? "", updatedAt: Date())
+                    }
+                    targetLists[li].items.append(PrepTargetItem(
+                        itemID: patch.itemID, rank: nextRank, tier: patch.tier ?? 1, title: itemTitle,
+                        seedStatus: st, notes: patch.notes ?? "", alreadyAsked: patch.alreadyAsked ?? false, followUps: fus
+                    ))
+                }
+            }
+            targetLists[li].items.sort {
+                if $0.tier != $1.tier { return $0.tier < $1.tier }
+                return $0.rank < $1.rank
+            }
+            targetLists[li].updatedAt = Date()
+            saveTargets()
+            rebuildPlan()
+            StrategistStore.shared.refreshDeterministic(selectRecommendedBucket: false)
+            AgentHarnessBridge.shared.requestExport()
+        }
     }
 
     func targetItem(for itemID: String) -> (list: PrepTargetList, item: PrepTargetItem)? {
@@ -392,8 +566,13 @@ final class PrepStore: ObservableObject {
         reviewStates = PrepScheduler.allStates(built)
         dueQueue = PrepScheduler.dueQueue(reps: built, catalogByID: byID, now: Date())
         rebuildPlan()
+        refreshTodayDetectedActivity()
         scheduleNudge()
         publishMobileSummary()
+        if Self.shared != nil {
+            StrategistStore.shared.refreshDeterministic(selectRecommendedBucket: false)
+            AgentHarnessBridge.shared.requestExport()
+        }
     }
 
     private func resolveItem(for entry: ProblemEntry, meta: PrepRepMeta?) -> PrepItem? {
@@ -1165,6 +1344,14 @@ final class PrepStore: ObservableObject {
         resetDailySkipsIfNeeded()
         skippedToday.insert(itemID)
         rebuildPlan()
+        StrategistStore.shared.refreshDeterministic(selectRecommendedBucket: false)
+        AgentHarnessBridge.shared.requestExport()
+    }
+
+    func dismissDetectedToday(_ itemID: String) {
+        resetDailySkipsIfNeeded()
+        dismissedDetectedToday.insert(itemID)
+        refreshTodayDetectedActivity()
     }
 
     private func resetDailySkipsIfNeeded() {
@@ -1172,7 +1359,75 @@ final class PrepStore: ObservableObject {
         if today != skippedDay {
             skippedDay = today
             skippedToday.removeAll()
+            dismissedDetectedToday.removeAll()
+            observedPracticeSlugsToday.removeAll()
             swapOffsets.removeAll()
+        }
+    }
+
+    var todayReps: [PrepRep] {
+        let cal = Calendar.current
+        let now = Date()
+        return reps
+            .filter { !$0.unrated && cal.isDate($0.date, inSameDayAs: now) }
+            .sorted { $0.date > $1.date }
+    }
+
+    var todayPendingSync: [PendingSyncRep] {
+        let cal = Calendar.current
+        let now = Date()
+        return state.pendingSync.filter { cal.isDate($0.acceptedAt, inSameDayAs: now) }
+    }
+
+    var olderPendingSync: [PendingSyncRep] {
+        let cal = Calendar.current
+        let now = Date()
+        return state.pendingSync.filter { !cal.isDate($0.acceptedAt, inSameDayAs: now) }
+    }
+
+    func refreshTodayDetectedActivity(now: Date = Date()) {
+        resetDailySkipsIfNeeded()
+        let cal = Calendar.current
+        let dayStart = cal.startOfDay(for: now)
+        let spans = ScreenWatcher.shared.spans(from: dayStart, to: now)
+        var observations: [PrepScreenActivity.Observation] = spans.compactMap { s in
+            let dur = max(0, min(s.end, now).timeIntervalSince(max(s.start, dayStart)))
+            guard dur > 0 else { return nil }
+            return PrepScreenActivity.Observation(
+                app: s.app,
+                title: s.title,
+                durationSeconds: dur,
+                lastSeen: min(s.end, now),
+                active: s.active != false
+            )
+        }
+        // Supplement with direct URL slugs seen today if Chrome titles weren't captured cleanly.
+        let existingTitlesMatch = Set(observations.compactMap {
+            PrepScreenActivity.matchItem(obs: $0, bySlug: bySlug, byNumber: [:], byNormTitle: [:])?.lcSlug
+        })
+        for (slug, info) in observedPracticeSlugsToday where !existingTitlesMatch.contains(slug) {
+            observations.append(PrepScreenActivity.Observation(
+                app: "Google Chrome",
+                title: "",
+                durationSeconds: info.seconds,
+                lastSeen: info.lastSeen,
+                active: true,
+                slug: slug
+            ))
+        }
+
+        let loggedTodayIDs = Set(todayReps.map(\.itemID))
+        let pendingTodaySlugs = Set(todayPendingSync.map { $0.slug.lowercased() })
+        let detected = PrepScreenActivity.detectUnlogged(
+            observations: observations,
+            catalog: catalog,
+            loggedTodayIDs: loggedTodayIDs,
+            pendingSyncSlugs: pendingTodaySlugs,
+            dismissedIDs: dismissedDetectedToday,
+            minSeconds: 60
+        )
+        if detected != todayDetectedActivity {
+            todayDetectedActivity = detected
         }
     }
 
@@ -1288,11 +1543,25 @@ final class PrepStore: ObservableObject {
     // MARK: - LeetCode Sync (Unrated Inbox — never fabricates clean solves)
 
     private func scheduleSync() {
-        syncTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.syncFromLeetCode() }
+        syncTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let now = Date()
+                let recentActivity = self.lastLeetCodeActivityAt.map { now.timeIntervalSince($0) < 2 * 3600 } ?? false
+                    || !self.todayDetectedActivity.isEmpty
+                let minGap: TimeInterval = recentActivity ? 600 : 3600
+                self.triggerQuickSyncIfDue(minGap: minGap)
+            }
         }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(20))
+            await self?.syncFromLeetCode()
+        }
+    }
+
+    private func triggerQuickSyncIfDue(minGap: TimeInterval) {
+        guard Date().timeIntervalSince(lastAutoSyncAt) >= minGap else { return }
+        Task { @MainActor [weak self] in
             await self?.syncFromLeetCode()
         }
     }
@@ -1306,6 +1575,7 @@ final class PrepStore: ObservableObject {
         let username = settings.leetCodeUsername.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !username.isEmpty, !syncing else { return }
         syncing = true
+        lastAutoSyncAt = Date()
         defer { syncing = false }
         do {
             let (data, response) = try await URLSession.shared.data(for: LeetCodeSync.request(username: username))

@@ -2,7 +2,22 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-11-24 (4-pillar reliability, accuracy, prep/recruiting & anti-slop pass: -5.2k LoC, 4 GB reclaimed, <5ms timer switches, teacher-student classifier + 1-click toast Wrong?, rep editing + Agent Grill, passive Gmail invite capture, auto YouTube compiler).
+Last touched: 2026-11-25 (Countdown-aware 6-day Anduril Final target core + "Worked on today" visibility card + screen-detected unlogged problem matcher + Strategist target rotation + `focus_update_target_list` MCP tool).
+
+## Countdown-Aware Final Mode, 12-Problem Anduril Core & Today Activity Visibility — 11/25
+
+- **Tightened 12-Problem Anduril Core & Non-Destructive V2 Seed** (`FocusCore/PrepTargets.swift`, `Sources/PrepStore.swift`, `Sources/RecruitingStore.swift`):
+  - Anchored Anduril (Lattice) Final to **Tue Dec 1, 2026** (earliest Tue/Wed slot) across Targets, Recruiting (`seed-anduril-lattice-2026`), and `PrepConfig.upcomingInterview`, with bidirectional date sync + inline `DatePicker` on `PrepTargetsTabView`.
+  - Promoted `Pacific Atlantic Water Flow` and `Design Circular Queue` (2026 Anduril reports) to Tier 1; demoted `Course Schedule`, `Group Anagrams`, `Brace Expansion`, `Number of Distinct Islands`, and `Shortest Word Distance I` to Tier 2 (`seedVersion = 2`, non-destructive `PrepTargetSeeds.mergeSeedV2` preserving coded/custom follow-ups).
+- **Countdown-Aware Ranking & Strategist Fix** (`FocusCore/PrepTargets.swift`, `FocusCore/Strategist.swift`, `Sources/StrategistStore.swift`, `Sources/PrepStore.swift`):
+  - Replaced hyperbolic `1 + 1.8/rank` monopoly with bounded `1 + 0.45/sqrt(rank)`, separated near-pace (`<= 1.15×` target) from `Shaky`, added 1-day recency cooldown, and introduced 3 countdown phases (`First cold pass` 4+d → `Follow-ups & 2nd-day checks` 2–3d → `Final polish & mock` 0–1d) with 3-bar burn-down (`PrepTargetProgress`: bases cold · 2nd-day verified · follow-ups coded · daily pace).
+  - Fixed `PrepStore.rankedTargets(for:respectTodayState:)` so `StrategistStore` respects `todayDoneIDs` + `skippedToday` and sends the top 4 ranked targets + countdown burn-down + today's logged reps to Grok 4.7 instead of pinning `#1`.
+- **"Worked on Today" Visibility & Faster Sync** (`FocusCore/PrepCore.swift`, `Sources/PrepStore.swift`, `Sources/PrepView.swift`, `Sources/PrepTargetsView.swift`):
+  - Added pure `PrepScreenActivity.detectUnlogged` matching today's Chrome/NeetCode titles, `focus-prep` VS Code files, and URL slugs (≥60s active) to catalog items.
+  - Added a prominent **"Worked on today"** card on `Interview Prep → Today` uniting (1) **Logged today** (with inline `Edit` / `Delete`), (2) **Accepted on LeetCode today · rate to count**, and (3) **Seen on screen today · not logged yet** (with 1-click `Log rep` pre-filling observed screen minutes + `✕` dismiss), plus header `Sync LeetCode` button and 10m active-work auto-sync.
+  - Added `Logged today`, `On screen today (unlogged)`, and `Last logged …` indicators on every row in the `Targets` tab.
+- **MCP Target Sync** (`FocusCore/AgentHarness.swift`, `Sources/AgentHarnessBridge.swift`, `scripts/focus-mcp.py`):
+  - Added `todayLoggedReps` / `todayDetectedUnlogged` to `snapshot.json` + `focus_prep_queue`, and added `update_target_list` inbox command + `focus_update_target_list` MCP tool.
 
 ## Reliability, Classifier Accuracy, Prep/Recruiting Tightening & Anti-Slop Pass — 11/24
 

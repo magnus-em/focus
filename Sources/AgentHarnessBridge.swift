@@ -189,11 +189,35 @@ final class AgentHarnessBridge {
         }
         let activeTarget = prepStore.activeTargetList
         let activeTargetSummary: String? = activeTarget.map { list in
-            let ranked = prepStore.rankedTargets(for: list, now: now)
-            let t1 = list.tier1Items.filter { !$0.alreadyAsked }
-            let cleanIDs = Set(ranked.filter(\.isCleanlyMastered).map(\.item.id))
-            let t1Clean = t1.filter { cleanIDs.contains($0.itemID) }.count
-            return "\(list.company) \(list.role): \(t1Clean)/\(t1.count) Tier-1 clean, \(list.codedFollowUps)/\(list.totalFollowUps) follow-ups coded"
+            let prog = prepStore.targetProgress(for: list, now: now)
+            return "\(list.company) \(list.role): \(prog.paceLine) · \(prog.tier1BasesCold)/\(prog.tier1Total) bases cold, \(prog.tier1SecondDayVerified)/\(prog.tier1Total) 2nd-day verified, \(prog.tier1FollowUpsCoded)/\(prog.tier1FollowUpsTotal) Tier-1 follow-ups coded"
+        }
+        let todayLoggedReps: [AgentHarness.Snapshot.PrepDigest.RecentRep] = prepStore.todayReps.map { r in
+            .init(
+                date: r.date,
+                itemID: r.itemID,
+                title: r.title,
+                track: r.track.rawValue,
+                topic: r.topic,
+                rating: r.rating.rawValue,
+                minutes: r.seconds.map { (($0 / 60) * 10).rounded() / 10 },
+                coldUnassisted: r.isColdUnassisted,
+                aiAssisted: r.isAIAssisted,
+                hintLevel: r.effectiveHintLevel,
+                failureMode: r.failureMode?.rawValue,
+                notes: r.notes,
+                mode: r.mode.rawValue,
+                approaches: r.approaches.isEmpty ? nil : r.approaches
+            )
+        }
+        let todayDetectedUnlogged: [AgentHarness.Snapshot.PrepDigest.DetectedUnlogged] = prepStore.todayDetectedActivity.map { d in
+            .init(
+                itemID: d.item.id,
+                title: d.item.displayTitle,
+                activeMinutes: d.activeMinutes,
+                lastSeen: d.lastSeen,
+                sourceHint: d.sourceHint
+            )
         }
 
         let prepDigest = AgentHarness.Snapshot.PrepDigest(
@@ -210,7 +234,9 @@ final class AgentHarnessBridge {
             topDueRedos: dueItems,
             weakestTopics: weakTopics,
             topFailureModes: topFM,
-            recentReps: recentReps
+            recentReps: recentReps,
+            todayLoggedReps: todayLoggedReps,
+            todayDetectedUnlogged: todayDetectedUnlogged
         )
 
         let courses: [AgentHarness.Snapshot.CourseDigest] = CourseHubStore.shared.courses.map { c in
@@ -319,6 +345,15 @@ final class AgentHarnessBridge {
                     AutopilotToast.shared.showNotice(
                         title: "Strategist plan updated",
                         detail: "By \(plan.model) · \(plan.buckets.count) time windows ready",
+                        accent: .accentColor
+                    )
+                }
+            case .updateTargetList:
+                if let payload = cmd.updateTargetList {
+                    prepStore?.ingestTargetListUpdate(payload)
+                    AutopilotToast.shared.showNotice(
+                        title: "Interview targets updated",
+                        detail: "Synced by \(cmd.sourceAgent)",
                         accent: .accentColor
                     )
                 }

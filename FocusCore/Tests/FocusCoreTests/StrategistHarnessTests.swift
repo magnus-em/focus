@@ -166,13 +166,17 @@ final class StrategistHarnessTests: XCTestCase {
         {"id":"cmd-1","at":"2026-11-24T19:00:00Z","sourceAgent":"Gemini 4 Neon","kind":"log_prep_rep","logPrep":{"title":"Glosten-Milgrom Market Making","track":"Quant","format":"Quant Problem","rating":"Got it","seconds":1140,"hintLevel":0,"aiAssisted":false,"notes":"Derived spread = 100*alpha cold"}}
         not valid json
         {"id":"cmd-2","at":"2026-11-24T19:05:00Z","sourceAgent":"Gemini 4 Neon","kind":"set_life_context","lifeContext":{"note":"In Mexico till Sunday","mode":"Travel / Break","energy":"High"}}
+        {"id":"cmd-3","at":"2026-11-25T19:30:00Z","sourceAgent":"Gemini 4 Neon","kind":"update_target_list","updateTargetList":{"interviewDate":"2026-12-01T19:00:00Z","items":[{"itemID":"lc:pacific-atlantic-water-flow","tier":1,"rank":4,"followUps":[{"id":"pawf-flow","status":"Coded"}]}]}}
         """
         let cmds = AgentHarness.parseInboxLines(raw)
-        XCTAssertEqual(cmds.count, 2)
+        XCTAssertEqual(cmds.count, 3)
         XCTAssertEqual(cmds[0].kind, .logPrepRep)
         XCTAssertEqual(cmds[0].logPrep?.aiAssisted, false)
         XCTAssertEqual(cmds[1].kind, .setLifeContext)
         XCTAssertEqual(cmds[1].lifeContext?.note, "In Mexico till Sunday")
+        XCTAssertEqual(cmds[2].kind, .updateTargetList)
+        XCTAssertEqual(cmds[2].updateTargetList?.items?.first?.tier, 1)
+        XCTAssertEqual(cmds[2].updateTargetList?.items?.first?.followUps?.first?.status, "Coded")
     }
 
     // MARK: - Quant Drills & Calibration

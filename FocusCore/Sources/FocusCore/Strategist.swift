@@ -279,6 +279,16 @@ public enum Strategist {
 
     // MARK: - Deterministic Offline Fallback Builder
 
+    public struct TargetHint: Equatable, Sendable {
+        public var itemID: String
+        public var title: String
+        public var reason: String
+
+        public init(itemID: String, title: String, reason: String) {
+            self.itemID = itemID; self.title = title; self.reason = reason
+        }
+    }
+
     public struct Inputs: Sendable {
         public var now: Date
         public var focusMinutesToday: Double
@@ -289,6 +299,9 @@ public enum Strategist {
         public var topTargetItemID: String?
         public var topTargetTitle: String?
         public var topTargetReason: String?
+        public var topTargets: [TargetHint]
+        public var targetPaceSummary: String?
+        public var todayLoggedTitles: [String]
         public var dueRedoItemID: String?
         public var dueRedoTitle: String?
         public var dueRedoCategory: String?
@@ -304,6 +317,8 @@ public enum Strategist {
                     zeroStudyStreakDays: Int = 0, coldUnassistedRate: Double? = nil,
                     activeTargetCompany: String? = nil, topTargetItemID: String? = nil,
                     topTargetTitle: String? = nil, topTargetReason: String? = nil,
+                    topTargets: [TargetHint] = [], targetPaceSummary: String? = nil,
+                    todayLoggedTitles: [String] = [],
                     dueRedoItemID: String? = nil, dueRedoTitle: String? = nil, dueRedoCategory: String? = nil,
                     urgentCourseCode: String? = nil, urgentCourseCategory: String? = nil,
                     urgentCourseAction: String? = nil, urgentCourseDays: Int? = nil,
@@ -319,6 +334,9 @@ public enum Strategist {
             self.topTargetItemID = topTargetItemID
             self.topTargetTitle = topTargetTitle
             self.topTargetReason = topTargetReason
+            self.topTargets = topTargets
+            self.targetPaceSummary = targetPaceSummary
+            self.todayLoggedTitles = todayLoggedTitles
             self.dueRedoItemID = dueRedoItemID
             self.dueRedoTitle = dueRedoTitle
             self.dueRedoCategory = dueRedoCategory
@@ -479,6 +497,7 @@ public enum Strategist {
     - Protect the Cold-Unassisted floor: explicitly call out zero-AI execution on coding/quant/math reps.
     - Protect career signal: flag if Focus-app Admin tinkering is eating study/recruiting/spike time.
     - Every step must name a concrete, immediately executable action (exact problem, course weak spot, or Neon grill skill: jane-street-quant, quant-research-math, cs-systems-grill, frontier-ml-loop).
+    - Never assign a problem already logged today. Rotate across the provided top company targets and respect the countdown phase instead of repeating one problem across every bucket.
     - Sum of step minutes in each bucket must roughly equal budgetMinutes.
     - Use exact allowed Focus category names (or "Break"). No health/medication content. Direct, calm, sharp. Strict JSON only.
     """

@@ -89,11 +89,12 @@ public struct PrepTargetList: Codable, Equatable, Identifiable, Sendable {
     public var genericFollowUps: [String]
     public var items: [PrepTargetItem]
     public var updatedAt: Date
+    public var seedVersion: Int?
 
     public init(id: String = UUID().uuidString, company: String, role: String = "SWE Intern Final",
                 track: ProblemDomain = .swe, interviewDate: Date? = nil, active: Bool = true,
                 roundNotes: String = "", weaknessChecklist: [String] = [], genericFollowUps: [String] = [],
-                items: [PrepTargetItem] = [], updatedAt: Date = Date()) {
+                items: [PrepTargetItem] = [], updatedAt: Date = Date(), seedVersion: Int? = nil) {
         self.id = id
         self.company = company
         self.role = role
@@ -105,13 +106,18 @@ public struct PrepTargetList: Codable, Equatable, Identifiable, Sendable {
         self.genericFollowUps = genericFollowUps
         self.items = items
         self.updatedAt = updatedAt
+        self.seedVersion = seedVersion
     }
 
-    public func isInFinalWindow(at now: Date = Date(), windowDays: Int = 21) -> Bool {
+    public func daysUntilInterview(at now: Date = Date(), calendar: Calendar = .current) -> Int? {
+        guard let d = interviewDate else { return nil }
+        return calendar.dateComponents([.day], from: calendar.startOfDay(for: now),
+                                       to: calendar.startOfDay(for: d)).day
+    }
+
+    public func isInFinalWindow(at now: Date = Date(), windowDays: Int = 21, calendar: Calendar = .current) -> Bool {
         if active { return true }
-        guard let d = interviewDate else { return false }
-        let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: now),
-                                                   to: Calendar.current.startOfDay(for: d)).day ?? 999
+        guard let days = daysUntilInterview(at: now, calendar: calendar) else { return false }
         return days >= 0 && days <= windowDays
     }
 
@@ -130,6 +136,81 @@ public struct PrepTargetList: Codable, Equatable, Identifiable, Sendable {
     public var codedFollowUps: Int {
         items.reduce(0) { $0 + $1.followUps.filter { $0.status == .coded }.count }
     }
+
+    public var tier1TotalFollowUps: Int {
+        tier1Items.filter { !$0.alreadyAsked }.reduce(0) { $0 + $1.followUps.count }
+    }
+
+    public var tier1CodedFollowUps: Int {
+        tier1Items.filter { !$0.alreadyAsked }.reduce(0) { $0 + $1.followUps.filter { $0.status == .coded }.count }
+    }
+}
+
+// MARK: - Countdown Phase & Readiness Progress
+
+public enum PrepTargetPhase: String, Equatable, Sendable {
+    case firstColdPass     = "First cold pass"
+    case followUpsAndRedos = "Follow-ups & 2nd-day checks"
+    case dressRehearsal    = "Final polish & mock"
+
+    public static func forDaysLeft(_ days: Int?) -> PrepTargetPhase {
+        guard let days else { return .firstColdPass }
+        if days <= 1 { return .dressRehearsal }
+        if days <= 3 { return .followUpsAndRedos }
+        return .firstColdPass
+    }
+
+    public var guidance: String {
+        switch self {
+        case .firstColdPass:
+            return "Sweep untouched & shaky Tier-1 bases first (asserts first, working base by min 20)."
+        case .followUpsAndRedos:
+            return "Code Tier-1 follow-ups, run 2nd-day cold checks, and fit a 60m Final Mock."
+        case .dressRehearsal:
+            return "1 crisp 60m Final Mock + quick edge-case refresh & behavioral stories. No new rabbit holes."
+        }
+    }
+}
+
+public struct PrepTargetProgress: Equatable, Sendable {
+    public var daysUntilInterview: Int?
+    public var phase: PrepTargetPhase
+    public var tier1Total: Int
+    public var tier1BasesCold: Int
+    public var tier1SecondDayVerified: Int
+    public var tier1CleanlyMastered: Int
+    public var tier1FollowUpsCoded: Int
+    public var tier1FollowUpsTotal: Int
+    public var allFollowUpsCoded: Int
+    public var allFollowUpsTotal: Int
+
+    public var remainingBases: Int { max(0, tier1Total - tier1BasesCold) }
+    public var remainingTier1FollowUps: Int { max(0, tier1FollowUpsTotal - tier1FollowUpsCoded) }
+
+    public var paceLine: String {
+        var parts: [String] = []
+        if let d = daysUntilInterview {
+            if d < 0 { parts.append("Interview passed") }
+            else if d == 0 { parts.append("Interview today") }
+            else if d == 1 { parts.append("1d left") }
+            else { parts.append("\(d)d left") }
+        }
+        parts.append(phase.rawValue)
+        if let d = daysUntilInterview, d >= 1 {
+            let studyDays = Double(max(1, d))
+            let bPerDay = Int(ceil(Double(remainingBases) / studyDays))
+            let fPerDay = Int(ceil(Double(remainingTier1FollowUps) / studyDays))
+            if remainingBases > 0 || remainingTier1FollowUps > 0 {
+                var need: [String] = []
+                if bPerDay > 0 { need.append("\(bPerDay) base\(bPerDay == 1 ? "" : "s")") }
+                if fPerDay > 0 { need.append("\(fPerDay) follow-up\(fPerDay == 1 ? "" : "s")") }
+                parts.append("~\(need.joined(separator: " + "))/day")
+            } else {
+                parts.append("all Tier-1 bases & follow-ups hit")
+            }
+        }
+        return parts.joined(separator: " · ")
+    }
 }
 
 // MARK: - Company Final Mode Planner
@@ -142,11 +223,54 @@ public enum PrepTargetPlanner {
         public var urgency: Double
         public var reason: String
         public var nextFollowUp: PrepFollowUp?
+        public var hasColdBase: Bool
         public var isCleanlyMastered: Bool
     }
 
-    /// Ranks a company target list strictly by `tier + frequency rank × need`
-    /// (unclean / needed help / over-time / uncoded follow-ups / stale).
+    public static func progress(for list: PrepTargetList,
+                                reps: [PrepRep],
+                                states: [String: PrepScheduler.ReviewState],
+                                now: Date = Date(),
+                                calendar: Calendar = .current) -> PrepTargetProgress {
+        let repsByItem = Dictionary(grouping: reps.filter { !$0.unrated }, by: \.itemID)
+        let activeT1 = list.tier1Items.filter { !$0.alreadyAsked }
+        let daysLeft = list.daysUntilInterview(at: now, calendar: calendar)
+        var basesCold = 0
+        var secondDay = 0
+        var cleanlyMastered = 0
+
+        for t in activeT1 {
+            let itemReps = (repsByItem[t.itemID] ?? []).sorted { $0.date < $1.date }
+            let state = states[t.itemID]
+            let lastRep = itemReps.last
+            let hasDifferentDayClean = state?.hasDistinctDayCleanRedo ?? false
+            let hasColdBase = itemReps.isEmpty
+                ? (t.seedStatus == .done)
+                : itemReps.contains { $0.isInterviewReady }
+            let baseClean = lastRep != nil
+                ? ((lastRep?.isInterviewReady ?? false) && hasDifferentDayClean)
+                : (t.seedStatus == .done)
+            if hasColdBase { basesCold += 1 }
+            if hasDifferentDayClean { secondDay += 1 }
+            if baseClean && t.uncodedFollowUps.isEmpty { cleanlyMastered += 1 }
+        }
+
+        return PrepTargetProgress(
+            daysUntilInterview: daysLeft,
+            phase: PrepTargetPhase.forDaysLeft(daysLeft),
+            tier1Total: activeT1.count,
+            tier1BasesCold: basesCold,
+            tier1SecondDayVerified: secondDay,
+            tier1CleanlyMastered: cleanlyMastered,
+            tier1FollowUpsCoded: list.tier1CodedFollowUps,
+            tier1FollowUpsTotal: list.tier1TotalFollowUps,
+            allFollowUpsCoded: list.codedFollowUps,
+            allFollowUpsTotal: list.totalFollowUps
+        )
+    }
+
+    /// Ranks a company target list by tier, bounded rank priority, need, recency cooldown,
+    /// and countdown phase so untouched/shaky Tier-1 archetypes aren't starved by Rank #1.
     public static func rankedQueue(list: PrepTargetList,
                                    catalogByID: [String: PrepItem],
                                    reps: [PrepRep],
@@ -156,6 +280,8 @@ public enum PrepTargetPlanner {
                                    now: Date = Date(),
                                    calendar: Calendar = .current) -> [RankedTarget] {
         let repsByItem = Dictionary(grouping: reps.filter { !$0.unrated }, by: \.itemID)
+        let daysLeft = list.daysUntilInterview(at: now, calendar: calendar)
+        let phase = PrepTargetPhase.forDaysLeft(daysLeft)
         var out: [RankedTarget] = []
 
         for t in list.items {
@@ -168,32 +294,47 @@ public enum PrepTargetPlanner {
             let itemReps = (repsByItem[t.itemID] ?? []).sorted { $0.date < $1.date }
             let lastRep = itemReps.last
 
-            // Determine clean state from live reps first, falling back to imported tracker seedStatus.
             let cleanLive = lastRep.map { $0.isInterviewReady } ?? false
             let hasDifferentDayClean = state?.hasDistinctDayCleanRedo ?? false
+            let hasColdBase = itemReps.isEmpty
+                ? (t.seedStatus == .done)
+                : itemReps.contains { $0.isInterviewReady }
             let baseClean = lastRep != nil ? (cleanLive && hasDifferentDayClean) : (t.seedStatus == .done)
             let uncodedFUs = t.uncodedFollowUps
 
-            // Base priority: Tier 1 dominates Tier 2; higher frequency rank (#1 > #13) gets strong boost.
+            // Bounded rank boost (1.45× at #1 down to 1.13× at #12) so genuine need outranks raw list position.
             let tierBase = t.tier == 1 ? 100.0 : 35.0
-            let rankFactor = 1.0 + 1.8 / Double(max(1, t.rank))
+            let rankFactor = 1.0 + 0.45 / sqrt(Double(max(1, t.rank)))
 
             var needMultiplier = 1.0
+            var cooldownMultiplier = 1.0
+            var phaseMultiplier = 1.0
             var reasons: [String] = ["\(list.company.split(separator: " ").first.map(String.init) ?? list.company) #\(t.rank)"]
 
             if let last = lastRep {
                 let daysSince = max(0, calendar.dateComponents([.day], from: calendar.startOfDay(for: last.date),
                                                                to: calendar.startOfDay(for: now)).day ?? 0)
+                let nearPace = last.seconds.map { $0 <= last.targetSeconds * 1.15 } ?? false
+
                 if last.rating == .struggled || last.usedHelp || last.effectiveHintLevel > 0 {
-                    needMultiplier = 2.6
+                    needMultiplier = 2.5
                     let hintDesc = last.effectiveHintLevel > 0 ? "hint lvl \(last.effectiveHintLevel)" : "needed help"
                     reasons.append("last attempt \(hintDesc)")
-                } else if last.rating == .shaky || last.onPace == false {
+                } else if last.rating == .shaky {
                     needMultiplier = 2.2
-                    reasons.append(last.onPace == false ? "over target pace" : "shaky last rep")
+                    reasons.append(last.mode == .explore ? "deep dive · verify timed" : "shaky last rep")
+                } else if last.onPace == false {
+                    if nearPace {
+                        needMultiplier = 1.55
+                        let overMin = last.seconds.map { max(1, Int((($0 - last.targetSeconds) / 60).rounded())) } ?? 1
+                        reasons.append("\(overMin)m over pace — quick re-time")
+                    } else {
+                        needMultiplier = 2.05
+                        reasons.append("over target pace")
+                    }
                 } else if !hasDifferentDayClean {
-                    needMultiplier = 1.65
-                    reasons.append("needs clean different-day redo")
+                    needMultiplier = 1.55
+                    reasons.append("needs 2nd-day cold redo")
                 } else if !uncodedFUs.isEmpty {
                     needMultiplier = 1.45
                     reasons.append("base clean · \(uncodedFUs.count) follow-up\(uncodedFUs.count == 1 ? "" : "s") left")
@@ -204,24 +345,49 @@ public enum PrepTargetPlanner {
                     needMultiplier = 0.35
                     reasons.append("clean")
                 }
-                if daysSince >= 2 && needMultiplier >= 1.4 {
+
+                // Spaced-retrieval cooldown so yesterday's item lets untouched Tier-1 items surface first.
+                if daysSince == 1 {
+                    if last.rating == .solid && last.isClean {
+                        cooldownMultiplier = 0.45
+                    } else if last.rating == .shaky {
+                        cooldownMultiplier = 0.72
+                    } else {
+                        cooldownMultiplier = 0.85
+                    }
+                } else if daysSince >= 2 && needMultiplier >= 1.4 {
                     reasons.append("\(daysSince)d ago")
+                }
+
+                switch phase {
+                case .firstColdPass:
+                    if t.tier == 1 && !hasColdBase { phaseMultiplier = 1.25 }
+                case .followUpsAndRedos:
+                    if t.tier == 1 && (!uncodedFUs.isEmpty || (!hasDifferentDayClean && daysSince >= 2)) {
+                        phaseMultiplier = 1.25
+                    }
+                case .dressRehearsal:
+                    if t.tier == 1 && (!hasColdBase || !uncodedFUs.isEmpty) {
+                        phaseMultiplier = 1.25
+                    } else if t.tier >= 2 && !hasColdBase {
+                        phaseMultiplier = 0.45
+                    }
                 }
             } else {
                 // No live rated reps yet — honor the imported tracker seed status.
                 switch t.seedStatus {
                 case .redo:
-                    needMultiplier = 2.5
+                    needMultiplier = 2.45
                     reasons.append("REDO")
                 case .attempted:
                     needMultiplier = 2.4
                     reasons.append("coded with help")
                 case .notDone:
-                    needMultiplier = t.tier == 1 ? 2.1 : 1.5
+                    needMultiplier = t.tier == 1 ? 2.35 : 1.5
                     reasons.append("not attempted yet")
                 case .done:
                     if !uncodedFUs.isEmpty {
-                        needMultiplier = 1.55
+                        needMultiplier = 1.5
                         reasons.append("base done · follow-up: \(uncodedFUs[0].prompt)")
                     } else {
                         needMultiplier = 0.45
@@ -230,20 +396,34 @@ public enum PrepTargetPlanner {
                 case .asked:
                     needMultiplier = 0.1
                 }
+
+                switch phase {
+                case .firstColdPass:
+                    if t.tier == 1 && t.seedStatus != .done { phaseMultiplier = 1.25 }
+                case .followUpsAndRedos:
+                    if t.tier == 1 && !uncodedFUs.isEmpty { phaseMultiplier = 1.25 }
+                case .dressRehearsal:
+                    if t.tier >= 2 && t.seedStatus == .notDone {
+                        phaseMultiplier = 0.45
+                    } else if t.tier == 1 && !uncodedFUs.isEmpty {
+                        phaseMultiplier = 1.2
+                    }
+                }
             }
 
-            if let fu = t.nextFollowUp, !reasons.contains(where: { $0.contains("follow-up:") }) && needMultiplier >= 1.5 {
+            if let fu = t.nextFollowUp, !reasons.contains(where: { $0.contains("follow-up:") }) && needMultiplier >= 1.45 {
                 let shortFU = fu.prompt.count > 46 ? String(fu.prompt.prefix(45)) + "…" : fu.prompt
                 reasons.append("next follow-up: \(shortFU)")
             }
 
-            let urgency = tierBase * rankFactor * needMultiplier
+            let urgency = tierBase * rankFactor * needMultiplier * cooldownMultiplier * phaseMultiplier
             out.append(RankedTarget(
                 target: t,
                 item: item,
                 urgency: urgency,
                 reason: reasons.joined(separator: " · "),
                 nextFollowUp: t.nextFollowUp,
+                hasColdBase: hasColdBase,
                 isCleanlyMastered: baseClean && uncodedFUs.isEmpty
             ))
         }
@@ -443,19 +623,30 @@ public enum PrepTargetImporter {
     }
 }
 
-// MARK: - Editable Default Seed: Anduril SWE Intern Final (Nov 23, 2026)
+// MARK: - Editable Default Seed: Anduril SWE Intern Final (Dec 1, 2026 — 12-problem Tier-1 Core)
 
 public enum PrepTargetSeeds {
-    /// Seeds the user's real Anduril Software Platform (Lattice) final-round tracker into
-    /// editable JSON (`Focus/prep/targets.json`) so it works immediately and stays 100% user-editable.
-    public static func andurilFinal(now: Date = Date()) -> PrepTargetList {
-        let provisionalDate = Calendar.current.date(byAdding: .day, value: 11, to: Calendar.current.startOfDay(for: now))
+    public static let andurilSeedID = "anduril-swe-intern-final-2026"
+    public static let currentAndurilSeedVersion = 2
+
+    public static func defaultAndurilDate(now: Date = Date(), calendar: Calendar = .current) -> Date {
+        if let dec1 = calendar.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 12)),
+           now < dec1.addingTimeInterval(2 * 86400) {
+            return dec1
+        }
+        return calendar.date(byAdding: .day, value: 7, to: calendar.startOfDay(for: now)) ?? now
+    }
+
+    /// Seeds the tightened 12-problem Anduril Software Platform (Lattice) final-round core
+    /// anchored to Tue Dec 1, 2026 (earliest Tue/Wed slot) into editable JSON (`Focus/prep/targets.json`).
+    public static func andurilFinal(now: Date = Date(), calendar: Calendar = .current) -> PrepTargetList {
+        let targetDate = defaultAndurilDate(now: now, calendar: calendar)
         return PrepTargetList(
-            id: "anduril-swe-intern-final-2026",
+            id: andurilSeedID,
             company: "Anduril (Lattice)",
             role: "SWE Intern Final Round",
             track: .swe,
-            interviewDate: provisionalDate,
+            interviewDate: targetDate,
             active: true,
             roundNotes: "60-min coding round (ambiguous multi-phase medium growing via follow-ups; working code by ~min 20–30; or debugging task on hash map/tree/ring buffer) + 30-min HM behavioral. Screen (Nov 19, Dennis) asked Heaters ('towers & border crossings').",
             weaknessChecklist: [
@@ -476,11 +667,11 @@ public enum PrepTargetSeeds {
                 "Shortest path family: return route (parent pointers), multi-source, A* Chebyshev, clear k obstacles BFS (r,c,k)"
             ],
             items: [
-                // MARK: Tier 1 (Ranked by frequency)
+                // MARK: Tier 1 — 12-Problem Must-Have-Cold Core
                 PrepTargetItem(
                     itemID: "lc:number-of-islands", rank: 1, tier: 1, title: "Number of Islands",
                     seedStatus: .redo,
-                    notes: "Nov 18 mock: flood fill right after 3 bugs + missing return. Union-find crashed on find(tuple) vs find(*tuple); tested only non-merging reveals. Redo base + union-find from blank; test a merging reveal.",
+                    notes: "Nov 18 mock: flood fill right after 3 bugs + missing return. Union-find crashed on find(tuple) vs find(*tuple); tested only non-merging reveals. Focus on Union-Find merging reveal + 8-dir visited set.",
                     followUps: [
                         PrepFollowUp(id: "noi-uf", prompt: "Land appears one cell at a time (Union-Find; test a merging reveal)", status: .unreviewed),
                         PrepFollowUp(id: "noi-8dir", prompt: "8-directional diagonals + no grid mutation (visited set)", status: .unreviewed),
@@ -498,83 +689,33 @@ public enum PrepTargetSeeds {
                     ]
                 ),
                 PrepTargetItem(
-                    itemID: "lc:course-schedule", rank: 3, tier: 1, title: "Course Schedule",
-                    seedStatus: .done,
-                    notes: "Cycle detection baseline paired with Course Schedule II.",
-                    followUps: [
-                        PrepFollowUp(id: "cs1-dynamic", prompt: "Incremental dependency edge queries", status: .unreviewed),
-                    ]
-                ),
-                PrepTargetItem(
-                    itemID: "lc:video-stitching", rank: 4, tier: 1, title: "Video Stitching",
+                    itemID: "lc:video-stitching", rank: 3, tier: 1, title: "Video Stitching",
                     seedStatus: .attempted,
-                    notes: "Coded Nov 23 with help: sort by start; extend to farthest reach among clips starting <= current end; if no progress -> -1.",
+                    notes: "Sort by start; extend to farthest reach among clips starting <= current end; if no progress -> -1.",
                     followUps: [
                         PrepFollowUp(id: "vs-clips", prompt: "Return the actual clips used (track best clip index per jump)", status: .unreviewed),
                     ]
                 ),
                 PrepTargetItem(
-                    itemID: "lc:heaters", rank: 5, tier: 1, title: "Heaters",
-                    seedStatus: .asked,
-                    notes: "ASKED IN NOV 19 SCREEN ('towers & border crossings'). Bisect version solid; fixed crossing left of only tower -> inf. Earlier 2-ptr bug: < vs <= on duplicates.",
-                    alreadyAsked: true,
+                    itemID: "lc:pacific-atlantic-water-flow", rank: 4, tier: 1, title: "Pacific Atlantic Water Flow",
+                    seedStatus: .notDone,
+                    notes: "2026 Anduril screen report ('water flowing across a grid'). Reverse multi-source BFS/DFS from each ocean border, intersect the two sets.",
                     followUps: [
-                        PrepFollowUp(id: "ht-most", prompt: "At radius r, which tower covers the most crossings? bisect_right(c, t+r) - bisect_left(c, t-r)", status: .canExplain),
+                        PrepFollowUp(id: "pawf-flow", prompt: "Return drainage basin size / handle flat plateaus accurately", status: .unreviewed),
                     ]
                 ),
                 PrepTargetItem(
-                    itemID: "lc:daily-temperatures", rank: 6, tier: 1, title: "Daily Temperatures",
-                    seedStatus: .done,
-                    notes: "Base monotonic stack done. Focus on follow-ups only.",
-                    followUps: [
-                        PrepFollowUp(id: "dt-circular", prompt: "Circular array (iterate 2n, index i % n)", status: .unreviewed),
-                        PrepFollowUp(id: "dt-stream", prompt: "Streaming readings (emit answers as warmer temps arrive)", status: .unreviewed),
-                    ]
-                ),
-                PrepTargetItem(
-                    itemID: "lc:shortest-word-distance", rank: 7, tier: 1, title: "Shortest Word Distance",
-                    seedStatus: .redo,
-                    notes: "Needed hints for last-seen indices (start at None, update best in both branches).",
-                    followUps: [
-                        PrepFollowUp(id: "swd-same", prompt: "Shortest Word Distance III: word1 == word2", status: .unreviewed),
-                    ]
-                ),
-                PrepTargetItem(
-                    itemID: "lc:shortest-word-distance-ii", rank: 8, tier: 1, title: "Shortest Word Distance II",
-                    seedStatus: .redo,
-                    notes: "word -> sorted index lists, two-pointer merge advancing the smaller; first version crashed on bounds.",
-                    followUps: [
-                        PrepFollowUp(id: "swd2-cache", prompt: "Called millions of times: memoize frequent pairs or binary search when lists are asymmetric", status: .unreviewed),
-                    ]
-                ),
-                PrepTargetItem(
-                    itemID: "lc:group-anagrams", rank: 9, tier: 1, title: "Group Anagrams",
-                    seedStatus: .done,
-                    notes: "Know the 26-count tuple key (O(nk) vs O(nk log k)).",
-                    followUps: [
-                        PrepFollowUp(id: "ga-unicode", prompt: "Arbitrary Unicode characters (sorted tuple of Counter items or frozenset)", status: .unreviewed),
-                    ]
-                ),
-                PrepTargetItem(
-                    itemID: "lc:maximum-number-of-visible-points", rank: 10, tier: 1, title: "Maximum Number of Visible Points",
-                    seedStatus: .redo,
-                    notes: "Hard, recent. Done with heavy help (~90m). Key: atan2 -> degrees, sort, append angle+360, sliding window; count observer points separately. Cap next attempt at 30 min.",
-                    followUps: [
-                        PrepFollowUp(id: "mvp-eps", prompt: "Floating-point boundary precision (1e-9 epsilon) and observer-point edge case", status: .unreviewed),
-                    ]
-                ),
-                PrepTargetItem(
-                    itemID: "lc:making-a-large-island", rank: 11, tier: 1, title: "Making A Large Island",
+                    itemID: "lc:making-a-large-island", rank: 5, tier: 1, title: "Making A Large Island",
                     seedStatus: .attempted,
-                    notes: "Attempted Nov 18 with help: label islands with ids + sizes; for each 0 sum distinct neighbor ids + 1. Bugs: didn't track max across cells; crashed on all-zero grid (should return 1).",
+                    notes: "Label islands with ids + sizes; for each 0 sum distinct neighbor ids + 1. Watch all-0 (return 1) and all-1 (return n*n) grids.",
                     followUps: [
                         PrepFollowUp(id: "mali-kflips", prompt: "What if all 1s (return n*n) or all 0s (return 1)? Write asserts first.", status: .unreviewed),
                     ]
                 ),
                 PrepTargetItem(
-                    itemID: "lc:shortest-path-in-binary-matrix", rank: 12, tier: 1, title: "Shortest Path in Binary Matrix",
+                    itemID: "lc:shortest-path-in-binary-matrix", rank: 6, tier: 1, title: "Shortest Path in Binary Matrix",
                     seedStatus: .redo,
-                    notes: "BFS fine; 1x1 special-case bugs. Dijkstra follow-up (terrain costs): forgot dist[start] init; heappush needs a tuple. Template: pop -> skip stale -> return if goal -> relax.",
+                    notes: "8-dir BFS; don't mutate caller grid across repeated calls; 1x1 edge. Dijkstra follow-up: init dist[start], push (cost, r, c), skip stale.",
                     followUps: [
                         PrepFollowUp(id: "spbm-dijkstra", prompt: "Weighted terrain costs (Dijkstra: init dist[start], push (cost, r, c), skip stale)", status: .unreviewed),
                         PrepFollowUp(id: "spbm-route", prompt: "Return the actual shortest path (parent pointers)", status: .unreviewed),
@@ -582,15 +723,7 @@ public enum PrepTargetSeeds {
                     ]
                 ),
                 PrepTargetItem(
-                    itemID: "lc:number-of-distinct-islands", rank: 13, tier: 1, title: "Number of Distinct Islands",
-                    seedStatus: .redo,
-                    notes: "Correct in 19m incl. rotation/mirror, but wrote no tests. Redo with asserts first.",
-                    followUps: [
-                        PrepFollowUp(id: "ndi-rot", prompt: "Canonicalize 8 dihedral symmetries (rotations + reflections)", status: .canExplain),
-                    ]
-                ),
-                PrepTargetItem(
-                    itemID: "lc:rotting-oranges", rank: 14, tier: 1, title: "Rotting Oranges",
+                    itemID: "lc:rotting-oranges", rank: 7, tier: 1, title: "Rotting Oranges",
                     seedStatus: .redo,
                     notes: "Multi-source BFS; watch empty-fresh-oranges edge case (return 0, not -1).",
                     followUps: [
@@ -598,47 +731,169 @@ public enum PrepTargetSeeds {
                     ]
                 ),
                 PrepTargetItem(
-                    itemID: "lc:brace-expansion", rank: 15, tier: 1, title: "Brace Expansion",
+                    itemID: "lc:design-circular-queue", rank: 8, tier: 1, title: "Design Circular Queue",
+                    seedStatus: .notDone,
+                    notes: "Reported as Anduril debugging / state-machine task (ring buffer). Watch head/tail/count invariants, full vs empty, modulo wrap.",
+                    followUps: [
+                        PrepFollowUp(id: "dcq-resize", prompt: "Dynamic resizing / overwrite-oldest mode + off-by-one wrap tests", status: .unreviewed),
+                    ]
+                ),
+                PrepTargetItem(
+                    itemID: "lc:maximum-number-of-visible-points", rank: 9, tier: 1, title: "Maximum Number of Visible Points",
+                    seedStatus: .redo,
+                    notes: "Key: atan2 -> degrees, sort, append angle+360 (or modular PBC window), sliding window; count observer points separately.",
+                    followUps: [
+                        PrepFollowUp(id: "mvp-eps", prompt: "Floating-point boundary precision (1e-9 epsilon) and observer-point edge case", status: .unreviewed),
+                    ]
+                ),
+                PrepTargetItem(
+                    itemID: "lc:find-median-from-data-stream", rank: 10, tier: 1, title: "Find Median from Data Stream",
+                    seedStatus: .redo,
+                    notes: "Reported in 2026 screens. Quick clean retype: two heaps, add O(log n), median O(1).",
+                    followUps: [
+                        PrepFollowUp(id: "fmds-window", prompt: "Sliding window median / lazy heap deletion / numbers in [0, 100]", status: .unreviewed),
+                    ]
+                ),
+                PrepTargetItem(
+                    itemID: "lc:daily-temperatures", rank: 11, tier: 1, title: "Daily Temperatures",
+                    seedStatus: .done,
+                    notes: "Base monotonic stack done (12m clean). Focus on circular & streaming follow-ups.",
+                    followUps: [
+                        PrepFollowUp(id: "dt-circular", prompt: "Circular array (iterate 2n, index i % n)", status: .unreviewed),
+                        PrepFollowUp(id: "dt-stream", prompt: "Streaming readings (emit answers as warmer temps arrive)", status: .unreviewed),
+                    ]
+                ),
+                PrepTargetItem(
+                    itemID: "lc:shortest-word-distance-ii", rank: 12, tier: 1, title: "Shortest Word Distance II",
+                    seedStatus: .redo,
+                    notes: "word -> sorted index lists, two-pointer merge advancing the smaller; watch index bounds.",
+                    followUps: [
+                        PrepFollowUp(id: "swd2-cache", prompt: "Called millions of times: memoize frequent pairs or binary search when lists are asymmetric", status: .unreviewed),
+                    ]
+                ),
+                PrepTargetItem(
+                    itemID: "lc:heaters", rank: 13, tier: 1, title: "Heaters",
+                    seedStatus: .asked,
+                    notes: "ASKED IN NOV 19 SCREEN ('towers & border crossings'). Bisect version solid; fixed crossing left of only tower -> inf.",
+                    alreadyAsked: true,
+                    followUps: [
+                        PrepFollowUp(id: "ht-most", prompt: "At radius r, which tower covers the most crossings? bisect_right(c, t+r) - bisect_left(c, t-r)", status: .canExplain),
+                    ]
+                ),
+
+                // MARK: Tier 2 — Secondary / Backup Coverage
+                PrepTargetItem(
+                    itemID: "lc:shortest-word-distance", rank: 14, tier: 2, title: "Shortest Word Distance",
+                    seedStatus: .redo,
+                    notes: "Warm-up for Shortest Word Distance II (last-seen indices starting at None).",
+                    followUps: [
+                        PrepFollowUp(id: "swd-same", prompt: "Shortest Word Distance III: word1 == word2", status: .unreviewed),
+                    ]
+                ),
+                PrepTargetItem(
+                    itemID: "lc:course-schedule", rank: 15, tier: 2, title: "Course Schedule",
+                    seedStatus: .done,
+                    notes: "Subset of Course Schedule II (cycle detection baseline).",
+                    followUps: [
+                        PrepFollowUp(id: "cs1-dynamic", prompt: "Incremental dependency edge queries", status: .unreviewed),
+                    ]
+                ),
+                PrepTargetItem(
+                    itemID: "lc:number-of-distinct-islands", rank: 16, tier: 2, title: "Number of Distinct Islands",
+                    seedStatus: .redo,
+                    notes: "Solved in 19m incl. rotation/mirror; backup if ahead on Tier 1.",
+                    followUps: [
+                        PrepFollowUp(id: "ndi-rot", prompt: "Canonicalize 8 dihedral symmetries (rotations + reflections)", status: .canExplain),
+                    ]
+                ),
+                PrepTargetItem(itemID: "lc:lru-cache", rank: 17, tier: 2, title: "LRU Cache", seedStatus: .notDone, notes: "Doubly-linked list + dict (or OrderedDict)."),
+                PrepTargetItem(itemID: "lc:time-based-key-value-store", rank: 18, tier: 2, title: "Time Based Key-Value Store", seedStatus: .notDone, notes: "Dict of sorted (ts, val) lists + bisect_right."),
+                PrepTargetItem(itemID: "lc:evaluate-reverse-polish-notation", rank: 19, tier: 2, title: "Evaluate Reverse Polish Notation", seedStatus: .notDone, notes: "2026 report (RPN/prefix calculator); watch Python negative int truncation int(a/b)."),
+                PrepTargetItem(itemID: "lc:search-suggestions-system", rank: 20, tier: 2, title: "Search Suggestions System", seedStatus: .notDone, notes: "Trie or sort + bisect_left."),
+                PrepTargetItem(itemID: "lc:accounts-merge", rank: 21, tier: 2, title: "Accounts Merge", seedStatus: .redo, notes: "Union-Find practice."),
+                PrepTargetItem(itemID: "lc:meeting-rooms-ii", rank: 22, tier: 2, title: "Meeting Rooms II", seedStatus: .redo, notes: "Forgot to sort intervals first."),
+                PrepTargetItem(itemID: "lc:merge-intervals", rank: 23, tier: 2, title: "Merge Intervals", seedStatus: .done, notes: "Done."),
+                PrepTargetItem(itemID: "lc:merge-k-sorted-lists", rank: 24, tier: 2, title: "Merge k Sorted Lists", seedStatus: .done, notes: "Done; remember tie-break counter in Python heapq."),
+                PrepTargetItem(itemID: "lc:balanced-binary-tree", rank: 25, tier: 2, title: "Balanced Binary Tree", seedStatus: .redo, notes: "Binary tree vs BST was a concept gap."),
+                PrepTargetItem(itemID: "lc:binary-tree-inorder-traversal", rank: 26, tier: 2, title: "Binary Tree Inorder Traversal", seedStatus: .redo, notes: "Iterative stack traversal."),
+                PrepTargetItem(itemID: "lc:insert-into-a-sorted-circular-linked-list", rank: 27, tier: 2, title: "Insert into a Sorted Circular Linked List", seedStatus: .redo, notes: "Wrap point prev > curr + full-lap check."),
+                PrepTargetItem(itemID: "lc:network-delay-time", rank: 28, tier: 2, title: "Network Delay Time", seedStatus: .redo, notes: "Dijkstra template drill."),
+                PrepTargetItem(itemID: "lc:path-with-minimum-effort", rank: 29, tier: 2, title: "Path With Minimum Effort", seedStatus: .redo, notes: "Grid Dijkstra (minimax edge weight)."),
+                PrepTargetItem(
+                    itemID: "lc:group-anagrams", rank: 30, tier: 2, title: "Group Anagrams",
+                    seedStatus: .done,
+                    notes: "Know the 26-count tuple key (O(nk) vs O(nk log k)).",
+                    followUps: [
+                        PrepFollowUp(id: "ga-unicode", prompt: "Arbitrary Unicode characters (sorted tuple of Counter items or frozenset)", status: .unreviewed),
+                    ]
+                ),
+                PrepTargetItem(
+                    itemID: "lc:brace-expansion", rank: 31, tier: 2, title: "Brace Expansion",
                     seedStatus: .redo,
                     notes: "String parsing was new; redo only if ahead on higher-frequency items.",
                     followUps: [
                         PrepFollowUp(id: "be-nested", prompt: "Nested braces (Brace Expansion II) via recursive descent / stack", status: .unreviewed),
                     ]
                 ),
-                PrepTargetItem(
-                    itemID: "lc:find-median-from-data-stream", rank: 16, tier: 1, title: "Find Median from Data Stream",
-                    seedStatus: .redo,
-                    notes: "Reported in 2026 screens. Quick 10-min retype: two heaps, add O(log n), median O(1).",
-                    followUps: [
-                        PrepFollowUp(id: "fmds-window", prompt: "Sliding window median / lazy heap deletion / numbers in [0, 100]", status: .unreviewed),
-                    ]
-                ),
-
-                // MARK: Tier 2 (Concept Coverage)
-                PrepTargetItem(
-                    itemID: "lc:pacific-atlantic-water-flow", rank: 17, tier: 2, title: "Pacific Atlantic Water Flow",
-                    seedStatus: .notDone,
-                    notes: "NEW — reported as 'water flowing across a grid' in 2026 phone screen. Reverse multi-source BFS from each ocean border, intersect the two sets.",
-                    followUps: [
-                        PrepFollowUp(id: "pawf-flow", prompt: "Return drainage basin size / handle flat plateaus accurately", status: .unreviewed),
-                    ]
-                ),
-                PrepTargetItem(itemID: "lc:accounts-merge", rank: 18, tier: 2, title: "Accounts Merge", seedStatus: .redo, notes: "Union-Find practice."),
-                PrepTargetItem(itemID: "lc:meeting-rooms-ii", rank: 19, tier: 2, title: "Meeting Rooms II", seedStatus: .redo, notes: "Forgot to sort intervals first."),
-                PrepTargetItem(itemID: "lc:merge-intervals", rank: 20, tier: 2, title: "Merge Intervals", seedStatus: .done, notes: "Done."),
-                PrepTargetItem(itemID: "lc:merge-k-sorted-lists", rank: 21, tier: 2, title: "Merge k Sorted Lists", seedStatus: .done, notes: "Done; remember tie-break counter in Python heapq."),
-                PrepTargetItem(itemID: "lc:balanced-binary-tree", rank: 22, tier: 2, title: "Balanced Binary Tree", seedStatus: .redo, notes: "Binary tree vs BST was a concept gap."),
-                PrepTargetItem(itemID: "lc:binary-tree-inorder-traversal", rank: 23, tier: 2, title: "Binary Tree Inorder Traversal", seedStatus: .redo, notes: "Iterative stack traversal."),
-                PrepTargetItem(itemID: "lc:insert-into-a-sorted-circular-linked-list", rank: 24, tier: 2, title: "Insert into a Sorted Circular Linked List", seedStatus: .redo, notes: "Wrap point prev > curr + full-lap check."),
-                PrepTargetItem(itemID: "lc:network-delay-time", rank: 25, tier: 2, title: "Network Delay Time", seedStatus: .redo, notes: "Dijkstra template drill."),
-                PrepTargetItem(itemID: "lc:path-with-minimum-effort", rank: 26, tier: 2, title: "Path With Minimum Effort", seedStatus: .redo, notes: "Grid Dijkstra (minimax edge weight)."),
-                PrepTargetItem(itemID: "lc:evaluate-reverse-polish-notation", rank: 27, tier: 2, title: "Evaluate Reverse Polish Notation", seedStatus: .notDone, notes: "2026 report (RPN/prefix calculator); watch Python negative int truncation int(a/b)."),
-                PrepTargetItem(itemID: "lc:time-based-key-value-store", rank: 28, tier: 2, title: "Time Based Key-Value Store", seedStatus: .notDone, notes: "Dict of sorted (ts, val) lists + bisect_right."),
-                PrepTargetItem(itemID: "lc:search-suggestions-system", rank: 29, tier: 2, title: "Search Suggestions System", seedStatus: .notDone, notes: "Trie or sort + bisect_left."),
-                PrepTargetItem(itemID: "lc:lru-cache", rank: 30, tier: 2, title: "LRU Cache", seedStatus: .notDone, notes: "Doubly-linked list + dict (or OrderedDict)."),
-                PrepTargetItem(itemID: "lc:design-circular-queue", rank: 31, tier: 2, title: "Design Circular Queue", seedStatus: .notDone, notes: "Ring buffer — also reported as Anduril debugging task."),
             ],
-            updatedAt: now
+            updatedAt: now,
+            seedVersion: currentAndurilSeedVersion
         )
+    }
+
+    /// Non-destructively upgrades an older Anduril seed (`seedVersion < 2`) to the Dec 1, 12-problem
+    /// Tier-1 core while preserving every follow-up progress mark, custom follow-up, and extra item.
+    public static func mergeSeedV2(into existing: PrepTargetList, now: Date = Date(), calendar: Calendar = .current) -> PrepTargetList {
+        guard existing.id == andurilSeedID, (existing.seedVersion ?? 1) < currentAndurilSeedVersion else {
+            return existing
+        }
+        let fresh = andurilFinal(now: now, calendar: calendar)
+        let oldByID = Dictionary(existing.items.map { ($0.itemID, $0) }, uniquingKeysWith: { a, _ in a })
+
+        func statusRank(_ s: PrepFollowUp.Status) -> Int {
+            switch s {
+            case .unreviewed: return 0
+            case .canExplain: return 1
+            case .coded: return 2
+            }
+        }
+
+        var mergedItems: [PrepTargetItem] = []
+        var seen = Set<String>()
+        for var seedItem in fresh.items {
+            seen.insert(seedItem.itemID)
+            if let old = oldByID[seedItem.itemID] {
+                let oldFUsByID = Dictionary(old.followUps.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                var mergedFUs: [PrepFollowUp] = []
+                var seenFU = Set<String>()
+                for var fu in seedItem.followUps {
+                    seenFU.insert(fu.id)
+                    if let prev = oldFUsByID[fu.id] {
+                        if statusRank(prev.status) > statusRank(fu.status) {
+                            fu.status = prev.status
+                            fu.updatedAt = prev.updatedAt
+                        }
+                        if !prev.notes.isEmpty { fu.notes = prev.notes }
+                    }
+                    mergedFUs.append(fu)
+                }
+                for extraFU in old.followUps where !seenFU.contains(extraFU.id) {
+                    mergedFUs.append(extraFU)
+                }
+                seedItem.followUps = mergedFUs
+                seedItem.alreadyAsked = seedItem.alreadyAsked || old.alreadyAsked
+            }
+            mergedItems.append(seedItem)
+        }
+        for extra in existing.items where !seen.contains(extra.itemID) {
+            mergedItems.append(extra)
+        }
+
+        var out = existing
+        out.interviewDate = fresh.interviewDate
+        out.items = mergedItems
+        out.seedVersion = currentAndurilSeedVersion
+        out.updatedAt = now
+        return out
     }
 }

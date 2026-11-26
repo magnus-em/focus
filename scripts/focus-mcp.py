@@ -264,6 +264,8 @@ def tool_focus_prep_queue(args: dict[str, Any]) -> dict[str, Any]:
             "topFailureModes": prep_snap.get("topFailureModes") or [],
         },
         "dueRedos": due,
+        "todayLoggedReps": prep_snap.get("todayLoggedReps") or [],
+        "todayDetectedUnlogged": prep_snap.get("todayDetectedUnlogged") or [],
         "recentReps": recent,
         "targetLists": targets,
         "customItemsCount": len(state.get("customItems") or []),
@@ -449,6 +451,31 @@ def tool_focus_publish_strategist_plan(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def tool_focus_update_target_list(args: dict[str, Any]) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "listID": args.get("list_id"),
+        "interviewDate": args.get("interview_date"),
+        "active": args.get("active"),
+        "items": args.get("items"),
+    }
+    if all(v is None for v in payload.values()):
+        raise ValueError("Provide at least one of interview_date, active, or items")
+
+    cmd = {
+        "id": str(uuid.uuid4()),
+        "at": now_iso(),
+        "sourceAgent": str(args.get("source_agent") or "Gemini 4 Neon"),
+        "kind": "update_target_list",
+        "updateTargetList": payload,
+    }
+    append_inbox(cmd)
+    return {
+        "queued": True,
+        "commandID": cmd["id"],
+        "message": "Queued target list update for Focus ingestion.",
+    }
+
+
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "focus_briefing",
@@ -617,6 +644,49 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "focus_update_target_list",
+        "description": "Update an Interview Prep company target list in Focus.app (set interview date, toggle active, promote/demote tiers/ranks, update notes or follow-up statuses) without clobbering existing progress.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "list_id": {"type": "string", "description": "Optional target list ID (defaults to active target list)."},
+                "interview_date": {"type": "string", "description": "Optional ISO-8601 interview date (e.g. '2026-12-01T19:00:00Z')."},
+                "active": {"type": "boolean"},
+                "source_agent": {"type": "string"},
+                "items": {
+                    "type": "array",
+                    "description": "Per-item patches matched by itemID (e.g. 'lc:pacific-atlantic-water-flow').",
+                    "items": {
+                        "type": "object",
+                        "required": ["itemID"],
+                        "properties": {
+                            "itemID": {"type": "string"},
+                            "title": {"type": "string"},
+                            "tier": {"type": "integer"},
+                            "rank": {"type": "integer"},
+                            "seedStatus": {"type": "string"},
+                            "notes": {"type": "string"},
+                            "alreadyAsked": {"type": "boolean"},
+                            "followUps": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": ["id"],
+                                    "properties": {
+                                        "id": {"type": "string"},
+                                        "prompt": {"type": "string"},
+                                        "status": {"type": "string", "description": "'Unreviewed', 'Can explain', or 'Coded'."},
+                                        "notes": {"type": "string"},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    },
 ]
 
 HANDLERS = {
@@ -628,6 +698,7 @@ HANDLERS = {
     "focus_add_fundamental": tool_focus_add_fundamental,
     "focus_update_life_context": tool_focus_update_life_context,
     "focus_publish_strategist_plan": tool_focus_publish_strategist_plan,
+    "focus_update_target_list": tool_focus_update_target_list,
 }
 
 

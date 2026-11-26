@@ -860,9 +860,8 @@ public enum PrepPlanner {
                     usedIDs.insert(pick.item.id)
                     remaining -= est
                 }
-                let t1Total = targetList.tier1Items.filter { !$0.alreadyAsked }.count
-                let t1Clean = ranked.filter { $0.target.tier == 1 && $0.isCleanlyMastered }.count
-                let summary = "\(targetList.company) Final Mode · \(t1Clean)/\(t1Total) Tier-1 clean + follow-ups coded · ranked by frequency × need."
+                let prog = PrepTargetPlanner.progress(for: targetList, reps: reps, states: states, now: now, calendar: calendar)
+                let summary = "\(targetList.company) Final Mode · \(prog.paceLine) · \(prog.tier1BasesCold)/\(prog.tier1Total) bases cold · \(prog.tier1FollowUpsCoded)/\(prog.tier1FollowUpsTotal) follow-ups coded."
                 return Plan(budgetMinutes: budgetMinutes, slots: slots, summary: summary, trackOrder: [targetList.track])
             }
         }
@@ -1752,5 +1751,179 @@ public enum PrepAgentPrompt {
         }
         lines.append("Rules: Ask one crisp step at a time, give zero spoilers unless I explicitly ask for a hint, push back on hand-waving/edge cases, and when we finish call `focus_log_prep_rep` for `\(item.id)` with my real rating, hints, failure mode, and takeaway.")
         return Built(skill: sk, prompt: lines.joined(separator: "\n\n"))
+    }
+}
+
+/// Pure matcher turning today's screen spans / URL observations into catalog-matched
+/// "worked on today, not logged yet" candidates so users always know what Focus saw.
+public enum PrepScreenActivity {
+    public struct Observation: Equatable, Sendable {
+        public var app: String
+        public var title: String
+        public var durationSeconds: Double
+        public var lastSeen: Date
+        public var active: Bool
+        public var slug: String?
+
+        public init(app: String, title: String, durationSeconds: Double, lastSeen: Date,
+                    active: Bool = true, slug: String? = nil) {
+            self.app = app
+            self.title = title
+            self.durationSeconds = max(0, durationSeconds)
+            self.lastSeen = lastSeen
+            self.active = active
+            self.slug = slug
+        }
+    }
+
+    public struct DetectedProblem: Equatable, Identifiable, Sendable {
+        public var id: String { item.id }
+        public var item: PrepItem
+        public var activeSeconds: Double
+        public var lastSeen: Date
+        public var sourceHint: String
+
+        public var activeMinutes: Int { max(1, Int((activeSeconds / 60).rounded())) }
+
+        public init(item: PrepItem, activeSeconds: Double, lastSeen: Date, sourceHint: String) {
+            self.item = item
+            self.activeSeconds = activeSeconds
+            self.lastSeen = lastSeen
+            self.sourceHint = sourceHint
+        }
+    }
+
+    public static func detectUnlogged(observations: [Observation],
+                                      catalog: [PrepItem],
+                                      loggedTodayIDs: Set<String>,
+                                      pendingSyncSlugs: Set<String> = [],
+                                      dismissedIDs: Set<String> = [],
+                                      minSeconds: Double = 60) -> [DetectedProblem] {
+        var bySlug: [String: PrepItem] = [:]
+        var byNumber: [Int: PrepItem] = [:]
+        var byNormTitle: [String: PrepItem] = [:]
+
+        for item in catalog {
+            if let s = item.lcSlug, !s.isEmpty { bySlug[s.lowercased()] = item }
+            if let n = item.lcNumber { byNumber[n] = item }
+            let nt = normalizeTitle(item.title)
+            if !nt.isEmpty, byNormTitle[nt] == nil { byNormTitle[nt] = item }
+        }
+
+        struct Acc {
+            let item: PrepItem
+            var seconds: Double
+            var lastSeen: Date
+            var sources: Set<String>
+        }
+
+        var grouped: [String: Acc] = [:]
+        for obs in observations where obs.active && obs.durationSeconds > 0 {
+            guard let item = matchItem(obs: obs, bySlug: bySlug, byNumber: byNumber, byNormTitle: byNormTitle) else { continue }
+            guard !loggedTodayIDs.contains(item.id),
+                  !dismissedIDs.contains(item.id) else { continue }
+            if let slug = item.lcSlug?.lowercased(), pendingSyncSlugs.contains(slug) { continue }
+
+            let src = friendlySource(app: obs.app, title: obs.title)
+            if var existing = grouped[item.id] {
+                existing.seconds += obs.durationSeconds
+                if obs.lastSeen > existing.lastSeen { existing.lastSeen = obs.lastSeen }
+                existing.sources.insert(src)
+                grouped[item.id] = existing
+            } else {
+                grouped[item.id] = Acc(item: item, seconds: obs.durationSeconds, lastSeen: obs.lastSeen, sources: [src])
+            }
+        }
+
+        return grouped.values
+            .filter { $0.seconds >= minSeconds }
+            .map { acc in
+                DetectedProblem(
+                    item: acc.item,
+                    activeSeconds: acc.seconds,
+                    lastSeen: acc.lastSeen,
+                    sourceHint: acc.sources.sorted().joined(separator: " + ")
+                )
+            }
+            .sorted { a, b in
+                if abs(a.lastSeen.timeIntervalSince(b.lastSeen)) > 30 { return a.lastSeen > b.lastSeen }
+                return a.activeSeconds > b.activeSeconds
+            }
+    }
+
+    public static func matchItem(obs: Observation,
+                                 bySlug: [String: PrepItem],
+                                 byNumber: [Int: PrepItem],
+                                 byNormTitle: [String: PrepItem]) -> PrepItem? {
+        if let rawSlug = obs.slug?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !rawSlug.isEmpty {
+            if let hit = bySlug[rawSlug] { return hit }
+        }
+
+        let rawTitle = obs.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawTitle.isEmpty else { return nil }
+        let lower = rawTitle.lowercased()
+
+        // 1. VS Code / Cursor / Zed focus-prep scratch files: "video_stitching_2026-11-25.py — focus-prep"
+        if lower.contains("focus-prep") || lower.contains(".py") {
+            if let pyRange = lower.range(of: ".py") {
+                let prefix = String(lower[..<pyRange.lowerBound])
+                let fileName = prefix.split(whereSeparator: { $0 == "/" || $0 == " " || $0 == "—" || $0 == "–" }).last.map(String.init) ?? prefix
+                let stripped = fileName.replacingOccurrences(of: #"_\d{4}-\d{2}-\d{2}(?:_\d+)?$"#, with: "", options: .regularExpression)
+                let slug = stripped.replacingOccurrences(of: "_", with: "-")
+                if let hit = bySlug[slug] { return hit }
+                if let hit = byNormTitle[normalizeTitle(stripped.replacingOccurrences(of: "_", with: " "))] { return hit }
+            }
+        }
+
+        // 2. Browser problem pages: "Video Stitching - LeetCode", "1024. Video Stitching - LeetCode", "… - NeetCode"
+        let isLeetOrNeet = lower.contains("leetcode") || lower.contains("neetcode")
+        guard isLeetOrNeet else { return nil }
+
+        var candidate = rawTitle
+        // Strip leading unread/tab counts like "(2) "
+        candidate = candidate.replacingOccurrences(of: #"^\(\d+\)\s*"#, with: "", options: .regularExpression)
+        // Strip trailing site suffixes
+        for sep in [" - LeetCode", " – LeetCode", " | LeetCode", " - NeetCode", " – NeetCode", " | NeetCode"] {
+            if let r = candidate.range(of: sep, options: [.caseInsensitive, .backwards]) {
+                candidate = String(candidate[..<r.lowerBound])
+                break
+            }
+        }
+        candidate = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !candidate.isEmpty else { return nil }
+
+        let genericPages: Set<String> = [
+            "leetcode", "problems", "problemset", "explore", "contest", "discuss",
+            "submissions", "study plan", "profile", "home", "neetcode", "practice", "roadmap"
+        ]
+        if genericPages.contains(candidate.lowercased()) { return nil }
+
+        // Check leading LC problem number like "1024. Video Stitching"
+        if let m = candidate.range(of: #"^(\d{1,4})\.\s*"#, options: .regularExpression) {
+            let numStr = candidate[m].filter(\.isNumber)
+            if let num = Int(numStr), let hit = byNumber[num] { return hit }
+            candidate = String(candidate[m.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        let norm = normalizeTitle(candidate)
+        if let hit = byNormTitle[norm] { return hit }
+        let slugGuess = norm.replacingOccurrences(of: " ", with: "-")
+        if let hit = bySlug[slugGuess] { return hit }
+        return nil
+    }
+
+    private static func normalizeTitle(_ s: String) -> String {
+        s.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    }
+
+    private static func friendlySource(app: String, title: String) -> String {
+        let a = app.lowercased()
+        if a.contains("code") || a.contains("cursor") || a.contains("zed") || title.lowercased().contains(".py") {
+            return "VS Code"
+        }
+        if a.contains("chrome") || a.contains("safari") || a.contains("arc") || a.contains("firefox") {
+            return "Browser"
+        }
+        return app.isEmpty ? "Screen" : app
     }
 }

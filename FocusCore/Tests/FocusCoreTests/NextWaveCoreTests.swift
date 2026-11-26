@@ -438,4 +438,95 @@ final class NextWaveCoreTests: XCTestCase {
         XCTAssertTrue(ScreenClassificationPolicy.isLeetCodePractice(title: "video_stitching.py — focus-prep — Visual Studio Code"))
         XCTAssertFalse(ScreenClassificationPolicy.isFocusProjectWork(title: "number_of_islands.py — focus-prep", text: "~/Code/focus-prep/number_of_islands.py"))
     }
+
+    func testCountdownPhasesRankNonMonopolyCooldownAndSeedV2Merge() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "America/Denver")!
+        let nov25 = cal.date(from: DateComponents(year: 2026, month: 11, day: 25, hour: 12))!
+        let nov14 = cal.date(from: DateComponents(year: 2026, month: 11, day: 14, hour: 16))!
+        let nov24 = cal.date(from: DateComponents(year: 2026, month: 11, day: 24, hour: 16))!
+
+        let seed = PrepTargetSeeds.andurilFinal(now: nov25, calendar: cal)
+        XCTAssertEqual(seed.seedVersion, PrepTargetSeeds.currentAndurilSeedVersion)
+        XCTAssertEqual(seed.daysUntilInterview(at: nov25, calendar: cal), 6)
+        let activeT1 = seed.tier1Items.filter { !$0.alreadyAsked }
+        XCTAssertEqual(activeT1.count, 12)
+        XCTAssertTrue(activeT1.contains { $0.itemID == "lc:pacific-atlantic-water-flow" })
+        XCTAssertTrue(activeT1.contains { $0.itemID == "lc:design-circular-queue" })
+        XCTAssertFalse(activeT1.contains { $0.itemID == "lc:course-schedule" })
+        XCTAssertFalse(activeT1.contains { $0.itemID == "lc:brace-expansion" })
+
+        let catalog: [PrepItem] = [
+            PrepItem(id: "lc:number-of-islands", track: .swe, format: .algorithm, title: "Number of Islands", topic: "Graphs", difficulty: .medium, targetMinutes: 25, frequency: 5, lcNumber: 200, lcSlug: "number-of-islands"),
+            PrepItem(id: "lc:pacific-atlantic-water-flow", track: .swe, format: .algorithm, title: "Pacific Atlantic Water Flow", topic: "Graphs", difficulty: .medium, targetMinutes: 25, frequency: 5, lcNumber: 417, lcSlug: "pacific-atlantic-water-flow"),
+            PrepItem(id: "lc:video-stitching", track: .swe, format: .algorithm, title: "Video Stitching", topic: "Greedy", difficulty: .medium, targetMinutes: 25, frequency: 4, lcNumber: 1024, lcSlug: "video-stitching"),
+            PrepItem(id: "lc:rotting-oranges", track: .swe, format: .algorithm, title: "Rotting Oranges", topic: "Graphs", difficulty: .medium, targetMinutes: 25, frequency: 5, lcNumber: 994, lcSlug: "rotting-oranges"),
+        ]
+        let byID = Dictionary(uniqueKeysWithValues: catalog.map { ($0.id, $0) })
+
+        // Number of Islands was solved at 26m (1m over 25m target) -> near-pace, so untouched Pacific Atlantic & Shaky Video Stitching outrank it!
+        let reps = [
+            PrepRep(itemID: "lc:number-of-islands", title: "Number of Islands", track: .swe, topic: "Graphs",
+                    difficulty: .medium, date: nov14, rating: .solid, seconds: 26 * 60, targetMinutes: 25, usedHelp: false),
+            PrepRep(itemID: "lc:rotting-oranges", title: "Rotting Oranges", track: .swe, topic: "Graphs",
+                    difficulty: .medium, date: nov24, rating: .solid, seconds: 18 * 60, targetMinutes: 25, usedHelp: false),
+        ]
+        let states = PrepScheduler.allStates(reps, calendar: cal)
+        let ranked = PrepTargetPlanner.rankedQueue(list: seed, catalogByID: byID, reps: reps, states: states, now: nov25, calendar: cal)
+        XCTAssertNotEqual(ranked.first?.item.id, "lc:number-of-islands")
+        // Yesterday's clean Rotting Oranges is cooled down below untouched Pacific Atlantic & Video Stitching.
+        XCTAssertEqual(ranked.last?.item.id, "lc:rotting-oranges")
+
+        let prog = PrepTargetPlanner.progress(for: seed, reps: reps, states: states, now: nov25, calendar: cal)
+        XCTAssertEqual(prog.phase, .firstColdPass)
+        XCTAssertEqual(prog.daysUntilInterview, 6)
+        XCTAssertTrue(prog.paceLine.contains("6d left"))
+
+        // Non-destructive V2 merge preserves user's already-coded follow-ups & custom follow-ups.
+        var legacy = seed
+        legacy.seedVersion = nil
+        legacy.interviewDate = cal.date(from: DateComponents(year: 2026, month: 12, day: 4, hour: 12))
+        if let idx = legacy.items.firstIndex(where: { $0.itemID == "lc:number-of-islands" }) {
+            legacy.items[idx].followUps[0].status = .coded
+            legacy.items[idx].followUps.append(PrepFollowUp(id: "custom-fu", prompt: "Custom island follow-up", status: .canExplain))
+        }
+        let merged = PrepTargetSeeds.mergeSeedV2(into: legacy, now: nov25, calendar: cal)
+        XCTAssertEqual(merged.seedVersion, PrepTargetSeeds.currentAndurilSeedVersion)
+        XCTAssertEqual(merged.daysUntilInterview(at: nov25, calendar: cal), 6)
+        let noi = try! XCTUnwrap(merged.items.first { $0.itemID == "lc:number-of-islands" })
+        XCTAssertEqual(noi.followUps.first(where: { $0.id == "noi-uf" })?.status, .coded)
+        XCTAssertTrue(noi.followUps.contains { $0.id == "custom-fu" && $0.status == .canExplain })
+    }
+
+    func testPrepScreenActivityMatchesBrowserAndVSCodeAndFiltersNoise() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let catalog = [
+            PrepItem(id: "lc:video-stitching", track: .swe, format: .algorithm, title: "Video Stitching", topic: "Greedy", difficulty: .medium, lcNumber: 1024, lcSlug: "video-stitching"),
+            PrepItem(id: "lc:maximum-number-of-visible-points", track: .swe, format: .algorithm, title: "Maximum Number of Visible Points", topic: "Sliding Window", difficulty: .hard, lcNumber: 1610, lcSlug: "maximum-number-of-visible-points"),
+            PrepItem(id: "lc:number-of-islands", track: .swe, format: .algorithm, title: "Number of Islands", topic: "Graphs", difficulty: .medium, lcNumber: 200, lcSlug: "number-of-islands"),
+            PrepItem(id: "lc:house-robber", track: .swe, format: .algorithm, title: "House Robber", topic: "Dynamic Programming", difficulty: .medium, lcNumber: 198, lcSlug: "house-robber"),
+        ]
+        let obs: [PrepScreenActivity.Observation] = [
+            .init(app: "Google Chrome", title: "Video Stitching - LeetCode", durationSeconds: 900, lastSeen: now.addingTimeInterval(-60)),
+            .init(app: "Code", title: "video_stitching_2026-11-25.py — focus-prep", durationSeconds: 600, lastSeen: now),
+            .init(app: "Google Chrome", title: "Maximum Number of Visible Points - LeetCode", durationSeconds: 1800, lastSeen: now.addingTimeInterval(-3600)),
+            .init(app: "Google Chrome", title: "House Robber - LeetCode", durationSeconds: 30, lastSeen: now.addingTimeInterval(-120)),
+            .init(app: "Google Chrome", title: "Problems - LeetCode", durationSeconds: 300, lastSeen: now),
+            .init(app: "Code", title: "number_of_islands.py — focus-prep", durationSeconds: 420, lastSeen: now.addingTimeInterval(-300)),
+        ]
+
+        let detected = PrepScreenActivity.detectUnlogged(
+            observations: obs,
+            catalog: catalog,
+            loggedTodayIDs: ["lc:maximum-number-of-visible-points"],
+            pendingSyncSlugs: [],
+            dismissedIDs: ["lc:number-of-islands"],
+            minSeconds: 60
+        )
+
+        XCTAssertEqual(detected.count, 1)
+        XCTAssertEqual(detected[0].item.id, "lc:video-stitching")
+        XCTAssertEqual(detected[0].activeMinutes, 25)
+        XCTAssertEqual(detected[0].sourceHint, "Browser + VS Code")
+    }
 }

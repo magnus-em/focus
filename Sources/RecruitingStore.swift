@@ -51,9 +51,19 @@ final class RecruitingStore: ObservableObject {
 
     private func seedAndurilIfMissing() {
         let seedID = "seed-anduril-lattice-2026"
+        if let idx = doc.entries.firstIndex(where: { $0.id == seedID && !$0.userEdited }),
+           let d = doc.entries[idx].nextDate {
+            let comps = Calendar.current.dateComponents([.year, .month, .day], from: d)
+            if comps.year == 2026 && comps.month == 12 && comps.day == 4 {
+                doc.entries[idx].nextDate = PrepTargetSeeds.defaultAndurilDate()
+                doc.entries[idx].updatedAt = Date()
+                savePipeline()
+            }
+            return
+        }
         guard !doc.tombstones.contains(seedID),
               !doc.entries.contains(where: { $0.company.lowercased().contains("anduril") }) else { return }
-        let provisional = Calendar.current.date(byAdding: .day, value: 11, to: Calendar.current.startOfDay(for: Date()))
+        let provisional = PrepTargetSeeds.defaultAndurilDate()
         let entry = RecruitingPipeline.Entry(
             id: seedID,
             company: "Anduril (Lattice)",
@@ -247,9 +257,33 @@ final class RecruitingStore: ObservableObject {
         syncUpcomingInterviewToPrep()
     }
 
+    func syncInterviewDateFromTarget(company: String, date: Date) {
+        let key = RecruitingPipeline.companyKey(company)
+        guard !key.isEmpty else { return }
+        var changed = false
+        for i in doc.entries.indices {
+            let ek = doc.entries[i].companyKey
+            if ek == key || (!ek.isEmpty && (ek.contains(key) || key.contains(ek))) {
+                if let existing = doc.entries[i].nextDate,
+                   Calendar.current.isDate(existing, inSameDayAs: date) { continue }
+                doc.entries[i].nextDate = date
+                doc.entries[i].updatedAt = Date()
+                doc.entries[i].userEdited = true
+                changed = true
+            }
+        }
+        if changed {
+            doc.updatedAt = Date()
+            savePipeline()
+            stats = RecruitingPipeline.stats(for: doc.entries)
+        }
+    }
+
     private func syncUpcomingInterviewToPrep(now: Date = Date()) {
         guard let prep = PrepStore.shared else { return }
         guard let nearest = RecruitingPipeline.nearestUpcomingInterview(in: doc.entries, now: now) else { return }
+        // Keep matching target list dates synchronized with Recruiting entries.
+        prep.syncTargetDateFromRecruiting(company: nearest.title, date: nearest.date)
         // Only auto-populate when Prep Hub has no upcoming interview or an expired one.
         if let existing = prep.state.config.upcomingInterview,
            (existing.daysLeft(from: now) ?? -1) >= 0,

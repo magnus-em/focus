@@ -307,7 +307,16 @@ final class StrategistStore: ObservableObject {
     private func buildInputs(now: Date) -> Strategist.Inputs {
         let totals = todayFocusAndAdmin(now: now)
         let activeTarget = prepStore?.activeTargetList
-        let topRanked = activeTarget.flatMap { prepStore?.rankedTargets(for: $0, now: now).first }
+        let ranked = activeTarget.flatMap { prepStore?.rankedTargets(for: $0, respectTodayState: true, now: now) } ?? []
+        let topRanked = ranked.first
+        let topHints: [Strategist.TargetHint] = ranked.prefix(4).map {
+            .init(itemID: $0.item.id, title: $0.item.title, reason: $0.reason)
+        }
+        let targetPaceSummary: String? = activeTarget.flatMap { list in
+            guard let prog = prepStore?.targetProgress(for: list, now: now) else { return nil }
+            return "\(list.company): \(prog.paceLine) · Bases cold \(prog.tier1BasesCold)/\(prog.tier1Total) · 2nd-day \(prog.tier1SecondDayVerified)/\(prog.tier1Total) · Follow-ups \(prog.tier1FollowUpsCoded)/\(prog.tier1FollowUpsTotal) (\(prog.phase.guidance))"
+        }
+        let todayLoggedTitles = (prepStore?.todayReps ?? []).map { "\($0.title) (\($0.rating.rawValue))" }
         let dueFirst = prepStore?.dueQueue.first
         let dueItem = dueFirst.flatMap { prepStore?.item(for: $0.itemID) }
         let urgentCourse = CourseHubStore.shared.courses.first
@@ -323,6 +332,9 @@ final class StrategistStore: ObservableObject {
             topTargetItemID: topRanked?.item.id,
             topTargetTitle: topRanked?.item.title,
             topTargetReason: topRanked?.reason,
+            topTargets: topHints,
+            targetPaceSummary: targetPaceSummary,
+            todayLoggedTitles: todayLoggedTitles,
             dueRedoItemID: dueItem?.id,
             dueRedoTitle: dueItem?.title,
             dueRedoCategory: dueItem?.track.timerCategory,
@@ -349,6 +361,15 @@ final class StrategistStore: ObservableObject {
         let coldPct = inputs.coldUnassistedRate.map { "\(Int(($0 * 100).rounded()))%" } ?? "no reps yet"
         let prepCtx = PrepStore.agentContextSummary() ?? ""
         let lifeLine = lifeContext.isNoteActive(at: inputs.now) ? "\(lifeContext.mode.rawValue) (\(lifeContext.energy.rawValue) energy): \(lifeContext.note)" : "Normal (\(lifeContext.energy.rawValue) energy)"
+        let topTargetsBlock = inputs.topTargets.isEmpty
+            ? "Top priority target itemID: \(inputs.topTargetItemID ?? "none") (\(inputs.topTargetTitle ?? "none")) — \(inputs.topTargetReason ?? "")"
+            : "Top ranked targets (rotate across these — do NOT repeat one problem across all buckets):\n"
+                + inputs.topTargets.enumerated().map { idx, t in
+                    "  \(idx + 1). \(t.itemID) (\(t.title)) — \(t.reason)"
+                }.joined(separator: "\n")
+        let todayDoneLine = inputs.todayLoggedTitles.isEmpty
+            ? "Logged today: none yet"
+            : "Already logged today (DO NOT re-assign today): \(inputs.todayLoggedTitles.joined(separator: "; "))"
 
         return """
         Trigger: \(reason) · Local time: \(inputs.now.formatted(date: .abbreviated, time: .shortened))
@@ -373,7 +394,9 @@ final class StrategistStore: ObservableObject {
 
         INTERVIEW PREP & TARGETS:
         \(prepCtx)
-        Top priority target itemID: \(inputs.topTargetItemID ?? "none") (\(inputs.topTargetTitle ?? "none")) — \(inputs.topTargetReason ?? "")
+        \(inputs.targetPaceSummary.map { "Company Final Countdown: \($0)" } ?? "")
+        \(todayDoneLine)
+        \(topTargetsBlock)
 
         RECRUITING:
         Applied this week: \(RecruitingStore.shared.stats.appliedThisWeek) · Interviewing: \(RecruitingStore.shared.stats.interviewing) · Stale follow-ups: \(RecruitingStore.shared.stats.staleCount)

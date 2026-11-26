@@ -201,6 +201,7 @@ struct PrepHubView: View {
     @State private var selectedItemID: String? = nil
 
     @State private var logTarget: PrepItem? = nil
+    @State private var logSuggestedMinutes: Int? = nil
     @State private var logSyncTarget: PendingSyncRep? = nil
     @State private var editingRep: PrepRep? = nil
     @State private var showJournalLog = false
@@ -232,7 +233,10 @@ struct PrepHubView: View {
                 PrepTargetsTabView(
                     store: store,
                     startAndOpen: startAndOpen,
-                    onLogItem: { logTarget = $0 },
+                    onLogItem: { item, mins in
+                        logSuggestedMinutes = mins
+                        logTarget = item
+                    },
                     openAsk: openAsk
                 )
             case .bank:
@@ -252,9 +256,10 @@ struct PrepHubView: View {
         .onAppear {
             tab = initialTab
             if selectedItemID == nil { selectedItemID = store.dailyPlan.slots.first?.item.id ?? store.catalog.first?.id }
+            store.refreshTodayDetectedActivity()
         }
-        .sheet(item: $logTarget) { item in
-            PrepDebriefSheet(store: store, item: item, stopwatch: nil, openAsk: openAsk)
+        .sheet(item: $logTarget, onDismiss: { logSuggestedMinutes = nil }) { item in
+            PrepDebriefSheet(store: store, item: item, stopwatch: nil, suggestedMinutes: logSuggestedMinutes, openAsk: openAsk)
         }
         .sheet(item: $logSyncTarget) { pending in
             PrepDebriefSheet(store: store, item: store.item(for: pending), stopwatch: nil,
@@ -371,7 +376,8 @@ struct PrepHubView: View {
         if !store.state.unloggedStopwatches.isEmpty && store.pendingDebrief == nil {
             unloggedStopwatchesCard
         }
-        if !store.state.pendingSync.isEmpty {
+        workedOnTodayCard
+        if !store.olderPendingSync.isEmpty {
             pendingSyncInboxCard
         }
         dailyQueueCard
@@ -648,64 +654,218 @@ struct PrepHubView: View {
         )
     }
 
-    private var pendingSyncInboxCard: some View {
-        prepCardSurface(
-            VStack(alignment: .leading, spacing: 10) {
-                SectionTitle("Synced from LeetCode",
-                             subtitle: "Recent accepted submissions don't count as clean solves until you rate how they went.")
-                ForEach(store.state.pendingSync.prefix(6)) { pending in
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(pending.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                            Text("Accepted \(relativeDay(pending.acceptedAt))")
-                                .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
-                        }
-                        Spacer(minLength: 8)
-                        ForEach(Confidence.allCases, id: \.self) { rating in
-                            Button {
-                                store.ratePendingSync(pending, rating: rating, usedHelp: false)
-                            } label: {
-                                Text(rating.rawValue)
-                                    .font(.system(size: 11, weight: .medium))
-                                    .padding(.horizontal, 9).frame(height: 28)
-                                    .background(Capsule().fill(rating.color.opacity(0.14)))
-                                    .foregroundStyle(rating.color)
-                            }
-                            .buttonStyle(.plainHit)
-                        }
+    private var workedOnTodayCard: some View {
+        let logged = store.todayReps
+        let acceptedToday = store.todayPendingSync
+        let detected = store.todayDetectedActivity
+        let subtitle: String = {
+            var parts: [String] = []
+            parts.append("\(logged.count) logged")
+            if !acceptedToday.isEmpty {
+                parts.append("\(acceptedToday.count) accepted on LeetCode (unrated)")
+            }
+            if !detected.isEmpty {
+                parts.append("\(detected.count) seen on screen (not logged)")
+            }
+            return parts.joined(separator: " · ") + " — only logged reps count toward cold mastery & spaced repetition."
+        }()
+
+        return prepCardSurface(
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 10) {
+                    SectionTitle("Worked on today", subtitle: subtitle)
+                    Spacer(minLength: 8)
+                    if !settings.leetCodeUsername.trimmingCharacters(in: .whitespaces).isEmpty {
                         Button {
-                            store.ratePendingSync(pending, rating: .shaky, usedHelp: true)
+                            Task { await store.syncNow() }
                         } label: {
-                            Text("Used help")
-                                .font(.system(size: 11, weight: .medium))
-                                .padding(.horizontal, 9).frame(height: 28)
+                            Label(store.syncing ? "Syncing…" : "Sync LeetCode", systemImage: "arrow.clockwise")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .padding(.horizontal, 10).frame(height: 28)
                                 .background(Capsule().fill(Color.primary.opacity(0.06)))
                                 .foregroundStyle(Color.secondaryText)
                         }
                         .buttonStyle(.plainHit)
-                        Button {
-                            logSyncTarget = pending
-                        } label: {
-                            Text("Notes…")
-                                .font(.system(size: 11, weight: .semibold))
-                                .padding(.horizontal, 9).frame(height: 28)
-                                .background(Capsule().fill(Color.accentColor.opacity(0.14)))
-                                .foregroundStyle(Color.accentColor)
+                        .disabled(store.syncing)
+                        .help("Pull recent accepted LeetCode submissions now")
+                    }
+                }
+
+                if logged.isEmpty && acceptedToday.isEmpty && detected.isEmpty {
+                    Text("Nothing logged or seen on screen today yet. Start a slot below, click Log thoughts, or Sync LeetCode.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color.secondaryText)
+                } else {
+                    if !logged.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(logged) { rep in
+                                HStack(spacing: 8) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(Color.good)
+                                    Text(rep.title)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .lineLimit(1)
+                                    repBadge(rep)
+                                    if !rep.approaches.isEmpty {
+                                        Text(rep.approaches.prefix(2).joined(separator: " · "))
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(rep.track.color)
+                                            .lineLimit(1)
+                                    }
+                                    let blurb = (rep.takeaway?.isEmpty == false) ? rep.takeaway! : rep.notes
+                                    if !blurb.isEmpty {
+                                        Text(blurb)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(Color.secondaryText)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 6)
+                                    Text(rep.date.formatted(date: .omitted, time: .shortened))
+                                        .font(.system(size: 11).monospacedDigit())
+                                        .foregroundStyle(Color.secondaryText)
+                                    Button("Edit") { editingRep = rep }
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(Color.secondaryText)
+                                        .padding(.horizontal, 8).frame(height: 26)
+                                        .background(Capsule().fill(Color.primary.opacity(0.05)))
+                                        .buttonStyle(.plainHit)
+                                }
+                                .padding(.horizontal, 10).padding(.vertical, 7)
+                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.good.opacity(0.06)))
+                                .contextMenu {
+                                    Button("Edit rep…") { editingRep = rep }
+                                    Button("Delete rep", role: .destructive) { store.deleteRep(id: rep.id) }
+                                }
+                            }
                         }
-                        .buttonStyle(.plainHit)
-                        .help("Write how it went and let AI fill structured fields")
-                        Button {
-                            store.dismissPendingSync(pending)
-                        } label: {
-                            Image(systemName: "xmark").font(.system(size: 11)).foregroundStyle(Color.secondaryText).iconTarget(28)
+                    }
+
+                    if !acceptedToday.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Accepted on LeetCode today · rate to count")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(Color.orange)
+                            ForEach(acceptedToday) { pending in
+                                pendingSyncRow(pending)
+                            }
                         }
-                        .buttonStyle(.plainHit)
-                        .help("Ignore this synced submission")
-                        .accessibilityLabel("Dismiss synced submission")
+                    }
+
+                    if !detected.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Seen on screen today · not logged yet")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(Color.secondaryText)
+                            ForEach(detected) { det in
+                                HStack(spacing: 8) {
+                                    Image(systemName: "eye")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Color.orange)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(det.item.displayTitle)
+                                            .font(.system(size: 13, weight: .medium))
+                                            .lineLimit(1)
+                                        Text("~\(det.activeMinutes)m active · \(det.sourceHint) · last seen \(det.lastSeen.formatted(date: .omitted, time: .shortened))")
+                                            .font(.system(size: 11).monospacedDigit())
+                                            .foregroundStyle(Color.secondaryText)
+                                    }
+                                    Spacer(minLength: 8)
+                                    Button {
+                                        logSuggestedMinutes = det.activeMinutes
+                                        logTarget = det.item
+                                    } label: {
+                                        Text("Log rep")
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .padding(.horizontal, 10).frame(height: 28)
+                                            .background(Capsule().fill(Color.orange.opacity(0.16)))
+                                            .foregroundStyle(Color.orange)
+                                    }
+                                    .buttonStyle(.plainHit)
+                                    Button {
+                                        store.dismissDetectedToday(det.item.id)
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(Color.secondaryText)
+                                            .iconTarget(28)
+                                    }
+                                    .buttonStyle(.plainHit)
+                                    .help("Dismiss for today")
+                                    .accessibilityLabel("Dismiss detected problem")
+                                }
+                                .padding(.horizontal, 10).padding(.vertical, 7)
+                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.orange.opacity(0.06)))
+                            }
+                        }
                     }
                 }
             }
         )
+    }
+
+    private var pendingSyncInboxCard: some View {
+        prepCardSurface(
+            VStack(alignment: .leading, spacing: 10) {
+                SectionTitle("Earlier LeetCode solves waiting for rating",
+                             subtitle: "Recent accepted submissions don't count as clean solves until you rate how they went.")
+                ForEach(store.olderPendingSync.prefix(6)) { pending in
+                    pendingSyncRow(pending)
+                }
+            }
+        )
+    }
+
+    private func pendingSyncRow(_ pending: PendingSyncRep) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(pending.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                Text("Accepted \(relativeDay(pending.acceptedAt))")
+                    .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
+            }
+            Spacer(minLength: 8)
+            ForEach(Confidence.allCases, id: \.self) { rating in
+                Button {
+                    store.ratePendingSync(pending, rating: rating, usedHelp: false)
+                } label: {
+                    Text(rating.rawValue)
+                        .font(.system(size: 11, weight: .medium))
+                        .padding(.horizontal, 9).frame(height: 28)
+                        .background(Capsule().fill(rating.color.opacity(0.14)))
+                        .foregroundStyle(rating.color)
+                }
+                .buttonStyle(.plainHit)
+            }
+            Button {
+                store.ratePendingSync(pending, rating: .shaky, usedHelp: true)
+            } label: {
+                Text("Used help")
+                    .font(.system(size: 11, weight: .medium))
+                    .padding(.horizontal, 9).frame(height: 28)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+                    .foregroundStyle(Color.secondaryText)
+            }
+            .buttonStyle(.plainHit)
+            Button {
+                logSyncTarget = pending
+            } label: {
+                Text("Notes…")
+                    .font(.system(size: 11, weight: .semibold))
+                    .padding(.horizontal, 9).frame(height: 28)
+                    .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                    .foregroundStyle(Color.accentColor)
+            }
+            .buttonStyle(.plainHit)
+            .help("Write how it went and let AI fill structured fields")
+            Button {
+                store.dismissPendingSync(pending)
+            } label: {
+                Image(systemName: "xmark").font(.system(size: 11)).foregroundStyle(Color.secondaryText).iconTarget(28)
+            }
+            .buttonStyle(.plainHit)
+            .help("Ignore this synced submission")
+            .accessibilityLabel("Dismiss synced submission")
+        }
     }
 
     private var dailyQueueCard: some View {
@@ -1849,6 +2009,7 @@ struct PrepDebriefSheet: View {
     init(store: PrepStore, item: PrepItem?, stopwatch: CompletedStopwatch?, previewRating: Confidence? = nil,
          pendingSync: PendingSyncRep? = nil,
          editingRep: PrepRep? = nil,
+         suggestedMinutes: Int? = nil,
          openAsk: @escaping (String, String?) -> Void = { _, _ in }) {
         self.store = store
         self.initialItem = item
@@ -1879,11 +2040,11 @@ struct PrepDebriefSheet: View {
             let detectedAI = stopwatch?.detectedAIAssist ?? false
             _hintLevel = State(initialValue: peeked ? 1 : 0)
             _aiAssisted = State(initialValue: detectedAI)
-            let exactMin = stopwatch.map { max(1, Int(($0.seconds / 60).rounded())) }
+            let exactMin = stopwatch.map { max(1, Int(($0.seconds / 60).rounded())) } ?? suggestedMinutes.map { max(1, $0) }
             let target = item?.targetMinutes ?? 25
             _minutes = State(initialValue: exactMin ?? target)
-            _timed = State(initialValue: stopwatch != nil)
-            // If a single stopwatch ran well past 2× target, default to Deep dive (user can flip back in 1 tap).
+            _timed = State(initialValue: stopwatch != nil || suggestedMinutes != nil)
+            // If a single stopwatch or detected session ran well past 2× target, default to Deep dive (user can flip back in 1 tap).
             let longExplore = (exactMin ?? 0) >= max(60, target * 2)
             _mode = State(initialValue: longExplore ? .explore : .timed)
         }

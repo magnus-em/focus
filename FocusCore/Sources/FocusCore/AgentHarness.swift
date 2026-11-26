@@ -107,6 +107,19 @@ public enum AgentHarness {
                 }
             }
 
+            public struct DetectedUnlogged: Codable, Equatable, Sendable {
+                public var itemID: String
+                public var title: String
+                public var activeMinutes: Int
+                public var lastSeen: Date
+                public var sourceHint: String
+
+                public init(itemID: String, title: String, activeMinutes: Int, lastSeen: Date, sourceHint: String) {
+                    self.itemID = itemID; self.title = title; self.activeMinutes = activeMinutes
+                    self.lastSeen = lastSeen; self.sourceHint = sourceHint
+                }
+            }
+
             public var todayMinutes: Double
             public var dailyTargetMinutes: Int
             public var weekTrackMinutes: [String: Double]
@@ -121,13 +134,17 @@ public enum AgentHarness {
             public var weakestTopics: [String]
             public var topFailureModes: [String]
             public var recentReps: [RecentRep]
+            public var todayLoggedReps: [RecentRep]?
+            public var todayDetectedUnlogged: [DetectedUnlogged]?
 
             public init(todayMinutes: Double, dailyTargetMinutes: Int, weekTrackMinutes: [String: Double],
                         coldUnassistedRate28d: Double?, coldUnassistedCount28d: Int, aiAssistedCount28d: Int,
                         assertsFirstRate28d: Double?, zeroHintRate28d: Double?,
                         activeTargetCompany: String?, activeTargetSummary: String?,
                         topDueRedos: [DueItem], weakestTopics: [String], topFailureModes: [String],
-                        recentReps: [RecentRep]) {
+                        recentReps: [RecentRep],
+                        todayLoggedReps: [RecentRep]? = nil,
+                        todayDetectedUnlogged: [DetectedUnlogged]? = nil) {
                 self.todayMinutes = todayMinutes; self.dailyTargetMinutes = dailyTargetMinutes
                 self.weekTrackMinutes = weekTrackMinutes
                 self.coldUnassistedRate28d = coldUnassistedRate28d
@@ -141,6 +158,8 @@ public enum AgentHarness {
                 self.weakestTopics = weakestTopics
                 self.topFailureModes = topFailureModes
                 self.recentReps = recentReps
+                self.todayLoggedReps = todayLoggedReps
+                self.todayDetectedUnlogged = todayDetectedUnlogged
             }
         }
 
@@ -210,6 +229,7 @@ public enum AgentHarness {
             case addFundamental = "add_fundamental"
             case setLifeContext = "set_life_context"
             case publishPlan = "publish_plan"
+            case updateTargetList = "update_target_list"
         }
 
         public struct LogPrepPayload: Codable, Equatable, Sendable {
@@ -288,6 +308,47 @@ public enum AgentHarness {
             }
         }
 
+        public struct UpdateTargetListPayload: Codable, Equatable, Sendable {
+            public struct FollowUpPatch: Codable, Equatable, Sendable {
+                public var id: String
+                public var prompt: String?
+                public var status: String?
+                public var notes: String?
+
+                public init(id: String, prompt: String? = nil, status: String? = nil, notes: String? = nil) {
+                    self.id = id; self.prompt = prompt; self.status = status; self.notes = notes
+                }
+            }
+
+            public struct ItemPatch: Codable, Equatable, Sendable {
+                public var itemID: String
+                public var title: String?
+                public var tier: Int?
+                public var rank: Int?
+                public var seedStatus: String?
+                public var notes: String?
+                public var alreadyAsked: Bool?
+                public var followUps: [FollowUpPatch]?
+
+                public init(itemID: String, title: String? = nil, tier: Int? = nil, rank: Int? = nil,
+                            seedStatus: String? = nil, notes: String? = nil, alreadyAsked: Bool? = nil,
+                            followUps: [FollowUpPatch]? = nil) {
+                    self.itemID = itemID; self.title = title; self.tier = tier; self.rank = rank
+                    self.seedStatus = seedStatus; self.notes = notes; self.alreadyAsked = alreadyAsked
+                    self.followUps = followUps
+                }
+            }
+
+            public var listID: String?
+            public var interviewDate: Date?
+            public var active: Bool?
+            public var items: [ItemPatch]?
+
+            public init(listID: String? = nil, interviewDate: Date? = nil, active: Bool? = nil, items: [ItemPatch]? = nil) {
+                self.listID = listID; self.interviewDate = interviewDate; self.active = active; self.items = items
+            }
+        }
+
         public var id: String
         public var at: Date
         public var sourceAgent: String
@@ -296,15 +357,18 @@ public enum AgentHarness {
         public var addFundamental: AddFundamentalPayload?
         public var lifeContext: LifeContextPayload?
         public var plan: Strategist.ContingencyPlan?
+        public var updateTargetList: UpdateTargetListPayload?
 
         public init(id: String = UUID().uuidString, at: Date = Date(), sourceAgent: String = "Neon",
                     kind: Kind, logPrep: LogPrepPayload? = nil,
                     addFundamental: AddFundamentalPayload? = nil,
                     lifeContext: LifeContextPayload? = nil,
-                    plan: Strategist.ContingencyPlan? = nil) {
+                    plan: Strategist.ContingencyPlan? = nil,
+                    updateTargetList: UpdateTargetListPayload? = nil) {
             self.id = id; self.at = at; self.sourceAgent = sourceAgent; self.kind = kind
             self.logPrep = logPrep; self.addFundamental = addFundamental
             self.lifeContext = lifeContext; self.plan = plan
+            self.updateTargetList = updateTargetList
         }
     }
 

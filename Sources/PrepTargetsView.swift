@@ -11,34 +11,53 @@ struct CompanyFinalBanner: View {
     var openTargetsTab: () -> Void
     @State private var showChecklist = false
 
-    private var stats: (t1Total: Int, t1Clean: Int, fuCoded: Int, fuTotal: Int) {
-        let ranked = store.rankedTargets(for: list)
-        let t1 = list.tier1Items.filter { !$0.alreadyAsked }
-        let cleanIDs = Set(ranked.filter(\.isCleanlyMastered).map(\.item.id))
-        let t1Clean = t1.filter { cleanIDs.contains($0.itemID) }.count
-        return (t1.count, t1Clean, list.codedFollowUps, list.totalFollowUps)
+    private var progress: PrepTargetProgress {
+        store.targetProgress(for: list)
+    }
+
+    private var dateBadgeText: String? {
+        guard let d = list.interviewDate else { return nil }
+        let fmt = d.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        if let days = progress.daysUntilInterview {
+            if days < 0 { return "Passed · \(fmt)" }
+            if days == 0 { return "Today · \(fmt)" }
+            if days == 1 { return "Tomorrow · \(fmt)" }
+            return "\(days)d left · \(fmt)"
+        }
+        return fmt
     }
 
     var body: some View {
-        let s = stats
+        let p = progress
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
                         Image(systemName: "scope")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(list.track.color)
                         Text("\(list.company) · \(list.role)")
                             .font(.system(size: 15, weight: .semibold))
-                        Text("FINAL MODE")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(list.track.color)
-                            .padding(.horizontal, 7).padding(.vertical, 2)
-                            .background(Capsule().fill(list.track.color.opacity(0.16)))
+                        if let badge = dateBadgeText {
+                            Text(badge)
+                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(list.track.color)
+                                .padding(.horizontal, 8).padding(.vertical, 2)
+                                .background(Capsule().fill(list.track.color.opacity(0.16)))
+                        }
+                        Text(p.phase.rawValue)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color.secondaryText)
+                            .padding(.horizontal, 8).padding(.vertical, 2)
+                            .background(Capsule().fill(Color.primary.opacity(0.06)))
                     }
-                    Text("Tier 1 clean + follow-ups: \(s.t1Clean)/\(s.t1Total) · Follow-ups coded: \(s.fuCoded)/\(s.fuTotal) · Today's queue ranks strictly by frequency × need.")
+                    Text("Bases cold: \(p.tier1BasesCold)/\(p.tier1Total) · 2nd-day verified: \(p.tier1SecondDayVerified)/\(p.tier1Total) · Follow-ups coded: \(p.tier1FollowUpsCoded)/\(p.tier1FollowUpsTotal)")
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(Color.primary.opacity(0.85))
+                    Text("\(p.paceLine) — \(p.phase.guidance)")
                         .font(.system(size: 12))
                         .foregroundStyle(Color.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 Button {
@@ -109,7 +128,7 @@ struct CompanyFinalBanner: View {
 struct PrepTargetsTabView: View {
     @ObservedObject var store: PrepStore
     var startAndOpen: (PrepItem) -> Void
-    var onLogItem: (PrepItem) -> Void
+    var onLogItem: (PrepItem, Int?) -> Void
     var openAsk: (String, String?) -> Void
 
     @State private var selectedListID: String?
@@ -211,7 +230,8 @@ struct PrepTargetsTabView: View {
     }
 
     private func listHeaderCard(_ list: PrepTargetList) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let prog = store.targetProgress(for: list)
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
@@ -221,6 +241,9 @@ struct PrepTargetsTabView: View {
                             .font(.system(size: 13))
                             .foregroundStyle(Color.secondaryText)
                     }
+                    Text("Bases cold: \(prog.tier1BasesCold)/\(prog.tier1Total) · 2nd-day verified: \(prog.tier1SecondDayVerified)/\(prog.tier1Total) · Tier-1 follow-ups: \(prog.tier1FollowUpsCoded)/\(prog.tier1FollowUpsTotal) · \(prog.paceLine)")
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(list.track.color)
                     if !list.roundNotes.isEmpty {
                         Text(list.roundNotes)
                             .font(.system(size: 12.5))
@@ -229,13 +252,27 @@ struct PrepTargetsTabView: View {
                     }
                 }
                 Spacer(minLength: 12)
-                Toggle("Drive Today's queue", isOn: Binding(
-                    get: { list.active },
-                    set: { store.setTargetListActive(list.id, active: $0) }
-                ))
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .fixedSize()
+                VStack(alignment: .trailing, spacing: 6) {
+                    Toggle("Drive Today's queue", isOn: Binding(
+                        get: { list.active },
+                        set: { store.setTargetListActive(list.id, active: $0) }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .fixedSize()
+
+                    DatePicker(
+                        "Interview",
+                        selection: Binding(
+                            get: { list.interviewDate ?? PrepTargetSeeds.defaultAndurilDate() },
+                            set: { store.setTargetInterviewDate(listID: list.id, date: $0) }
+                        ),
+                        displayedComponents: .date
+                    )
+                    .datePickerStyle(.compact)
+                    .controlSize(.small)
+                    .fixedSize()
+                }
             }
 
             if !list.weaknessChecklist.isEmpty {
@@ -275,6 +312,9 @@ struct PrepTargetsTabView: View {
         let catalogItem = store.item(for: target.itemID)
         let state = store.reviewStates[target.itemID]
         let statusInfo = displayStatus(target: target, state: state)
+        let todayRep = store.todayReps.first(where: { $0.itemID == target.itemID })
+        let detectedToday = store.todayDetectedActivity.first(where: { $0.item.id == target.itemID })
+        let lastRep = store.history(of: target.itemID).first(where: { !$0.unrated })
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 10) {
@@ -283,7 +323,7 @@ struct PrepTargetsTabView: View {
                     .foregroundStyle(target.alreadyAsked ? Color.secondaryText : list.track.color)
                     .frame(width: 28, alignment: .leading)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(catalogItem?.displayTitle ?? target.title)
                             .font(.system(size: 13.5, weight: .semibold))
@@ -293,10 +333,36 @@ struct PrepTargetsTabView: View {
                             .foregroundStyle(statusInfo.color)
                             .padding(.horizontal, 7).padding(.vertical, 2)
                             .background(Capsule().fill(statusInfo.color.opacity(0.14)))
-                        if let state, state.hasDistinctDayCleanRedo {
+                        if let todayRep {
+                            let mins = todayRep.seconds.map { " · \(PrepClock.minutesLabel($0 / 60))" } ?? ""
+                            Label("Logged today (\(todayRep.rating.rawValue)\(mins))", systemImage: "checkmark.circle.fill")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Color.good)
+                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                .background(Capsule().fill(Color.good.opacity(0.14)))
+                        } else if let detected = detectedToday {
+                            Label("On screen today · ~\(detected.activeMinutes)m (unlogged)", systemImage: "eye")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Color.orange)
+                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                .background(Capsule().fill(Color.orange.opacity(0.14)))
+                        } else if let state, state.hasDistinctDayCleanRedo {
                             Label("Clean 2+ days", systemImage: "checkmark.seal.fill")
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(Color.good)
+                        }
+                    }
+                    if todayRep == nil {
+                        if let lastRep {
+                            let mins = lastRep.seconds.map { " · \(PrepClock.minutesLabel($0 / 60))" } ?? ""
+                            let modeStr = lastRep.mode == .explore ? " · Deep dive" : ""
+                            Text("Last logged \(lastRep.date.formatted(.dateTime.month(.abbreviated).day())): \(lastRep.rating.rawValue)\(modeStr)\(mins)")
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(Color.secondaryText)
+                        } else if !target.alreadyAsked {
+                            Text("No logged reps in Focus yet")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color.secondaryText)
                         }
                     }
                     if !target.notes.isEmpty {
@@ -311,13 +377,13 @@ struct PrepTargetsTabView: View {
                 if let item = catalogItem {
                     HStack(spacing: 6) {
                         Button {
-                            onLogItem(item)
+                            onLogItem(item, detectedToday?.activeMinutes)
                         } label: {
                             Text("Log")
                                 .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(Color.secondaryText)
+                                .foregroundStyle(detectedToday != nil ? Color.orange : Color.secondaryText)
                                 .padding(.horizontal, 9).frame(height: 28)
-                                .background(Capsule().fill(Color.primary.opacity(0.05)))
+                                .background(Capsule().fill(detectedToday != nil ? Color.orange.opacity(0.14) : Color.primary.opacity(0.05)))
                         }
                         .buttonStyle(.plainHit)
 
