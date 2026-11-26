@@ -435,6 +435,21 @@ struct PrepTargetsTabView: View {
 
                             Spacer(minLength: 4)
 
+                            if let item = catalogItem, fu.status != .coded {
+                                Button {
+                                    store.startFollowUp(item: item, followUp: fu, targetMinutes: 20)
+                                    if item.supportsVSCode { store.openInVSCode(for: item, fresh: false) }
+                                } label: {
+                                    Label("20m", systemImage: "play.fill")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(list.track.color)
+                                        .padding(.horizontal, 7).frame(height: 22)
+                                        .background(Capsule().fill(list.track.color.opacity(0.13)))
+                                }
+                                .buttonStyle(.plainHit)
+                                .help("Start a timed 20m follow-up round for this variation")
+                            }
+
                             Button {
                                 openAsk(
                                     "Grill me on this \(list.company) interview follow-up for \(target.title): \"\(fu.prompt)\". Ask me to clarify edge cases, write 3 asserts first, and critique my complexity.",

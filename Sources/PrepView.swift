@@ -536,6 +536,7 @@ struct PrepHubView: View {
         let targetSec = Double(running.targetMinutes * 60)
         let over = elapsed > targetSec
         let item = running.itemID.flatMap { store.item(for: $0) }
+        let nextFU = running.isFollowUp ? nil : item.flatMap { store.nextFollowUp(for: $0.id) }
 
         return prepCardSurface(
             VStack(alignment: .leading, spacing: 12) {
@@ -544,6 +545,9 @@ struct PrepHubView: View {
                         HStack(spacing: 8) {
                             prepPill(running.track.rawValue, color: running.track.color)
                             prepPill(running.difficulty.rawValue, color: running.difficulty.color)
+                            if running.isFollowUp {
+                                prepPill("Follow-up round", color: .accentColor, filled: true)
+                            }
                             if let item, !item.topic.isEmpty {
                                 Text(item.topic).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
                             }
@@ -564,6 +568,55 @@ struct PrepHubView: View {
                             .font(.system(size: 12).monospacedDigit())
                             .foregroundStyle(over ? Color.red : Color.secondaryText)
                     }
+                }
+
+                if running.isFollowUp, let fuPrompt = running.followUpPrompt, !fuPrompt.isEmpty {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "arrow.turn.down.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.top, 1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Active follow-up")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                            Text(fuPrompt)
+                                .font(.system(size: 13))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 4)
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.accentColor.opacity(0.09)))
+                } else if let nextFU {
+                    HStack(alignment: .center, spacing: 10) {
+                        Image(systemName: "arrow.turn.down.right")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Round 2 \(nextFU.list.company) follow-up ready")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                            Text(nextFU.followUp.prompt)
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color.secondaryText)
+                                .lineLimit(2)
+                        }
+                        Spacer(minLength: 6)
+                        Button {
+                            _ = store.stopStopwatch(openDebrief: true)
+                        } label: {
+                            Text("Base done → Follow-up")
+                                .font(.system(size: 12, weight: .semibold))
+                                .padding(.horizontal, 11).frame(height: 30)
+                                .background(Capsule().fill(Color.accentColor.opacity(0.16)))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                        .buttonStyle(.plainHit)
+                        .help("Lock in base solve time, rate it, and launch a 20m follow-up timer")
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.accentColor.opacity(0.06)))
                 }
 
                 GeometryReader { g in
@@ -2004,6 +2057,8 @@ struct PrepDebriefSheet: View {
     @State private var showDetails = false
     @State private var showTimeEditor = false
     @State private var newApproach = ""
+    @State private var followUpCompletion: PrepFollowUp.Status = .coded
+    @State private var followUpStatusTouched = false
     @State private var error: String? = nil
 
     init(store: PrepStore, item: PrepItem?, stopwatch: CompletedStopwatch?, previewRating: Confidence? = nil,
@@ -2330,8 +2385,41 @@ struct PrepDebriefSheet: View {
                 manualDetailsDrawer
             }
 
-            // 5. Active company target follow-up (only if relevant)
-            if let item = activeItem, let next = store.nextFollowUp(for: item.id) {
+            // 5. Active company target follow-up (either debriefing a follow-up round, or queueing Round 2)
+            if let sw = stopwatch, sw.isFollowUp, let fuPrompt = sw.followUpPrompt {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.turn.down.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                        Text("Follow-up round · update target status on save")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                        Spacer()
+                        ForEach(PrepFollowUp.Status.allCases, id: \.self) { st in
+                            let selected = followUpCompletion == st
+                            Button(st == .coded ? "Coded ✓" : st.rawValue) {
+                                followUpCompletion = st
+                                followUpStatusTouched = true
+                            }
+                            .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                            .padding(.horizontal, 7).frame(height: 22)
+                            .background(Capsule().fill(selected ? (st == .coded ? Color.good : Color.accentColor) : Color.primary.opacity(0.06)))
+                            .foregroundStyle(selected ? .white : Color.secondaryText)
+                            .buttonStyle(.plainHit)
+                        }
+                    }
+                    Text(fuPrompt)
+                        .font(.system(size: 12))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.accentColor.opacity(0.09)))
+                .onChange(of: rating) { _, newVal in
+                    guard !followUpStatusTouched, let newVal else { return }
+                    followUpCompletion = newVal == .solid ? .coded : (newVal == .shaky ? .canExplain : .unreviewed)
+                }
+            } else if let item = activeItem, let next = store.nextFollowUp(for: item.id) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.turn.down.right")
@@ -2418,7 +2506,20 @@ struct PrepDebriefSheet: View {
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.borderedProminent)
                 } else {
-                    Button(editingRep != nil ? "Save changes" : "Save rep") { save() }
+                    if editingRep == nil, !(stopwatch?.isFollowUp ?? false),
+                       let item = activeItem, let next = store.nextFollowUp(for: item.id) {
+                        Button("Save & 20m follow-up") {
+                            if save() {
+                                store.startFollowUp(item: item, followUp: next.followUp, targetMinutes: 20)
+                                if item.supportsVSCode { store.openInVSCode(for: item, fresh: false) }
+                            }
+                        }
+                        .disabled(rating == nil || isParsing)
+                        .buttonStyle(.borderedProminent)
+                        .tint(.accentColor)
+                        .help("Save this base rep and immediately start a 20m timer for: \(next.followUp.prompt)")
+                    }
+                    Button(editingRep != nil ? "Save changes" : "Save rep") { _ = save() }
                         .disabled(activeItem == nil || rating == nil || isParsing)
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.borderedProminent)
@@ -2716,9 +2817,16 @@ struct PrepDebriefSheet: View {
         }.prefix(10))
     }
 
-    private func save() {
-        guard let item = activeItem, let rating else { return }
-        let cleanNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+    @discardableResult
+    private func save() -> Bool {
+        guard let item = activeItem, let rating else { return false }
+        let rawNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanNotes: String = {
+            guard let fuPrompt = stopwatch?.followUpPrompt, !fuPrompt.isEmpty else { return rawNotes }
+            if rawNotes.isEmpty { return "Follow-up: \(fuPrompt)" }
+            if rawNotes.lowercased().contains("follow-up") { return rawNotes }
+            return "Follow-up (\(fuPrompt)): \(rawNotes)"
+        }()
         // If the user typed notes without hitting Parse with AI, still pick up obvious approaches cheaply.
         let finalApproaches = approaches.isEmpty && !cleanNotes.isEmpty
             ? PrepNoteParser.extractApproaches(from: cleanNotes)
@@ -2768,7 +2876,17 @@ struct PrepDebriefSheet: View {
                 takeaway: takeaway.isEmpty ? nil : takeaway
             )
         }
-        if ok { dismiss() } else { error = "Couldn't save right now — try again." }
+        if ok {
+            if let fuID = stopwatch?.followUpID, let match = store.targetItem(for: item.id) {
+                store.setFollowUpStatus(listID: match.list.id, itemID: match.item.itemID,
+                                        followUpID: fuID, status: followUpCompletion)
+            }
+            dismiss()
+            return true
+        } else {
+            error = "Couldn't save right now — try again."
+            return false
+        }
     }
 }
 
@@ -3120,18 +3238,37 @@ struct PrepPopoverCard: View {
             if let r = running {
                 let elapsed = r.elapsed(at: store.now)
                 let over = elapsed > Double(r.targetMinutes * 60)
+                let nextFU = r.isFollowUp ? nil : r.itemID.flatMap { store.nextFollowUp(for: $0) }
                 HStack(spacing: 6) {
                     Circle().fill(r.track.color).frame(width: 7, height: 7)
                     Text(r.title ?? "Interview rep").font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    if r.isFollowUp {
+                        Text("Follow-up")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 6).padding(.vertical, 1)
+                            .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                    }
                     Spacer(minLength: 4)
                     Text("target \(r.targetMinutes):00")
                         .font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.secondaryText)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
-                HStack(alignment: .center, spacing: 10) {
+                if r.isFollowUp, let fuPrompt = r.followUpPrompt, !fuPrompt.isEmpty {
+                    Text(fuPrompt)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.secondaryText)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(alignment: .center, spacing: 8) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(PrepClock.format(elapsed))
-                            .font(.system(size: 28, weight: .semibold, design: .rounded).monospacedDigit())
+                            .font(.system(size: 26, weight: .semibold, design: .rounded).monospacedDigit())
                             .foregroundStyle(over ? Color.red : Color.primary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                         GeometryReader { g in
                             ZStack(alignment: .leading) {
                                 Capsule().fill(Color.primary.opacity(0.08))
@@ -3139,7 +3276,7 @@ struct PrepPopoverCard: View {
                                     .frame(width: g.size.width * min(1, elapsed / Double(max(1, r.targetMinutes * 60))))
                             }
                         }
-                        .frame(width: 116, height: 4)
+                        .frame(width: 92, height: 4)
                     }
                     Spacer(minLength: 4)
                     if let runItem = r.itemID.flatMap({ store.item(for: $0) }), runItem.supportsVSCode {
@@ -3149,7 +3286,7 @@ struct PrepPopoverCard: View {
                             Image(systemName: "chevron.left.forwardslash.chevron.right")
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(Color.secondaryText)
-                                .iconTarget(32)
+                                .iconTarget(30)
                                 .background(Circle().fill(Color.primary.opacity(0.06)))
                         }
                         .buttonStyle(.plainHit)
@@ -3158,7 +3295,7 @@ struct PrepPopoverCard: View {
                     }
                     Button { store.discardStopwatch() } label: {
                         Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(Color.secondaryText).iconTarget(32)
+                            .foregroundStyle(Color.secondaryText).iconTarget(28)
                     }
                     .buttonStyle(.plainHit)
                     .help("Drop this attempt")
@@ -3168,12 +3305,35 @@ struct PrepPopoverCard: View {
                         _ = store.stopStopwatch(openDebrief: true)
                     } label: {
                         Label("Stop", systemImage: "stop.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                            .padding(.horizontal, 14).frame(height: 34)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .padding(.horizontal, 12).frame(height: 32)
                             .background(Capsule().fill(Color.red.opacity(0.18)))
                             .foregroundStyle(.red)
                     }
                     .buttonStyle(.plainHit)
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                if let nextFU {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.turn.down.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                        Text(nextFU.followUp.prompt)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.secondaryText)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Button("Base done →") {
+                            _ = store.stopStopwatch(openDebrief: true)
+                        }
+                        .buttonStyle(.plainHit)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 8).frame(height: 22)
+                        .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help("Finish base solve and start 20m follow-up round")
+                    }
                 }
             } else {
                 HStack {

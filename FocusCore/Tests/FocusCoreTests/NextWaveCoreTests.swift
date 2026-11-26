@@ -529,4 +529,29 @@ final class NextWaveCoreTests: XCTestCase {
         XCTAssertEqual(detected[0].activeMinutes, 25)
         XCTAssertEqual(detected[0].sourceHint, "Browser + VS Code")
     }
+
+    func testFollowUpStopwatchRoundTripAndBackwardCompatibility() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let running = RunningPrepAttempt(
+            itemID: "lc:number-of-islands", title: "Number of Islands", track: .swe,
+            difficulty: .medium, targetMinutes: 20, startedAt: now,
+            followUpID: "noi-uf", followUpPrompt: "Land appears one cell at a time (Union-Find)"
+        )
+        XCTAssertTrue(running.isFollowUp)
+        let rData = try JSONEncoder().encode(running)
+        let rDecoded = try JSONDecoder().decode(RunningPrepAttempt.self, from: rData)
+        XCTAssertEqual(rDecoded.followUpID, "noi-uf")
+        XCTAssertEqual(rDecoded.followUpPrompt, "Land appears one cell at a time (Union-Find)")
+
+        let done = CompletedStopwatch(
+            itemID: "lc:number-of-islands", title: "Number of Islands", track: .swe,
+            difficulty: .medium, targetMinutes: 20, startedAt: now, endedAt: now.addingTimeInterval(900),
+            followUpID: "noi-uf", followUpPrompt: "Land appears one cell at a time (Union-Find)"
+        )
+        XCTAssertTrue(done.isFollowUp)
+        let cData = try JSONEncoder().encode(done)
+        let cDecoded = try JSONDecoder().decode(CompletedStopwatch.self, from: cData)
+        XCTAssertEqual(cDecoded.followUpID, "noi-uf")
+        XCTAssertEqual(cDecoded.withinTarget, true)
+    }
 }

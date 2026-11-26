@@ -636,6 +636,23 @@ final class PrepStore: ObservableObject {
         saveState()
     }
 
+    func startFollowUp(item: PrepItem, followUp: PrepFollowUp, targetMinutes: Int = 20) {
+        state.running = RunningPrepAttempt(
+            itemID: item.id,
+            title: item.title,
+            track: item.track,
+            difficulty: item.difficulty,
+            targetMinutes: targetMinutes,
+            startedAt: Date(),
+            followUpID: followUp.id,
+            followUpPrompt: followUp.prompt
+        )
+        switchFocusTimerIfNeeded(to: item.track.timerCategory)
+        SyncLog.event("prepStartFollowUp", ["item": item.id, "followUp": followUp.id])
+        updateTicker()
+        saveState()
+    }
+
     func startFromScreenOrPlan() {
         if let onScreen = screenProblemNow() {
             start(item: onScreen)
@@ -698,7 +715,9 @@ final class PrepStore: ObservableObject {
             startedAt: r.startedAt,
             endedAt: end,
             peekedHelp: r.peekedHelp,
-            aiWindowSeconds: r.aiWindowSeconds
+            aiWindowSeconds: r.aiWindowSeconds,
+            followUpID: r.followUpID,
+            followUpPrompt: r.followUpPrompt
         )
         state.unloggedStopwatches.append(done)
         if state.unloggedStopwatches.count > 20 {
@@ -748,10 +767,11 @@ final class PrepStore: ObservableObject {
                 source: "in-app:prep"
             ))
         } else if let r = state.running {
+            let labelPrefix = r.isFollowUp ? "Follow-up: " : ""
             FocusActivityTracker.shared.set(.init(
                 category: FocusActivityTracker.category(forTrack: r.track),
-                title: r.title ?? "Interview prep",
-                summary: "Timed \(r.track.rawValue) prep rep",
+                title: "\(labelPrefix)\(r.title ?? "Interview prep")",
+                summary: r.followUpPrompt ?? "Timed \(r.track.rawValue) prep rep",
                 source: "in-app:prep"
             ))
         } else {

@@ -459,10 +459,13 @@ public struct RunningPrepAttempt: Codable, Equatable, Sendable {
     public var startedAt: Date
     public var peekedHelp: Bool
     public var aiWindowSeconds: Double
+    public var followUpID: String?
+    public var followUpPrompt: String?
 
     public init(id: UUID = UUID(), itemID: String?, title: String?, track: ProblemDomain,
                 difficulty: ProblemDifficulty, targetMinutes: Int, startedAt: Date,
-                peekedHelp: Bool = false, aiWindowSeconds: Double = 0) {
+                peekedHelp: Bool = false, aiWindowSeconds: Double = 0,
+                followUpID: String? = nil, followUpPrompt: String? = nil) {
         self.id = id
         self.itemID = itemID
         self.title = title
@@ -472,6 +475,8 @@ public struct RunningPrepAttempt: Codable, Equatable, Sendable {
         self.startedAt = startedAt
         self.peekedHelp = peekedHelp
         self.aiWindowSeconds = max(0, aiWindowSeconds)
+        self.followUpID = followUpID
+        self.followUpPrompt = followUpPrompt
     }
 
     public init(from decoder: Decoder) throws {
@@ -485,10 +490,13 @@ public struct RunningPrepAttempt: Codable, Equatable, Sendable {
         startedAt = try c.decode(Date.self, forKey: .startedAt)
         peekedHelp = try c.decodeIfPresent(Bool.self, forKey: .peekedHelp) ?? false
         aiWindowSeconds = try c.decodeIfPresent(Double.self, forKey: .aiWindowSeconds) ?? 0
+        followUpID = try c.decodeIfPresent(String.self, forKey: .followUpID)
+        followUpPrompt = try c.decodeIfPresent(String.self, forKey: .followUpPrompt)
     }
 
     public func elapsed(at now: Date) -> Double { max(0, now.timeIntervalSince(startedAt)) }
     public var detectedAIAssist: Bool { aiWindowSeconds >= 10 }
+    public var isFollowUp: Bool { followUpID != nil }
 }
 
 public struct CompletedStopwatch: Codable, Equatable, Identifiable, Sendable {
@@ -502,10 +510,13 @@ public struct CompletedStopwatch: Codable, Equatable, Identifiable, Sendable {
     public var endedAt: Date
     public var peekedHelp: Bool
     public var aiWindowSeconds: Double
+    public var followUpID: String?
+    public var followUpPrompt: String?
 
     public init(id: UUID = UUID(), itemID: String?, title: String?, track: ProblemDomain,
                 difficulty: ProblemDifficulty, targetMinutes: Int, startedAt: Date, endedAt: Date,
-                peekedHelp: Bool = false, aiWindowSeconds: Double = 0) {
+                peekedHelp: Bool = false, aiWindowSeconds: Double = 0,
+                followUpID: String? = nil, followUpPrompt: String? = nil) {
         self.id = id
         self.itemID = itemID
         self.title = title
@@ -516,6 +527,8 @@ public struct CompletedStopwatch: Codable, Equatable, Identifiable, Sendable {
         self.endedAt = endedAt
         self.peekedHelp = peekedHelp
         self.aiWindowSeconds = max(0, aiWindowSeconds)
+        self.followUpID = followUpID
+        self.followUpPrompt = followUpPrompt
     }
 
     public init(from decoder: Decoder) throws {
@@ -530,11 +543,14 @@ public struct CompletedStopwatch: Codable, Equatable, Identifiable, Sendable {
         endedAt = try c.decode(Date.self, forKey: .endedAt)
         peekedHelp = try c.decodeIfPresent(Bool.self, forKey: .peekedHelp) ?? false
         aiWindowSeconds = try c.decodeIfPresent(Double.self, forKey: .aiWindowSeconds) ?? 0
+        followUpID = try c.decodeIfPresent(String.self, forKey: .followUpID)
+        followUpPrompt = try c.decodeIfPresent(String.self, forKey: .followUpPrompt)
     }
 
     public var seconds: Double { max(0, endedAt.timeIntervalSince(startedAt)) }
     public var withinTarget: Bool { seconds <= Double(targetMinutes * 60) }
     public var detectedAIAssist: Bool { aiWindowSeconds >= 10 }
+    public var isFollowUp: Bool { followUpID != nil }
 }
 
 public struct UpcomingInterview: Codable, Equatable, Sendable {

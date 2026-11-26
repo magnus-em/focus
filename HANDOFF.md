@@ -18,6 +18,10 @@ Last touched: 2026-11-25 (Countdown-aware 6-day Anduril Final target core + "Wor
   - Added `Logged today`, `On screen today (unlogged)`, and `Last logged …` indicators on every row in the `Targets` tab.
 - **MCP Target Sync** (`FocusCore/AgentHarness.swift`, `Sources/AgentHarnessBridge.swift`, `scripts/focus-mcp.py`):
   - Added `todayLoggedReps` / `todayDetectedUnlogged` to `snapshot.json` + `focus_prep_queue`, and added `update_target_list` inbox command + `focus_update_target_list` MCP tool.
+- **Multi-Phase Follow-Up Flow & Popover Clock Wrap Fix — 11/26** (`FocusCore/PrepCore.swift`, `Sources/PrepStore.swift`, `Sources/PrepView.swift`, `Sources/PrepTargetsView.swift`):
+  - Added backward-compatible `followUpID` / `followUpPrompt` on `RunningPrepAttempt` & `CompletedStopwatch` and `PrepStore.startFollowUp(item:followUp:targetMinutes:)` so Round 1 base solves and Round 2 20m follow-ups are timed separately without blowing the 25m base target.
+  - Surfaced active/next follow-up banners + **`Base done →`** / **`Base done → Follow-up`** actions on both `PrepPopoverCard` and `activeStopwatchCard`, **`Save & 20m follow-up`** on `PrepDebriefSheet`, automatic follow-up status selector (`Coded ✓` / `Can explain` / `Unreviewed`) when debriefing a follow-up round, and **`▶ 20m`** launch buttons on uncoded follow-up rows in `PrepTargetsTabView`.
+  - Fixed `PrepPopoverCard` stopwatch clock wrapping onto two lines (`22:5\n4`) via `.lineLimit(1)` + `.fixedSize(horizontal: true, vertical: false)`.
 
 ## Reliability, Classifier Accuracy, Prep/Recruiting Tightening & Anti-Slop Pass — 11/24
 
