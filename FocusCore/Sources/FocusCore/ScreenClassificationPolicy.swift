@@ -89,8 +89,14 @@ public enum ScreenClassificationPolicy {
         },
         Rule(id: "model-assistant-blog", stage: .modelGuard) { i in
             guard i.source == .model, i.category == "Admin", browsers.contains(normalized(i.app)),
-                  assistantBrands.contains(where: normalized(i.title).contains),
-                  !["billing", "account", "settings", "invoice", "api key", "usage"].contains(where: normalized(i.title).contains) else { return nil }
+                  !assistantErrandMarks.contains(where: normalized(i.title).contains) else { return nil }
+            let inTitle = assistantBrands.contains(where: normalized(i.title).contains)
+            // 11/25: a Claude-made slide deck on AI ("The Last Boring Slide") named the brands only in its body.
+            let body = normalized(String(i.text.prefix(4000)))
+            let inBody = !isMailThread(app: i.app, title: i.title)
+                && assistantBrands.contains(where: body.contains)
+                && !assistantErrandMarks.contains(where: body.contains)
+            guard inTitle || inBody else { return nil }
             return Decision(category: nil, reason: "A page about an AI assistant is not an errand or Focus-project work", uncertain: true)
         },
         Rule(id: "model-video-not-admin", stage: .modelGuard) { i in
@@ -288,6 +294,7 @@ public enum ScreenClassificationPolicy {
     }
 
     private static let assistantBrands = ["chatgpt", "openai", "claude", "anthropic", "codex"]
+    private static let assistantErrandMarks = ["billing", "account", "settings", "invoice", "api key", "usage", "receipt", "payment", "subscription"]
 
     /// HackerRank and CodeSignal are where interviews and their practice happen: 11/17 the user renamed an SWE
     /// block holding "2d array - ds | hackerrank" to LeetCode, and 11/18 a HackerRank mock interview pad

@@ -559,6 +559,15 @@ final class SocialFeedPolicyTests: XCTestCase {
             title: "Billing - OpenAI Platform", text: "Invoices").category, "Admin")
     }
 
+    func testNovember25SlideDeckAboutAIIsNotAdmin() {
+        XCTAssertNil(ScreenClassificationPolicy.evaluate(category: "Admin", app: "Google Chrome",
+            title: "The Last Boring Slide 🔊", text: "AI now writes the code.\nClaude wrote over 80% of the code Anthropic merged.").category)
+        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Admin", app: "Google Chrome",
+            title: "Plans", text: "Claude Pro subscription\nUpdate payment method").category, "Admin")
+        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Admin", app: "Google Chrome",
+            title: "Inbox (3) - me@example.com - Gmail", text: "Your Anthropic order").category, "Admin")
+    }
+
     func testOctober26ShoppingAndInflightPortal() {
         XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Admin", app: "Google Chrome",
             title: "Amazon.com : jbl boombox 4", text: "Results").category, "Leisure")
