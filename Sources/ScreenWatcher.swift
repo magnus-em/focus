@@ -2225,7 +2225,7 @@ final class ScreenCoach {
         // Stopping X says you're done with X for now, whatever the screen
         // still shows (10/18–11/1: "Looks like X" within 15 min of stopping X
         // was declined or ignored 6 of 7 times).
-        if running == nil, run.category == timer.currentLabel, let stopped = timer.stoppedAt,
+        if running == nil, !timer.lastStopWasAutoAway, run.category == timer.currentLabel, let stopped = timer.stoppedAt,
            Date().timeIntervalSince(stopped) < Self.afterStopQuiet {
             return say("You stopped \(run.category) at \(stopped.formatted(date: .omitted, time: .shortened)), so no card to restart it")
         }

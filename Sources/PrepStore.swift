@@ -778,6 +778,40 @@ final class PrepStore: ObservableObject {
         return done
     }
 
+    func stopStopwatchForAway(endedAt awayStart: Date) {
+        guard let r = state.running,
+              r.startedAt <= awayStart.addingTimeInterval(AwayAutoStop.blockStartSlackSeconds) else { return }
+        let end = max(r.startedAt, min(awayStart, Date()))
+        state.running = nil
+        updateTicker()
+        let elapsed = end.timeIntervalSince(r.startedAt)
+        guard elapsed >= 10 else {
+            SyncLog.event("prepAutoStopAway", ["item": r.itemID ?? "", "seconds": Int(elapsed), "discarded": true])
+            saveState()
+            return
+        }
+        let done = CompletedStopwatch(
+            id: r.id,
+            itemID: r.itemID,
+            title: r.title,
+            track: r.track,
+            difficulty: r.difficulty,
+            targetMinutes: r.targetMinutes,
+            startedAt: r.startedAt,
+            endedAt: end,
+            peekedHelp: r.peekedHelp,
+            aiWindowSeconds: r.aiWindowSeconds,
+            followUpID: r.followUpID,
+            followUpPrompt: r.followUpPrompt
+        )
+        state.unloggedStopwatches.append(done)
+        if state.unloggedStopwatches.count > 20 {
+            state.unloggedStopwatches.removeFirst(state.unloggedStopwatches.count - 20)
+        }
+        SyncLog.event("prepAutoStopAway", ["item": r.itemID ?? "", "seconds": Int(done.seconds)])
+        saveState()
+    }
+
     @discardableResult
     func toggleStopwatch(openDebrief: Bool = true) -> CompletedStopwatch? {
         if isRunning { return stopStopwatch(openDebrief: openDebrief) }

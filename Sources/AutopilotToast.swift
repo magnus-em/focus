@@ -14,10 +14,14 @@ final class AutopilotToast: ObservableObject {
         let at: Date
         let from: String?
         let to: String
+        let title: String?
+        let accentCategory: String
         let reason: String
         let detail: String
         let undoAction: () -> Void
         var undone: Bool = false
+
+        var headline: String { title ?? "Auto-switched to \(to)" }
     }
 
     @Published private(set) var recentSwitches: [SwitchRecord] = []
@@ -32,11 +36,24 @@ final class AutopilotToast: ObservableObject {
         return recentSwitches.filter { $0.at >= start && !$0.undone }.count
     }
 
-    func show(from: String?, to: String, reason: String, detail: String,
+    func record(from: String?, to: String, title: String? = nil, accentCategory: String? = nil,
+                reason: String, detail: String, onUndo: @escaping () -> Void) {
+        let rec = SwitchRecord(at: Date(), from: from, to: to, title: title,
+                               accentCategory: accentCategory ?? to,
+                               reason: reason, detail: detail, undoAction: onUndo)
+        recentSwitches.insert(rec, at: 0)
+        if recentSwitches.count > 20 { recentSwitches.removeLast(recentSwitches.count - 20) }
+    }
+
+    func show(from: String?, to: String, title: String? = nil, accentCategory: String? = nil,
+              reason: String, detail: String,
               categories: [String] = [],
               onCorrect: ((String) -> Void)? = nil,
               onUndo: @escaping () -> Void) {
-        let rec = SwitchRecord(at: Date(), from: from, to: to, reason: reason, detail: detail, undoAction: onUndo)
+        let accent = accentCategory ?? to
+        let rec = SwitchRecord(at: Date(), from: from, to: to, title: title,
+                               accentCategory: accent,
+                               reason: reason, detail: detail, undoAction: onUndo)
         recentSwitches.insert(rec, at: 0)
         if recentSwitches.count > 20 { recentSwitches.removeLast(recentSwitches.count - 20) }
 
@@ -49,7 +66,8 @@ final class AutopilotToast: ObservableObject {
         let hasWrongMenu = onCorrect != nil && !choices.isEmpty
         let width: CGFloat = hasWrongMenu ? 382 : 310
         let view = AutopilotPillView(
-            category: to,
+            title: title ?? to,
+            accentCategory: accent,
             reason: reason,
             detail: detail,
             width: width,
@@ -184,7 +202,8 @@ final class AutopilotToast: ObservableObject {
 }
 
 private struct AutopilotPillView: View {
-    let category: String
+    let title: String
+    let accentCategory: String
     let reason: String
     let detail: String
     let width: CGFloat
@@ -197,10 +216,10 @@ private struct AutopilotPillView: View {
     var body: some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(categoryColor(category))
+                .fill(categoryColor(accentCategory))
                 .frame(width: 9, height: 9)
             VStack(alignment: .leading, spacing: 1) {
-                Text(category)
+                Text(title)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                 Text(detail.isEmpty ? reason : detail)

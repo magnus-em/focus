@@ -146,6 +146,9 @@ class TimerManager: ObservableObject {
 
     // MARK: - Controls
 
+    /// True when the timer was stopped automatically because the user went away
+    /// from the Mac, so `ScreenCoach.afterStopQuiet` doesn't block restarting on return.
+    private(set) var lastStopWasAutoAway = false
     /// A focus category picked by hand while idle; Start uses it instead of
     /// what Focus would name.
     var labelPickedByHand = false
@@ -173,6 +176,7 @@ class TimerManager: ObservableObject {
     }
 
     func start() {
+        lastStopWasAutoAway = false
         cancelPauseGrace()
         perform("start") { core, now in
             if core.block != nil { return core.resume(now: now) }
@@ -196,6 +200,7 @@ class TimerManager: ObservableObject {
     /// then, and focus on `label` runs from then. A focus segment under a
     /// minute is relabeled rather than saved.
     func switchTo(_ label: String, at requested: Date = Date()) {
+        lastStopWasAutoAway = false
         AwayPanel.dismissAll()
         cancelPauseGrace()
         perform("switch \(label)", notify: true) { core, now in
@@ -207,6 +212,7 @@ class TimerManager: ObservableObject {
     /// block is saved up to `from`, the span is logged, and the same
     /// category carries on from `to`.
     func carveOut(from: Date, to: Date, as label: String?) {
+        lastStopWasAutoAway = false
         cancelPauseGrace()
         perform("carveOut") { core, now in
             core.carveOut(from: from, to: to, as: label, workSeconds: workDuration, now: now)
@@ -214,12 +220,25 @@ class TimerManager: ObservableObject {
     }
 
     func stop(at date: Date) {
+        lastStopWasAutoAway = false
         AwayPanel.dismissAll()
         cancelPauseGrace()
-        perform("stop", notify: true) { core, now in core.stop(at: date, now: now) }
+        perform("stop", notify: true, checkOvertime: false) { core, now in core.stop(at: date, now: now) }
+    }
+
+    /// Auto-stop a running focus block when the user is away from the Mac.
+    /// Stamps the idle state near `date` so remote phone switches still win.
+    func stopForAway(at date: Date) {
+        AwayPanel.dismissAll()
+        cancelPauseGrace()
+        lastStopWasAutoAway = true
+        perform("autoStopAway", notify: false, checkOvertime: false) { core, now in
+            core.stopForAway(at: date, now: now)
+        }
     }
 
     func apply(_ command: TimerCommand) {
+        lastStopWasAutoAway = false
         perform("command \(command.action.rawValue)", notify: true) { core, now in
             switch command.action {
             case .switchTo:
@@ -264,11 +283,13 @@ class TimerManager: ObservableObject {
     }
 
     func skip() {
+        lastStopWasAutoAway = false
         cancelPauseGrace()
-        perform("skip") { core, now in core.stop(at: now, now: now) }
+        perform("skip", checkOvertime: false) { core, now in core.stop(at: now, now: now) }
     }
 
     func startManualBreak(minutes: Double, kinds: [BreakKind] = [], at requested: Date = Date()) {
+        lastStopWasAutoAway = false
         AwayPanel.dismissAll()
         cancelPauseGrace()
         perform("break", notify: true) { core, now in
@@ -291,11 +312,11 @@ class TimerManager: ObservableObject {
     /// Catch up with what's stored first, so an action is never taken on a
     /// block another device already replaced. `notify`: focus segments this
     /// logs count as finished blocks (the recall prompt).
-    private func perform(_ what: String, notify: Bool = false,
+    private func perform(_ what: String, notify: Bool = false, checkOvertime: Bool = true,
                          _ body: (inout LiveTimerCore, Date) -> [LiveEffect]) {
         let now = Date()
         let fx = core.catchUp(stateSync?.allStates() ?? [], now: now)
-        if core.extendIfNeeded(now: now) { countdownFinished() }
+        if checkOvertime, core.extendIfNeeded(now: now) { countdownFinished() }
         let local = body(&core, now)
         SyncLog.event("liveAction", ["what": what])
         run(fx, notify: false)
@@ -309,6 +330,7 @@ class TimerManager: ObservableObject {
         let before = core.currentState(at: now)
         let fx = core.catchUp(states, now: now)
         guard let after = core.currentState(at: now), before.map({ !Self.same($0, after) }) ?? true else { return }
+        lastStopWasAutoAway = false
         SyncLog.event("liveAdopt", TimerStateSync.describe(after))
         run(fx, notify: false)
     }
@@ -317,6 +339,7 @@ class TimerManager: ObservableObject {
         guard let s = msg.state else { return }
         let now = Date()
         if let fx = core.reconcile(s, now: now) {
+            lastStopWasAutoAway = false
             SyncLog.event("liveAdoptMp", TimerStateSync.describe(s))
             run(fx, notify: false)
         } else if let mine = core.currentState(at: now), LiveState.precedes(s, mine), let id = stateSync?.deviceID {
@@ -440,7 +463,7 @@ class TimerManager: ObservableObject {
 
     private func tick() {
         let now = Date()
-        if core.extendIfNeeded(now: now) {
+        if !(isFocusRunning && PresenceMonitor.shared.isAway), core.extendIfNeeded(now: now) {
             LiveCheckpoint.save(core)
             countdownFinished()
         }

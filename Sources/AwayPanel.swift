@@ -16,8 +16,17 @@ final class AwayCoach {
     private let panel = AwayPanel()
     private var nudgeTimer: Timer?
 
+    private struct AutoStoppedFocus {
+        let label: String
+        let originalStart: Date
+        let stoppedAt: Date
+        let awayStart: Date
+        let reason: AwayReason
+    }
+
     /// Block (by start) whose idle-only away the user already said to keep.
     private var keepIdleFor: Date?
+    private var pendingAutoStop: AutoStoppedFocus?
     private var lastNudge = Date.distantPast
     private var nudgesOffDay: Date?
 
@@ -28,6 +37,12 @@ final class AwayCoach {
         self.store = store
         self.settings = settings
         self.days = days
+        monitor.onAwayTick = { [weak self] start, reason, now in
+            self?.checkAwayAutoStop(awayStart: start, reason: reason, now: now)
+        }
+        monitor.onAwayEnded = { [weak self] span in
+            self?.handleAwayEnded(span)
+        }
         monitor.onReturn = { [weak self] span in
             // Let peer commands (phone switched while away) land first.
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { self?.handleReturn(span) }
@@ -59,7 +74,198 @@ final class AwayCoach {
 
     // MARK: - Away
 
+    private func checkAwayAutoStop(awayStart: Date, reason: AwayReason, now: Date) {
+        guard settings.autoStopAwayFocus else { return }
+        let otherStudy: [DateInterval] = MainActor.assumeIsolated {
+            ScreenWatcher.shared.activities(from: awayStart, to: now)
+                .filter { $0.device != nil && $0.category != nil && !FocusCategories.isLife($0.category) }
+                .map { DateInterval(start: $0.start, end: max($0.end, $0.start)) }
+        }
+        if timer.isFocusRunning, let blockStart = timer.sessionStartTime {
+            let label = timer.currentLabel
+            let input = AwayAutoStop.Input(
+                enabled: settings.autoStopAwayFocus,
+                isFocusRunning: true,
+                blockStart: blockStart,
+                label: label,
+                awayStart: awayStart,
+                awayReason: reason,
+                now: now,
+                otherDeviceStudy: otherStudy
+            )
+            if let decision = AwayAutoStop.evaluate(input) {
+                timer.stopForAway(at: decision.stopAt)
+                pendingAutoStop = AutoStoppedFocus(
+                    label: label,
+                    originalStart: blockStart,
+                    stoppedAt: decision.stopAt,
+                    awayStart: awayStart,
+                    reason: decision.reason
+                )
+                SyncLog.event("autoStopAway", [
+                    "label": label,
+                    "reason": decision.reason.rawValue,
+                    "stoppedAt": ISO8601DateFormatter().string(from: decision.stopAt),
+                    "awayMinutes": Int((decision.awaySeconds / 60).rounded()),
+                ])
+            }
+        }
+        MainActor.assumeIsolated {
+            guard let prep = PrepStore.shared, let running = prep.state.running else { return }
+            let prepInput = AwayAutoStop.Input(
+                enabled: settings.autoStopAwayFocus,
+                isFocusRunning: true,
+                blockStart: running.startedAt,
+                label: running.track.timerCategory,
+                awayStart: awayStart,
+                awayReason: reason,
+                now: now,
+                otherDeviceStudy: otherStudy
+            )
+            if let decision = AwayAutoStop.evaluate(prepInput) {
+                prep.stopStopwatchForAway(endedAt: decision.stopAt)
+            }
+        }
+    }
+
+    private func handleAwayEnded(_ span: AwaySpan) {
+        let reason = AwayReason(rawValue: span.reason) ?? .idle
+        checkAwayAutoStop(awayStart: span.start, reason: reason, now: span.end)
+        guard span.end.timeIntervalSince(span.start) < PresenceMonitor.minSpanSeconds,
+              let stopped = pendingAutoStop,
+              abs(stopped.awayStart.timeIntervalSince(span.start)) < 180 else { return }
+        pendingAutoStop = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            self?.showAutoStopToast(stopped, span: span)
+        }
+    }
+
+    private func undoAutoStop(_ stopped: AutoStoppedFocus, spanEnd: Date) {
+        if !timer.isActive {
+            timer.switchTo(stopped.label, at: stopped.originalStart)
+        } else if let currentStart = timer.sessionStartTime, currentStart > stopped.stoppedAt.addingTimeInterval(60) {
+            store.paint(start: stopped.stoppedAt, end: min(spanEnd, currentStart), label: stopped.label)
+        }
+        SyncLog.event("autoStopAwayUndo", ["label": stopped.label])
+    }
+
+    private func showAutoStopToast(_ stopped: AutoStoppedFocus, span: AwaySpan) {
+        if timer.isActive, let activeStart = timer.sessionStartTime, activeStart < span.end.addingTimeInterval(-30) {
+            return
+        }
+        let phrase = stopped.reason.phrase(minutes: span.minutes)
+        MainActor.assumeIsolated {
+            AutopilotToast.shared.show(
+                from: stopped.label, to: "Stopped",
+                title: "Ended \(stopped.label)",
+                accentCategory: stopped.label,
+                reason: phrase,
+                detail: "At \(clock(stopped.stoppedAt)) · \(phrase)",
+                onUndo: { [weak self] in self?.undoAutoStop(stopped, spanEnd: span.end) }
+            )
+        }
+    }
+
+    private func applyOvernightSleepForAutoStopped(_ stopped: AutoStoppedFocus, span: AwaySpan) -> Bool {
+        let now = Date()
+        let from = now.addingTimeInterval(-36 * 3600)
+        let ud = UserDefaults.standard
+        var handled = (ud.array(forKey: Self.sleptNightsKey) as? [[Double]] ?? [])
+            .filter { $0.count == 2 && $0[1] > from.addingTimeInterval(-86400).timeIntervalSince1970 }
+        let activity: [DateInterval] = MainActor.assumeIsolated {
+            ScreenWatcher.shared.activities(from: span.start, to: span.end)
+                .filter { $0.device != nil }
+                .map { DateInterval(start: $0.start, end: max($0.end, $0.start)) }
+        }
+        let nights = OvernightSleep.nights(away: [DateInterval(start: span.start, end: span.end)], activity: activity)
+            .filter { n in !handled.contains { $0[0] < n.end.timeIntervalSince1970 && $0[1] > n.start.timeIntervalSince1970 } }
+        guard !nights.isEmpty else { return false }
+        var undos: [SessionStore.ReviewUndo] = []
+        var applied: [OvernightSleep.Fix] = []
+        for night in nights {
+            handled.append([night.start.timeIntervalSince1970, night.end.timeIntervalSince1970])
+            let a = max(night.start, stopped.stoppedAt), b = min(night.end, now)
+            guard b.timeIntervalSince(a) >= 30 * 60 else { continue }
+            if let u = store.paintForReview(start: a, end: b, label: "Sleep") {
+                undos.append(u)
+                applied.append(OvernightSleep.Fix(start: a, end: b, label: stopped.label, running: false, night: night))
+            }
+        }
+        ud.set(handled, forKey: Self.sleptNightsKey)
+        guard let first = applied.min(by: { $0.start < $1.start }),
+              let last = applied.max(by: { $0.end < $1.end }) else { return false }
+        Self.nightLoggedAt = now
+        let iso = ISO8601DateFormatter()
+        SyncLog.event("autoSleepOvernight", [
+            "fixes": applied.map { "\($0.label ?? "Break") \(iso.string(from: $0.start))–\(iso.string(from: $0.end)) autoStopped" },
+            "applied": applied.count,
+        ])
+        AwayPanel.dismissAll()
+        showSlept(applied, from: first.start, to: last.end, undos: undos)
+        return true
+    }
+
+    private func handleAutoStopReturn(_ stopped: AutoStoppedFocus, span: AwaySpan) {
+        if timer.isActive, let activeStart = timer.sessionStartTime, activeStart < span.end.addingTimeInterval(-30) {
+            return
+        }
+        guard let gap = store.untrackedGaps(from: stopped.stoppedAt, to: span.end, minMinutes: 1)
+            .max(by: { $0.minutes < $1.minutes }) else { return }
+
+        if settings.autoSleepOvernight, applyOvernightSleepForAutoStopped(stopped, span: span) {
+            return
+        }
+
+        let phrase = stopped.reason.phrase(minutes: span.minutes)
+        let undo: () -> Void = { [weak self] in
+            self?.undoAutoStop(stopped, spanEnd: span.end)
+        }
+        let minMinutes = Double(settings.awayPromptMinutes)
+        if settings.awayPrompts, span.minutes >= minMinutes, !panel.isBusy, !(ScreenCoach.shared?.isBusy ?? false) {
+            MainActor.assumeIsolated {
+                AutopilotToast.shared.record(
+                    from: stopped.label, to: "Stopped",
+                    title: "Ended \(stopped.label) at \(clock(stopped.stoppedAt))",
+                    accentCategory: stopped.label,
+                    reason: phrase,
+                    detail: "At \(clock(stopped.stoppedAt)) · \(phrase)",
+                    onUndo: undo
+                )
+            }
+            let overnight = span.minutes >= 180 && spansNight(span)
+            var options = store.suggestions(for: gap, tags: settings.tags)
+            if !options.contains(where: { $0 == nil }) { options.append(nil) }
+            let m = AwayPromptModel(
+                icon: overnight ? "moon.zzz" : "stop.circle",
+                title: "Ended \(stopped.label) at \(clock(stopped.stoppedAt))",
+                subtitle: "\(clock(gap.start)) – \(clock(gap.end)) · \(phrase)",
+                question: overnight ? "Looks like a night. What was this time?" : "What was this time? Leave blank to keep untracked.",
+                keep: "Leave untracked",
+                options: options, tags: settings.tags
+            )
+            m.onKeep = { [weak self] in self?.panel.dismiss() }
+            m.onPick = { [weak self] label in
+                self?.store.fill(start: gap.start, end: gap.end, label: label)
+                self?.panel.dismiss()
+            }
+            m.endTitle = "Undo — still \(stopped.label)"
+            m.onEnd = { [weak self] in
+                undo()
+                self?.panel.dismiss()
+            }
+            panel.show(m, expireAfter: 90)
+        } else {
+            showAutoStopToast(stopped, span: span)
+        }
+    }
+
     private func handleReturn(_ span: AwaySpan) {
+        if let stopped = pendingAutoStop, abs(stopped.awayStart.timeIntervalSince(span.start)) < 180 {
+            pendingAutoStop = nil
+            handleAutoStopReturn(stopped, span: span)
+            return
+        }
+        pendingAutoStop = nil
         if applyOvernightSleep() { return }
         guard settings.awayPrompts, !panel.isBusy, !(ScreenCoach.shared?.isBusy ?? false) else { return }
         let minMinutes = Double(settings.awayPromptMinutes)
@@ -359,7 +565,7 @@ final class AwayPanel {
     private var placedOn: NSScreen?
     var isBusy: Bool { panel != nil }
 
-    func show(_ m: AwayPromptModel) {
+    func show(_ m: AwayPromptModel, expireAfter: TimeInterval = 15 * 60) {
         dismiss()
         placedOn = nil
         m.onClose = { [weak self] in self?.dismiss() }
@@ -393,7 +599,7 @@ final class AwayPanel {
             self.dismiss()
         }
         expire = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15 * 60, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + expireAfter, execute: work)
     }
 
     private func layout() {

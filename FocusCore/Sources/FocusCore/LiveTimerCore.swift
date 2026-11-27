@@ -215,6 +215,22 @@ public struct LiveTimerCore: Codable, Equatable, Sendable {
         return fx
     }
 
+    /// Stops a running block backdated to when the user went away, stamping
+    /// the idle state just after `end` rather than `now` so any action taken
+    /// on another device while this Mac was asleep still wins under `precedes`.
+    public mutating func stopForAway(at requested: Date, now: Date) -> [LiveEffect] {
+        guard block != nil else { return [] }
+        let end = clamp(requested, now)
+        let floor = max(created?.at ?? .distantPast, updated?.at ?? .distantPast).addingTimeInterval(0.001)
+        let stampTime = max(min(end.addingTimeInterval(1), now), floor)
+        var fx = close(at: end)
+        let stamp = LiveStamp(at: stampTime, device: deviceID)
+        created = stamp
+        updated = stamp
+        fx.append(.publish(state(at: now)))
+        return fx
+    }
+
     public mutating func pause(now: Date) -> [LiveEffect] {
         guard var b = block, b.isRunning else { return [] }
         b.elapsedBeforePause = b.elapsed(at: now)

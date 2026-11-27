@@ -23,6 +23,10 @@ public enum OvernightSleep {
         /// The night it belongs to, so an undone night isn't redone.
         public var night: DateInterval
         public var minutes: Double { end.timeIntervalSince(start) / 60 }
+
+        public init(start: Date, end: Date, label: String?, running: Bool = false, night: DateInterval) {
+            self.start = start; self.end = end; self.label = label; self.running = running; self.night = night
+        }
     }
 
     public static let minNight: TimeInterval = 3 * 3600

@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import FocusCore
 
 /// A stretch when nobody was at this Mac.
 struct AwaySpan: Codable, Equatable, Identifiable {
@@ -23,10 +24,17 @@ final class PresenceMonitor: ObservableObject {
     @Published private(set) var presentSince = Date()
     @Published private(set) var isAway = false
 
-    /// Fired on return from an away stretch long enough to keep.
+    /// Fired on return from an away stretch long enough to keep (`>= minSpanSeconds`).
     var onReturn: ((AwaySpan) -> Void)?
+    /// Fired on every away poll, reason upgrade (e.g. idle → display/lock/sleep), and system wake.
+    var onAwayTick: ((Date, AwayReason, Date) -> Void)?
+    /// Fired on return from any away stretch ≥ 1 min, before `minSpanSeconds` filters `onReturn`.
+    var onAwayEnded: ((AwaySpan) -> Void)?
     private var returnListeners: [(AwaySpan) -> Void] = []
     private var awayListeners: [(String) -> Void] = []
+
+    var awaySince: Date? { awayStart }
+    var currentAwayReason: AwayReason? { awayStart == nil ? nil : AwayReason(rawValue: awayReason) }
 
     func addReturnListener(_ handler: @escaping (AwaySpan) -> Void) {
         returnListeners.append(handler)
@@ -38,7 +46,7 @@ final class PresenceMonitor: ObservableObject {
 
     /// Input idle this long counts as away (backdated to the last input).
     static let idleAwaySeconds: TimeInterval = 10 * 60
-    private static let minSpanSeconds: TimeInterval = 10 * 60
+    static let minSpanSeconds: TimeInterval = 10 * 60
     private static let keepDays = 365
 
     private var awayStart: Date?
@@ -68,16 +76,19 @@ final class PresenceMonitor: ObservableObject {
         let dist = DistributedNotificationCenter.default()
         observers = [
             ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
-                self?.displayAsleep = true; self?.markAway("display")
+                self?.displayAsleep = true; self?.markAway(.display)
             },
             ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
-                self?.displayAsleep = false
+                self?.displayAsleep = false; self?.check()
             },
             ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-                self?.markAway("sleep")
+                self?.markAway(.sleep)
+            },
+            ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.notifyAwayTick()
             },
             dist.addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
-                self?.screenLocked = true; self?.markAway("lock")
+                self?.screenLocked = true; self?.markAway(.lock)
             },
             dist.addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
                 self?.screenLocked = false; self?.check()
@@ -105,33 +116,55 @@ final class PresenceMonitor: ObservableObject {
 
     // MARK: - State
 
-    private func markAway(_ reason: String) {
-        guard awayStart == nil else { return }
-        // Away began at the last input, not when the screen locked or slept.
-        awayStart = Date().addingTimeInterval(-min(Self.idleSeconds, 6 * 3600))
-        awayReason = reason
-        isAway = true
-        for listener in awayListeners { listener(reason) }
+    private func markAway(_ incoming: AwayReason) {
+        if awayStart == nil {
+            // Away began at the last input, not when the screen locked or slept.
+            awayStart = Date().addingTimeInterval(-min(Self.idleSeconds, 6 * 3600))
+            awayReason = incoming.rawValue
+            isAway = true
+            for listener in awayListeners { listener(awayReason) }
+            notifyAwayTick()
+            return
+        }
+        let current = AwayReason(rawValue: awayReason) ?? .idle
+        let merged = AwayReason.merge(current, with: incoming)
+        guard merged != current else { return }
+        awayReason = merged.rawValue
+        for listener in awayListeners { listener(awayReason) }
+        notifyAwayTick()
+    }
+
+    private func notifyAwayTick(now: Date = Date()) {
+        guard let start = awayStart else { return }
+        onAwayTick?(start, AwayReason(rawValue: awayReason) ?? .idle, now)
     }
 
     private func check() {
         let idle = Self.idleSeconds
         if awayStart == nil {
-            if idle >= Self.idleAwaySeconds { markAway("idle") }
+            if idle >= Self.idleAwaySeconds { markAway(.idle) }
             return
         }
         // Back = fresh input on an unlocked, lit screen.
-        guard !screenLocked, !displayAsleep, idle < 15 else { return }
+        guard !screenLocked, !displayAsleep, idle < 15 else {
+            notifyAwayTick()
+            return
+        }
         markBack(at: Date().addingTimeInterval(-idle))
     }
 
     private func markBack(at date: Date) {
         guard let start = awayStart else { return }
+        let reason = awayReason
         awayStart = nil
         isAway = false
         presentSince = date
-        guard date.timeIntervalSince(start) >= Self.minSpanSeconds else { return }
-        let span = AwaySpan(start: start, end: date, reason: awayReason)
+        let duration = date.timeIntervalSince(start)
+        let span = AwaySpan(start: start, end: date, reason: reason)
+        if duration >= 60 {
+            onAwayEnded?(span)
+        }
+        guard duration >= Self.minSpanSeconds else { return }
         merge([span])
         onReturn?(span)
         for listener in returnListeners { listener(span) }

@@ -435,8 +435,8 @@ struct TimerView: View {
         let now = Date()
         if let recent = autopilot.recentSwitches.first(where: { !$0.undone && now.timeIntervalSince($0.at) < 180 }) {
             HStack(spacing: 8) {
-                Image(systemName: "sparkles").font(.system(size: 11)).foregroundStyle(categoryColor(recent.to))
-                Text("Auto-switched to \(recent.to)")
+                Image(systemName: "sparkles").font(.system(size: 11)).foregroundStyle(categoryColor(recent.accentCategory))
+                Text(recent.headline)
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color.secondaryText)
                     .lineLimit(1)

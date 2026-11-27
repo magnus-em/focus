@@ -183,13 +183,14 @@ struct SettingsView: View {
         }
 
         SettingsCard("Away & gaps") {
+            ToggleRow(label: "Stop focus when screen is off", isOn: $settings.autoStopAwayFocus)
             ToggleRow(label: "Ask when I come back", isOn: $settings.awayPrompts)
             if settings.awayPrompts {
                 IntRow(label: "After being away", value: $settings.awayPromptMinutes, range: 5...120, suffix: "min")
             }
             ToggleRow(label: "Nudge when nothing's running", isOn: $settings.idleNudge)
             ToggleRow(label: "Overnight blocks become Sleep", isOn: $settings.autoSleepOvernight)
-            Text("Away = screen locked, display off, Mac asleep, or no keyboard/mouse for 10 min. A card asks what that time was; nothing changes unless you pick something. Overnight blocks with 3h+ idle over 1–6 AM become Sleep, with Undo.")
+            Text("Focus blocks and prep stopwatches stop automatically (backdated, with Undo) after 5 min with the screen off, locked, or asleep — or 30 min idle. Life categories stay running; overnight blocks 3h+ over 1–6 AM become Sleep.")
                 .font(.system(size: 11))
                 .foregroundStyle(Color.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1282,7 +1283,7 @@ struct AutopilotSettingsView: View {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(autopilot.recentSwitches.prefix(6)) { sw in
                     HStack(spacing: 8) {
-                        Circle().fill(categoryColor(sw.to)).frame(width: 7, height: 7)
+                        Circle().fill(categoryColor(sw.accentCategory)).frame(width: 7, height: 7)
                         Text("\(sw.from ?? "Idle") → \(sw.to)")
                             .font(.system(size: 12, weight: .medium))
                         Text(sw.at.formatted(date: .omitted, time: .shortened))

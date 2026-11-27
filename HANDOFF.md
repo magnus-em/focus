@@ -2,7 +2,19 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-11-26 (Prep data audit + 12-problem Tier-1 sprint board + Company Final Mode hygiene across Hub/Popover/Dashboard/Strategist + 1-tap Debrief habits + follow-up/base separation).
+Last touched: 2026-11-26 (Screen-off & away focus auto-stop: focus blocks + prep stopwatches auto-stop backdated to away start after 5m screen-off/lock/sleep or 30m idle with Undo and remote-phone-wins stamping).
+
+## Screen-Off & Away Focus Auto-Stop — 11/26
+
+- Diagnosed from `presence.json`, `timeline/2026-11-25.jsonl`, and `sync.log` why Focus counted 2h+ of `LeetCode` (11/25 5:33–7:02 PM, 88.4m sleep), 4h 53m + 1h 20m of `Recruiting` (11/26 locked), and 14.4h on a `PrepStore` stopwatch (`51,967s` overnight):
+  1. `TimerManager` never stopped running focus blocks when the Mac display turned off, locked, or slept — it relied on a 15-min `AwayCoach` card on return that defaulted to doing nothing when ignored.
+  2. `PresenceMonitor.markAway` ignored `display`/`lock`/`sleep` once an `idle` stretch had started (leaving 11/25's 5h 41m absence tagged `"idle"`), didn't observe `didWakeNotification`, and dropped `<10m` spans before notifying `AwayCoach`.
+  3. `PrepStore`'s stopwatch never stopped on sleep/away.
+- **Fix** (`FocusCore/AwayAutoStop.swift`, `FocusCore/LiveTimerCore.swift`, `FocusCore/OvernightSleep.swift`, `Sources/PresenceMonitor.swift`, `Sources/TimerManager.swift`, `Sources/AwayPanel.swift`, `Sources/PrepStore.swift`, `Sources/ScreenWatcher.swift`, `Sources/AutopilotToast.swift`, `Sources/TimerView.swift`, `Sources/AppSettings.swift`, `Sources/SettingsView.swift`):
+  - Pure `AwayAutoStop` policy (`autoStopAwayFocus`, Settings → General → Away & gaps, default on): stops running focus blocks & active prep stopwatches backdated to `awayStart` after **5 min** screen-off/lock/sleep or **30 min** lit-screen idle, skipping life categories, blocks started remotely after leaving, and active ≥2m iPad/iPhone focus study.
+  - `LiveTimerCore.stopForAway(at:now:)` stamps the idle state at `awayStart + 1s` (`sentAt = now`), beating the old running block while letting any phone switch made during sleep still win under `LiveState.precedes`.
+  - Fixed `PresenceMonitor` reason upgrades (`AwayReason.merge`), wake checks, and short-span notifications; suppressed away overtime chimes in `TimerManager.tick()`; bypassed `ScreenCoach.afterStopQuiet` on `lastStopWasAutoAway`; surfaced Undo in both 90s return cards (defaulting to untracked) and `AutopilotToast`.
+- **Verified**: 427/427 `FocusCore` tests pass (10 new `AwayAutoStopTests`), clean macOS release build with zero warnings in touched files.
 
 ## Countdown-Aware Final Mode, 12-Problem Anduril Core & Today Activity Visibility — 11/25–11/26
 
