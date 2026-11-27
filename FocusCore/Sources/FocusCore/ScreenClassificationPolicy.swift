@@ -99,6 +99,13 @@ public enum ScreenClassificationPolicy {
             guard inTitle || inBody else { return nil }
             return Decision(category: nil, reason: "A page about an AI assistant is not an errand or Focus-project work", uncertain: true)
         },
+        // 11/27: "circular queue visual" and "ring buffer" searches for Design Circular Queue were Leisure
+        // and switched LeetCode → Leisure, then back 2 min later.
+        Rule(id: "coding-search-not-life", stage: .modelGuard) { i in
+            guard let c = i.category, ["Leisure", "Admin", "Social"].contains(c),
+                  isSearchResults(title: i.title), searchNamesCodingSubject(i.title) else { return nil }
+            return Decision(category: nil, reason: "Searching a coding subject is part of the work, not a break from it", uncertain: true)
+        },
         Rule(id: "model-video-not-admin", stage: .modelGuard) { i in
             (i.source == .model && i.category == "Admin" && isVideo(title: i.title))
                 ? Decision(category: "Leisure", reason: "A video is not an errand", uncertain: false) : nil
@@ -436,8 +443,11 @@ public enum ScreenClassificationPolicy {
     // 10/21: career questions in an ML paper chat ("what research would Meta Superintelligence Labs
     // find most employable", "ML research pay outlook") were AI and drew six cards; all kept Leisure.
     private static func showsCareerTalk(_ page: String) -> Bool {
+        // 11/26: a Claude research report on Summer 2027 internships was AI for 5 min (LeetCode → AI, then
+        // Admin) from the sidebar's "Metalearning" / "DeltaNet … CPSC 7770" chat names.
         let marks = ["employable", "hiring", "levels.fyi", "new-grad", "new grad", "salary", "salaries", "compensation",
-                     "job offer", "full-time offer", "recruiter", "pay outlook", "total comp", "interview loop"]
+                     "job offer", "full-time offer", "recruiter", "pay outlook", "total comp", "interview loop",
+                     "internship", "résumé", "resume", "referral", "final round", "warm intro"]
         return marks.filter(page.contains).count >= 2
     }
 
@@ -462,6 +472,14 @@ public enum ScreenClassificationPolicy {
         if ["Reading", "Journaling"].contains(category), isSearchResults(title: title) { return false }
         if category == "Reading", isVideo(title: title) { return false }
         return true
+    }
+
+    static func searchNamesCodingSubject(_ title: String) -> Bool {
+        let query = normalized(String(title.prefix(240)))
+        if showsProgrammingSubject(query) || showsCodingProblem(title: query, text: "") { return true }
+        return ["queue", "deque", "stack", "ring buffer", "circular buffer", "array", "heap", "hash table", "hashing",
+                "bst", "recursion", "big o", "bitmask", "bit manipulation", "matrix traversal"]
+            .contains { query.range(of: #"\b"# + NSRegularExpression.escapedPattern(for: $0), options: .regularExpression) != nil }
     }
 
     public static func isSearchResults(title: String) -> Bool {

@@ -749,4 +749,20 @@ final class SocialFeedPolicyTests: XCTestCase {
         XCTAssertEqual(distilled.first?.category, "Recruiting")
         XCTAssertEqual(distilled.first?.title, "Anduril situation outlook")
     }
+
+    func testNovember26CareerChatAndCodingSearches() {
+        let sidebar = "Pinned\nMetalearning\nRecents\nDeltaNet forgetting gates for CPSC 7770\nResearch project for 7770\nEtched bet and transformer hardware\n"
+        let report = ScreenClassificationPolicy.evaluate(
+            category: nil, app: "Claude", title: "Internship interview stra",
+            text: sidebar + "I'll start a deep research run on this now. It covers getting past the automated résumé screens. Your Summer 2027 internship plan: a referral is your biggest lever."
+        )
+        XCTAssertNotEqual(report.category, "AI")
+
+        for title in ["circular queue visual - Google Search", "ring buffer - Google Search 🔊"] {
+            let search = ScreenClassificationPolicy.evaluate(category: "Leisure", app: "Google Chrome", title: title, text: "Images Videos News")
+            XCTAssertNil(search.category, title)
+        }
+        let book = ScreenClassificationPolicy.evaluate(category: "Leisure", app: "Google Chrome", title: "lord of the flies - Google Search", text: "Images")
+        XCTAssertEqual(book.category, "Leisure")
+    }
 }
