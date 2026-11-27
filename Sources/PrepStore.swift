@@ -1679,18 +1679,72 @@ final class PrepStore: ObservableObject {
         resetDailySkipsIfNeeded()
         let now = Date()
         let todayDone = Set(reps.filter { !$0.unrated && Calendar.current.isDate($0.date, inSameDayAs: now) }.map(\.itemID))
-        dailyPlan = PrepPlanner.plan(
+        let openQueue = PrepManualQueue.open(state.manualQueue, reps: reps, catalogByID: byID)
+        if openQueue != state.manualQueue {
+            state.manualQueue = openQueue
+            saveState()
+        }
+        let suggested = PrepPlanner.plan(
             budgetMinutes: selectedBudget,
             config: state.config,
             catalog: catalog,
             reps: reps,
             weeklyTrackMinutes: weeklyTrackMinutes(now: now),
             todayDoneIDs: todayDone,
-            skippedIDs: skippedToday,
+            skippedIDs: skippedToday.union(openQueue.map(\.itemID)),
             swapOffsets: swapOffsets,
             activeTargetList: activeTargetList,
             now: now
         )
+        dailyPlan = PrepManualQueue.apply(openQueue, to: suggested, catalogByID: byID)
+    }
+
+    // MARK: - Your own queue order
+
+    func isInMyQueue(_ itemID: String) -> Bool {
+        state.manualQueue.contains { $0.itemID == itemID }
+    }
+
+    /// Adds to the end of the rows you've ordered (above the planner's suggestions), or to the top.
+    func addToQueue(_ itemID: String, atTop: Bool = false) {
+        guard byID[itemID] != nil else { return }
+        resetDailySkipsIfNeeded()
+        skippedToday.remove(itemID)
+        var queue = state.manualQueue.filter { $0.itemID != itemID }
+        let entry = PrepQueueEntry(itemID: itemID, addedAt: Date())
+        if atTop { queue.insert(entry, at: 0) } else { queue.append(entry) }
+        state.manualQueue = queue
+        queueChanged()
+    }
+
+    func moveInQueue(_ itemID: String, to index: Int) {
+        state.manualQueue = PrepManualQueue.move(itemID, to: index, displayed: dailyPlan.slots.map(\.item.id),
+                                                 queue: state.manualQueue, now: Date())
+        queueChanged()
+    }
+
+    func moveInQueue(_ itemID: String, by offset: Int) {
+        guard let i = dailyPlan.slots.firstIndex(where: { $0.item.id == itemID }) else { return }
+        moveInQueue(itemID, to: i + offset)
+    }
+
+    /// Takes it out of today's queue (yours or the planner's) until tomorrow.
+    func removeFromQueue(_ itemID: String) {
+        state.manualQueue.removeAll { $0.itemID == itemID }
+        saveState()
+        skipToday(itemID)
+    }
+
+    func resetQueueOrder() {
+        state.manualQueue.removeAll()
+        queueChanged()
+    }
+
+    private func queueChanged() {
+        saveState()
+        rebuildPlan()
+        StrategistStore.shared.refreshDeterministic(selectRecommendedBucket: false)
+        AgentHarnessBridge.shared.requestExport()
     }
 
     // MARK: - Honest Prep Time Accounting (keeps coursework separate from interview prep)

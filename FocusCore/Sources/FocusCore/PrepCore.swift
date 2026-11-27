@@ -697,8 +697,92 @@ public struct PrepPersistedState: Codable, Equatable, Sendable {
     public var customItems: [PrepItem] = []
     public var config: PrepConfig = PrepConfig()
     public var migratedLegacyAttempts: Bool = false
+    /// Problems the user put in today's queue or moved by hand, in their order. Each leaves once a rep is logged after it was added.
+    public var manualQueue: [PrepQueueEntry] = []
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case metaByID, pendingSync, dismissedSyncIDs, running, unloggedStopwatches, customItems, config, migratedLegacyAttempts, manualQueue
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        metaByID = try c.decodeIfPresent([String: PrepRepMeta].self, forKey: .metaByID) ?? [:]
+        pendingSync = try c.decodeIfPresent([PendingSyncRep].self, forKey: .pendingSync) ?? []
+        dismissedSyncIDs = try c.decodeIfPresent(Set<String>.self, forKey: .dismissedSyncIDs) ?? []
+        running = try c.decodeIfPresent(RunningPrepAttempt.self, forKey: .running)
+        unloggedStopwatches = try c.decodeIfPresent([CompletedStopwatch].self, forKey: .unloggedStopwatches) ?? []
+        customItems = try c.decodeIfPresent([PrepItem].self, forKey: .customItems) ?? []
+        config = try c.decodeIfPresent(PrepConfig.self, forKey: .config) ?? PrepConfig()
+        migratedLegacyAttempts = try c.decodeIfPresent(Bool.self, forKey: .migratedLegacyAttempts) ?? false
+        manualQueue = try c.decodeIfPresent([PrepQueueEntry].self, forKey: .manualQueue) ?? []
+    }
+}
+
+public struct PrepQueueEntry: Codable, Equatable, Sendable {
+    public var itemID: String
+    public var addedAt: Date
+
+    public init(itemID: String, addedAt: Date) {
+        self.itemID = itemID; self.addedAt = addedAt
+    }
+}
+
+/// The user's own order for today's queue, layered over the planner's suggestions.
+public enum PrepManualQueue {
+    /// Entries still open: the item exists and no rated rep was logged for it since it was added.
+    public static func open(_ queue: [PrepQueueEntry], reps: [PrepRep], catalogByID: [String: PrepItem]) -> [PrepQueueEntry] {
+        var lastRep: [String: Date] = [:]
+        for r in reps where !r.unrated {
+            lastRep[r.itemID] = max(lastRep[r.itemID] ?? .distantPast, r.date)
+        }
+        var seen = Set<String>()
+        return queue.filter { e in
+            guard catalogByID[e.itemID] != nil, seen.insert(e.itemID).inserted else { return false }
+            if let last = lastRep[e.itemID], last >= e.addedAt { return false }
+            return true
+        }
+    }
+
+    /// The user's entries first, in their order, then the planner's slots that still fit the budget.
+    public static func apply(_ queue: [PrepQueueEntry], to plan: PrepPlanner.Plan,
+                             catalogByID: [String: PrepItem]) -> PrepPlanner.Plan {
+        guard !queue.isEmpty else { return plan }
+        let plannerByID = Dictionary(plan.slots.map { ($0.item.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var slots: [PrepPlanner.Slot] = queue.compactMap { e in
+            guard let item = catalogByID[e.itemID] else { return nil }
+            let suggested = plannerByID[e.itemID]
+            return PrepPlanner.Slot(id: "mine-\(e.itemID)", kind: .yourPick, item: item,
+                                    estimatedMinutes: suggested?.estimatedMinutes ?? item.targetMinutes,
+                                    reason: suggested?.reason ?? "Added by you", candidateCount: 1)
+        }
+        let pinned = Set(queue.map(\.itemID))
+        var total = slots.reduce(0) { $0 + $1.estimatedMinutes }
+        for slot in plan.slots where !pinned.contains(slot.item.id) {
+            guard total + slot.estimatedMinutes <= plan.budgetMinutes + 10 else { continue }
+            slots.append(slot)
+            total += slot.estimatedMinutes
+        }
+        return PrepPlanner.Plan(budgetMinutes: plan.budgetMinutes, slots: slots, summary: plan.summary, trackOrder: plan.trackOrder)
+    }
+
+    /// Moves `itemID` to `index` in the displayed order and pins every row from the top down to the
+    /// lower of its old and new positions, so the rows the user ordered stay where they put them.
+    public static func move(_ itemID: String, to index: Int, displayed: [String],
+                            queue: [PrepQueueEntry], now: Date) -> [PrepQueueEntry] {
+        var order = displayed
+        if !order.contains(itemID) { order.insert(itemID, at: 0) }
+        guard let from = order.firstIndex(of: itemID) else { return queue }
+        order.remove(at: from)
+        let to = max(0, min(index, order.count))
+        order.insert(itemID, at: to)
+        let pinnedCount = max(queue.filter { order.contains($0.itemID) }.count, max(from, to) + 1)
+        let added = Dictionary(queue.map { ($0.itemID, $0.addedAt) }, uniquingKeysWith: { a, _ in a })
+        let kept = order.prefix(pinnedCount).map { PrepQueueEntry(itemID: $0, addedAt: added[$0] ?? now) }
+        let keptIDs = Set(kept.map(\.itemID))
+        return kept + queue.filter { !keptIDs.contains($0.itemID) && !order.contains($0.itemID) }
+    }
 }
 
 // MARK: - Spaced Repetition Scheduler
@@ -881,6 +965,7 @@ public enum PrepScheduler {
 
 public enum PrepPlanner {
     public enum SlotKind: String, Equatable, Sendable {
+        case yourPick      = "Your pick"
         case companyTarget = "Company final"
         case coldRedo      = "Cold redo"
         case primary       = "Core timed"

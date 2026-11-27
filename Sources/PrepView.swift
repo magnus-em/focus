@@ -201,6 +201,8 @@ struct PrepHubView: View {
     @State private var selectedItemID: String? = nil
 
     @State private var logTarget: PrepItem? = nil
+    @State private var queueAddQuery = ""
+    @State private var queueDropTarget: String? = nil
     @State private var logSuggestedMinutes: Int? = nil
     @State private var logSyncTarget: PendingSyncRep? = nil
     @State private var editingRep: PrepRep? = nil
@@ -1052,23 +1054,104 @@ struct PrepHubView: View {
                             : plan.summary
                     )
                     Spacer()
-                }
-                if plan.slots.isEmpty {
-                    Text("You've cleared every slot in today's plan. Pick any problem in Bank for extra reps.")
-                        .font(.system(size: 13)).foregroundStyle(Color.secondaryText)
-                } else {
-                    ForEach(plan.slots) { slot in
-                        planSlotRow(slot)
+                    if !store.state.manualQueue.isEmpty {
+                        Button("Reset order") { store.resetQueueOrder() }
+                            .buttonStyle(.plainHit)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.secondaryText)
+                            .help("Go back to Focus's suggested order")
                     }
                 }
+                if plan.slots.isEmpty {
+                    Text("You've cleared every slot in today's plan. Add a problem below or pick one in Bank.")
+                        .font(.system(size: 13)).foregroundStyle(Color.secondaryText)
+                } else {
+                    ForEach(Array(plan.slots.enumerated()), id: \.element.id) { index, slot in
+                        planSlotRow(slot, index: index, count: plan.slots.count)
+                            .overlay(alignment: .top) {
+                                if queueDropTarget == slot.item.id {
+                                    Capsule().fill(Color.accentColor).frame(height: 3).offset(y: -7)
+                                }
+                            }
+                            .draggable(slot.item.id)
+                            .dropDestination(for: String.self) { ids, _ in
+                                guard let id = ids.first, id != slot.item.id else { return false }
+                                store.moveInQueue(id, to: index)
+                                return true
+                            } isTargeted: { on in
+                                if on { queueDropTarget = slot.item.id }
+                                else if queueDropTarget == slot.item.id { queueDropTarget = nil }
+                            }
+                    }
+                }
+                queueAddField
             }
         )
     }
 
-    private func planSlotRow(_ slot: PrepPlanner.Slot) -> some View {
+    private var queueAddMatches: [PrepItem] {
+        let q = queueAddQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return [] }
+        let queued = Set(store.dailyPlan.slots.map(\.item.id))
+        let hits = store.catalog.filter { item in
+            !queued.contains(item.id)
+                && (item.title.lowercased().contains(q) || item.lcNumber.map(String.init) == q || item.lcSlug?.contains(q) == true)
+        }
+        return Array(hits.sorted { a, b in
+            let pa = a.title.lowercased().hasPrefix(q), pb = b.title.lowercased().hasPrefix(q)
+            if pa != pb { return pa }
+            return a.title.count < b.title.count
+        }.prefix(6))
+    }
+
+    private var queueAddField: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.secondaryText)
+                TextField("Add a problem to the queue (name or LeetCode #)", text: $queueAddQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .onSubmit {
+                        if let first = queueAddMatches.first { addToQueue(first) }
+                    }
+            }
+            .padding(.horizontal, 12).frame(height: 34)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.035)))
+
+            ForEach(queueAddMatches) { item in
+                Button { addToQueue(item) } label: {
+                    HStack(spacing: 8) {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .fill(item.track.color).frame(width: 3, height: 16)
+                        Text(item.displayTitle).font(.system(size: 13)).lineLimit(1)
+                        prepPill(item.difficulty.rawValue, color: item.difficulty.color)
+                        Spacer()
+                        Text("Add").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.accentColor)
+                    }
+                    .padding(.horizontal, 12).frame(height: 30)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plainHit)
+            }
+        }
+    }
+
+    private func addToQueue(_ item: PrepItem) {
+        store.addToQueue(item.id)
+        queueAddQuery = ""
+    }
+
+    private func planSlotRow(_ slot: PrepPlanner.Slot, index: Int, count: Int) -> some View {
         let item = slot.item
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 12) {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.secondaryText.opacity(0.7))
+                    .frame(width: 12)
+                    .help("Drag to reorder")
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
                     .fill(item.track.color)
                     .frame(width: 4, height: 46)
@@ -1077,7 +1160,7 @@ struct PrepHubView: View {
                     HStack(spacing: 6) {
                         Text(slot.kind.rawValue)
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(slot.kind == .companyTarget ? item.track.color : (slot.kind == .coldRedo ? Color.orange : Color.secondaryText))
+                            .foregroundStyle(slot.kind == .companyTarget ? item.track.color : (slot.kind == .coldRedo ? Color.orange : (slot.kind == .yourPick ? Color.accentColor : Color.secondaryText)))
                         prepPill(item.track.rawValue, color: item.track.color)
                         prepPill(item.difficulty.rawValue, color: item.difficulty.color)
                         Text("\(slot.estimatedMinutes)m")
@@ -1187,6 +1270,15 @@ struct PrepHubView: View {
             if let lcURL = item.leetCodeURL { Button("Open on LeetCode") { openExternal(lcURL) } }
             if let ncURL = item.neetCodeURL { Button("Open on NeetCode") { openExternal(ncURL) } }
             Button("Log rep…") { logTarget = item }
+            Divider()
+            if index > 0 {
+                Button("Move to top") { store.moveInQueue(item.id, to: 0) }
+                Button("Move up") { store.moveInQueue(item.id, by: -1) }
+            }
+            if index < count - 1 {
+                Button("Move down") { store.moveInQueue(item.id, by: 1) }
+            }
+            Button("Remove from today's queue") { store.removeFromQueue(item.id) }
         }
     }
 
@@ -1460,6 +1552,9 @@ struct PrepHubView: View {
                                 Button("Open \(item.externalLinkLabel)") { openExternal(item.url) }
                             }
                             Button("Log rep…") { logTarget = item }
+                            Divider()
+                            Button("Add to today's queue") { store.addToQueue(item.id) }
+                            Button("Do next (top of queue)") { store.addToQueue(item.id, atTop: true) }
                             if item.isCustom {
                                 Divider()
                                 Button("Delete custom item", role: .destructive) { store.deleteCustomItem(id: item.id) }
