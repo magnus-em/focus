@@ -819,16 +819,22 @@ final class PrepStore: ObservableObject {
         return nil
     }
 
+    /// Cancels the running attempt: nothing logged, no debrief, and it doesn't come back as
+    /// "on screen today" (user 11/27: "just cancel simply and easily").
     func discardStopwatch() {
+        let itemID = state.running?.itemID
         state.running = nil
         updateTicker()
         saveState()
+        if let itemID { dismissDetectedToday(itemID) }
     }
 
     func dismissUnlogged(_ id: UUID) {
+        let itemID = state.unloggedStopwatches.first(where: { $0.id == id })?.itemID
         state.unloggedStopwatches.removeAll { $0.id == id }
         if pendingDebrief?.id == id { pendingDebrief = nil }
         saveState()
+        if let itemID { dismissDetectedToday(itemID) }
     }
 
     private func switchFocusTimerIfNeeded(to category: String) {

@@ -536,6 +536,18 @@ struct PrepHubView: View {
 
                     if let running = store.state.running {
                         Button {
+                            store.discardStopwatch()
+                        } label: {
+                            Label("Cancel", systemImage: "xmark")
+                                .font(.system(size: 14, weight: .medium))
+                                .padding(.horizontal, 14)
+                                .frame(height: 40)
+                                .foregroundStyle(Color.secondaryText)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
+                        }
+                        .buttonStyle(.plainHit)
+                        .help("Cancel \(running.title ?? "this attempt"). Nothing is logged.")
+                        Button {
                             _ = store.stopStopwatch(openDebrief: true)
                         } label: {
                             Label("Stop & debrief", systemImage: "stop.fill")
@@ -715,13 +727,14 @@ struct PrepHubView: View {
                     Button {
                         store.discardStopwatch()
                     } label: {
-                        Text("Drop")
+                        Label("Cancel", systemImage: "xmark")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(Color.secondaryText)
                             .padding(.horizontal, 12).frame(height: 34)
                             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
                     }
                     .buttonStyle(.plainHit)
+                    .help("Cancel this attempt. Nothing is logged.")
                     Button {
                         _ = store.stopStopwatch(openDebrief: true)
                     } label: {
@@ -1529,6 +1542,17 @@ struct PrepHubView: View {
                                     .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.red))
                             }
                             .buttonStyle(.plainHit)
+                            Button {
+                                store.discardStopwatch()
+                            } label: {
+                                Label("Cancel", systemImage: "xmark")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .padding(.horizontal, 12).frame(height: 36)
+                                    .foregroundStyle(Color.secondaryText)
+                                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.06)))
+                            }
+                            .buttonStyle(.plainHit)
+                            .help("Cancel this attempt. Nothing is logged.")
                         } else {
                             Button {
                                 startAndOpen(item)
@@ -2710,6 +2734,13 @@ struct PrepDebriefSheet: View {
             HStack {
                 Button(stopwatch != nil ? "Later" : "Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                if let sw = stopwatch {
+                    Button("Discard") {
+                        store.dismissUnlogged(sw.id)
+                        dismiss()
+                    }
+                    .help("Throw this attempt away. Nothing is logged and it won't ask again.")
+                }
                 if let item = activeItem {
                     Button {
                         let fm = failureMode?.rawValue ?? "complexity & edge cases"
@@ -3643,8 +3674,8 @@ struct PrepPopoverCard: View {
                             .foregroundStyle(Color.secondaryText).iconTarget(28)
                     }
                     .buttonStyle(.plainHit)
-                    .help("Drop this attempt")
-                    .accessibilityLabel("Drop attempt")
+                    .help("Cancel this attempt. Nothing is logged.")
+                    .accessibilityLabel("Cancel attempt")
 
                     Button {
                         _ = store.stopStopwatch(openDebrief: true)
