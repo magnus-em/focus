@@ -603,7 +603,8 @@ final class PrepStore: ObservableObject {
                 followUpID: meta?.followUpID,
                 followUpPrompt: meta?.followUpPrompt,
                 redoAt: meta?.redoAt,
-                redoFocus: meta?.redoFocus
+                redoFocus: meta?.redoFocus,
+                noRedo: meta?.noRedo ?? false
             ))
             solved.insert(itemID)
         }
@@ -1182,7 +1183,7 @@ final class PrepStore: ObservableObject {
                 mode: PrepRepMode = .timed, approaches: [String] = [],
                 takeaway: String? = nil,
                 followUpID: String? = nil, followUpPrompt: String? = nil,
-                redo: PrepRedoSoon? = nil, redoFocus: String? = nil) -> Bool {
+                redo: PrepRedoSoon? = nil, redoFocus: String? = nil, noRedo: Bool = false) -> Bool {
         let effectiveAI = aiAssisted ?? ((aiWindowSeconds ?? 0) >= 10)
         let effectiveUsedHelp = usedHelp || ((hintLevel ?? 0) > 0) || effectiveAI
         let entryID = UUID()
@@ -1228,7 +1229,8 @@ final class PrepStore: ObservableObject {
             followUpID: followUpID,
             followUpPrompt: followUpPrompt,
             redoAt: redo.map { $0.date(after: max(date, Date().addingTimeInterval(-600))) },
-            redoFocus: Self.cleanRedoFocus(redoFocus, approaches: cleanApproaches, requested: redo != nil)
+            redoFocus: Self.cleanRedoFocus(redoFocus, approaches: cleanApproaches, requested: redo != nil),
+            noRedo: noRedo && redo == nil ? true : nil
         )
         if let stopwatchID {
             state.unloggedStopwatches.removeAll { $0.id == stopwatchID }
@@ -1254,7 +1256,7 @@ final class PrepStore: ObservableObject {
                    aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil,
                    mode: PrepRepMode = .timed, approaches: [String] = [],
                    takeaway: String? = nil,
-                   redoAt: Date? = nil, redoFocus: String? = nil) -> Bool {
+                   redoAt: Date? = nil, redoFocus: String? = nil, noRedo: Bool = false) -> Bool {
         guard let existing = problemStore.problems.first(where: { $0.id == id }) else { return false }
         let effectiveAI = aiAssisted ?? ((aiWindowSeconds ?? 0) >= 10)
         let effectiveUsedHelp = usedHelp || ((hintLevel ?? 0) > 0) || effectiveAI
@@ -1300,7 +1302,8 @@ final class PrepStore: ObservableObject {
             followUpID: prevMeta?.followUpID,
             followUpPrompt: prevMeta?.followUpPrompt,
             redoAt: redoAt,
-            redoFocus: Self.cleanRedoFocus(redoFocus, approaches: cleanApproaches, requested: redoAt != nil)
+            redoFocus: Self.cleanRedoFocus(redoFocus, approaches: cleanApproaches, requested: redoAt != nil),
+            noRedo: noRedo && redoAt == nil ? true : nil
         )
         saveState()
         recomputeReps(from: problemStore.problems)
@@ -1321,8 +1324,20 @@ final class PrepStore: ObservableObject {
         let key = repID.uuidString
         guard var meta = state.metaByID[key] ?? reps.first(where: { $0.id == repID }).map({ PrepRepMeta(itemID: $0.itemID) }) else { return }
         meta.redoAt = choice.map { $0.date(after: now) }
+        if choice != nil { meta.noRedo = nil }
         let approaches = meta.approaches ?? reps.first(where: { $0.id == repID })?.approaches ?? []
         meta.redoFocus = Self.cleanRedoFocus(meta.redoFocus, approaches: approaches, requested: choice != nil)
+        state.metaByID[key] = meta
+        saveState()
+        recomputeReps(from: problemStore.problems)
+    }
+
+    /// "No redo": the item stays out of the queue until another rep is logged.
+    func setNoRedo(repID: UUID, _ on: Bool) {
+        let key = repID.uuidString
+        guard var meta = state.metaByID[key] ?? reps.first(where: { $0.id == repID }).map({ PrepRepMeta(itemID: $0.itemID) }) else { return }
+        meta.noRedo = on ? true : nil
+        if on { meta.redoAt = nil; meta.redoFocus = nil }
         state.metaByID[key] = meta
         saveState()
         recomputeReps(from: problemStore.problems)

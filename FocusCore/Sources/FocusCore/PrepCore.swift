@@ -387,6 +387,8 @@ public struct PrepRep: Identifiable, Equatable, Sendable {
     public var redoAt: Date?
     /// What to focus on in that redo (defaults to the approach they just spent time on).
     public var redoFocus: String?
+    /// "No redo": too easy to bother re-doing, so nothing is scheduled until another rep is logged.
+    public var noRedo: Bool
 
     public init(id: UUID = UUID(), itemID: String, title: String, track: ProblemDomain, topic: String,
                 difficulty: ProblemDifficulty, date: Date, rating: Confidence, seconds: Double?,
@@ -398,7 +400,7 @@ public struct PrepRep: Identifiable, Equatable, Sendable {
                 aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil,
                 mode: PrepRepMode = .timed, approaches: [String] = [], takeaway: String? = nil,
                 followUpID: String? = nil, followUpPrompt: String? = nil,
-                redoAt: Date? = nil, redoFocus: String? = nil) {
+                redoAt: Date? = nil, redoFocus: String? = nil, noRedo: Bool = false) {
         self.id = id
         self.itemID = itemID
         self.title = title
@@ -428,6 +430,7 @@ public struct PrepRep: Identifiable, Equatable, Sendable {
         self.followUpPrompt = followUpPrompt
         self.redoAt = redoAt
         self.redoFocus = redoFocus
+        self.noRedo = noRedo
     }
 
     public var isFollowUp: Bool { followUpID != nil }
@@ -462,6 +465,7 @@ public struct PrepRepMeta: Codable, Equatable, Sendable {
     public var followUpPrompt: String?
     public var redoAt: Date?
     public var redoFocus: String?
+    public var noRedo: Bool?
 
     public init(itemID: String, seconds: Double? = nil, targetMinutes: Int? = nil,
                 failureMode: PrepFailureMode? = nil, unrated: Bool = false,
@@ -471,7 +475,7 @@ public struct PrepRepMeta: Codable, Equatable, Sendable {
                 aiAssisted: Bool? = nil, aiWindowSeconds: Double? = nil,
                 mode: PrepRepMode? = nil, approaches: [String]? = nil, takeaway: String? = nil,
                 followUpID: String? = nil, followUpPrompt: String? = nil,
-                redoAt: Date? = nil, redoFocus: String? = nil) {
+                redoAt: Date? = nil, redoFocus: String? = nil, noRedo: Bool? = nil) {
         self.itemID = itemID
         self.seconds = seconds
         self.targetMinutes = targetMinutes
@@ -492,6 +496,7 @@ public struct PrepRepMeta: Codable, Equatable, Sendable {
         self.followUpPrompt = followUpPrompt
         self.redoAt = redoAt
         self.redoFocus = redoFocus
+        self.noRedo = noRedo
     }
 }
 
@@ -813,6 +818,8 @@ public enum PrepScheduler {
         /// Open "do it again soon" request: no rep has been logged for the item since it was made.
         public var requestedRedoAt: Date? = nil
         public var requestedRedoFocus: String? = nil
+        /// The latest rep said "no redo": never due until another rep is logged.
+        public var noRedo: Bool = false
         public var hasDistinctDayCleanRedo: Bool { distinctCleanDays >= 2 }
 
         public func isRequestedRedoReady(at now: Date) -> Bool {
@@ -825,6 +832,7 @@ public enum PrepScheduler {
 
         public func isDue(at now: Date, calendar: Calendar = .current) -> Bool {
             if isRequestedRedoReady(at: now) { return true }
+            if noRedo { return false }
             return calendar.startOfDay(for: now) >= calendar.startOfDay(for: nextDue)
         }
 
@@ -867,6 +875,9 @@ public enum PrepScheduler {
            !allRated.contains(where: { $0.date > requester.date }) {
             state.requestedRedoAt = requester.redoAt
             state.requestedRedoFocus = requester.redoFocus
+        }
+        if let last = allRated.last, last.noRedo, last.redoAt == nil {
+            state.noRedo = true
         }
         return state
     }

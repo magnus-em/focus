@@ -250,6 +250,20 @@ final class PrepRedoSoonTests: XCTestCase {
         XCTAssertEqual(queue.map(\.itemID), ["lc:course-schedule"])
     }
 
+    func testNoRedoKeepsItemOutOfTheQueueUntilLoggedAgain() {
+        var easy = rep(at(26, 14))
+        easy.noRedo = true
+        let state = PrepScheduler.reviewState(for: [easy], calendar: cal)!
+        XCTAssertTrue(state.noRedo)
+        XCTAssertFalse(state.isDue(at: at(26, 14).addingTimeInterval(200 * 86400), calendar: cal))
+        XCTAssertTrue(PrepScheduler.dueQueue(reps: [easy], catalogByID: [:], now: at(26, 14).addingTimeInterval(200 * 86400), calendar: cal).isEmpty)
+
+        let again = rep(at(27, 14))
+        let resumed = PrepScheduler.reviewState(for: [easy, again], calendar: cal)!
+        XCTAssertFalse(resumed.noRedo)
+        XCTAssertTrue(resumed.isDue(at: at(27, 14).addingTimeInterval(60 * 86400), calendar: cal))
+    }
+
     func testAnyLaterRepAnswersTheRequest() {
         let explore = rep(at(26, 14), mode: .explore, redo: .inAnHour)
         let redo = rep(at(26, 15, 30))

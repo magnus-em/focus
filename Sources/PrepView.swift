@@ -1334,6 +1334,12 @@ struct PrepHubView: View {
             Divider()
             Button("Don't bring it back early") { store.setRedo(repID: rep.id, choice: nil) }
         }
+        Divider()
+        if rep.noRedo {
+            Button("Schedule redos again") { store.setNoRedo(repID: rep.id, false) }
+        } else {
+            Button("No redo (too easy)") { store.setNoRedo(repID: rep.id, true) }
+        }
     }
 
     private func moreDueRedosCard(items: [PrepScheduler.ReviewState], title: String) -> some View {
@@ -2377,6 +2383,7 @@ struct PrepDebriefSheet: View {
     @State private var notes = ""
     @State private var redoChoice: PrepRedoSoon? = nil
     @State private var keptRedoAt: Date? = nil
+    @State private var noRedo = false
     @State private var redoFocus = ""
 
     @State private var touched: Set<ManualField> = []
@@ -2419,6 +2426,7 @@ struct PrepDebriefSheet: View {
             _takeaway = State(initialValue: rep.takeaway ?? "")
             _notes = State(initialValue: rep.notes)
             _keptRedoAt = State(initialValue: rep.redoAt)
+            _noRedo = State(initialValue: rep.noRedo && rep.redoAt == nil)
             _redoFocus = State(initialValue: rep.redoFocus ?? "")
         } else {
             _rating = State(initialValue: previewRating)
@@ -2890,6 +2898,9 @@ struct PrepDebriefSheet: View {
     }
 
     private func schedulePreviewText(nextDays: Int) -> String {
+        if noRedo && redoTarget == nil {
+            return "No redo scheduled · it stays out of your queue unless you log it again"
+        }
         let spaced = nextDays == 1 ? "tomorrow" : "in \(nextDays) days"
         if let at = redoTarget {
             let when = Calendar.current.isDateInToday(at)
@@ -2921,9 +2932,14 @@ struct PrepDebriefSheet: View {
                 ForEach(PrepRedoSoon.allCases) { choice in
                     redoChip(choice.rawValue, selected: redoChoice == choice) {
                         redoChoice = redoChoice == choice ? nil : choice
-                        if redoChoice != nil { keptRedoAt = nil }
+                        if redoChoice != nil { keptRedoAt = nil; noRedo = false }
                         touched.insert(.redo)
                     }
+                }
+                redoChip("No redo", selected: noRedo) {
+                    noRedo.toggle()
+                    if noRedo { redoChoice = nil; keptRedoAt = nil }
+                    touched.insert(.redo)
                 }
                 Spacer(minLength: 0)
             }
@@ -3194,6 +3210,7 @@ struct PrepDebriefSheet: View {
         }
         if !touched.contains(.redo), let r = p.redo, redoChoice != r {
             redoChoice = r
+            noRedo = false
             keptRedoAt = nil
             count += 1
         }
@@ -3269,7 +3286,8 @@ struct PrepDebriefSheet: View {
                 approaches: finalApproaches,
                 takeaway: takeaway.isEmpty ? nil : takeaway,
                 redoAt: redoTarget,
-                redoFocus: redoFocus
+                redoFocus: redoFocus,
+                noRedo: noRedo
             )
         } else {
             ok = store.logRep(
@@ -3295,7 +3313,8 @@ struct PrepDebriefSheet: View {
                 followUpID: stopwatch?.followUpID,
                 followUpPrompt: stopwatch?.followUpPrompt,
                 redo: redoChoice,
-                redoFocus: redoFocus
+                redoFocus: redoFocus,
+                noRedo: noRedo
             )
         }
         if ok {
