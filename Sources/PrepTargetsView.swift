@@ -13,6 +13,7 @@ struct CompanyFinalBanner: View {
     var onLogItem: ((PrepItem, Int?) -> Void)? = nil
     @State private var showChecklist = false
     @State private var showSprintGrid = true
+    @State private var openSprintTile: String?
 
     private var progress: PrepTargetProgress {
         store.targetProgress(for: list)
@@ -186,50 +187,9 @@ struct CompanyFinalBanner: View {
             ? list.track.color.opacity(0.12)
             : (status.stage == .ready || status.stage == .secondDay ? Color.good.opacity(0.08) : Color.primary.opacity(0.04))
 
-        return Menu {
-            if let item {
-                Button {
-                    if let startAndOpen { startAndOpen(item) } else { store.start(item: item) }
-                } label: {
-                    Label("Start timed base (\(item.targetMinutes)m)", systemImage: "play.fill")
-                }
-                if let nextFU = target.nextFollowUp {
-                    Button {
-                        store.startFollowUp(item: item, followUp: nextFU, targetMinutes: 20)
-                        if item.supportsVSCode { store.openInVSCode(for: item, fresh: false, followUp: nextFU) }
-                    } label: {
-                        Label("Start 20m follow-up", systemImage: "arrow.turn.down.right")
-                    }
-                }
-                Divider()
-                if item.supportsVSCode {
-                    Button {
-                        store.openInVSCode(for: item, fresh: false)
-                    } label: {
-                        Label("Open in VS Code", systemImage: "chevron.left.forwardslash.chevron.right")
-                    }
-                }
-                if let urlStr = item.leetCodeURL, let url = URL(string: urlStr) {
-                    Button {
-                        NSWorkspace.shared.open(url)
-                    } label: {
-                        Label("Open on LeetCode", systemImage: "arrow.up.right.square")
-                    }
-                }
-                if let onLogItem {
-                    Button {
-                        onLogItem(item, detected?.activeMinutes)
-                    } label: {
-                        Label("Log rep…", systemImage: "square.and.pencil")
-                    }
-                }
-            }
-            Divider()
-            Button {
-                openTargetsTab()
-            } label: {
-                Label("Inspect follow-ups in Targets", systemImage: "list.bullet.rectangle")
-            }
+        let actions = sprintActions(target: target, item: item, detected: detected)
+        return Button {
+            openSprintTile = target.itemID
         } label: {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
@@ -270,10 +230,76 @@ struct CompanyFinalBanner: View {
             .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(isRunning ? list.track.color.opacity(0.45) : Color.primary.opacity(0.05), lineWidth: isRunning ? 1 : 0.5))
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
         .buttonStyle(.plainHit)
         .help("\(target.title) — \(status.detail)")
+        .contextMenu { actions }
+        .popover(isPresented: Binding(
+            get: { openSprintTile == target.itemID },
+            set: { if !$0, openSprintTile == target.itemID { openSprintTile = nil } }
+        ), arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(target.title)
+                    .font(.system(size: 13, weight: .semibold))
+                Text(status.detail)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 6)
+                actions
+                    .labelStyle(.titleAndIcon)
+                    .buttonStyle(SprintActionStyle())
+            }
+            .padding(12)
+            .frame(width: 280, alignment: .leading)
+            .environment(\.dismissSprintTile, { openSprintTile = nil })
+        }
+    }
+
+    @ViewBuilder
+    private func sprintActions(target: PrepTargetItem, item: PrepItem?, detected: PrepScreenActivity.DetectedProblem?) -> some View {
+            if let item {
+            Button {
+                if let startAndOpen { startAndOpen(item) } else { store.start(item: item) }
+            } label: {
+                Label("Start timed base (\(item.targetMinutes)m)", systemImage: "play.fill")
+            }
+            if let nextFU = target.nextFollowUp {
+                Button {
+                    store.startFollowUp(item: item, followUp: nextFU, targetMinutes: 20)
+                    if item.supportsVSCode { store.openInVSCode(for: item, fresh: false, followUp: nextFU) }
+                } label: {
+                    Label("Start 20m follow-up", systemImage: "arrow.turn.down.right")
+                }
+            }
+            Divider().padding(.vertical, 3)
+            if item.supportsVSCode {
+                Button {
+                    store.openInVSCode(for: item, fresh: false)
+                } label: {
+                    Label("Open in VS Code", systemImage: "chevron.left.forwardslash.chevron.right")
+                }
+            }
+            if let urlStr = item.leetCodeURL, let url = URL(string: urlStr) {
+                Button {
+                    NSWorkspace.shared.open(url)
+                } label: {
+                    Label("Open on LeetCode", systemImage: "arrow.up.right.square")
+                }
+            }
+            if let onLogItem {
+                Button {
+                    onLogItem(item, detected?.activeMinutes)
+                } label: {
+                    Label("Log rep…", systemImage: "square.and.pencil")
+                }
+            }
+        }
+        Divider().padding(.vertical, 3)
+        Button {
+            openTargetsTab()
+        } label: {
+            Label("Inspect follow-ups in Targets", systemImage: "list.bullet.rectangle")
+        }
     }
 
     private func stageColor(_ s: PrepTargetItemStatus) -> Color {
@@ -972,5 +998,45 @@ struct PrepHabitsCard: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
+    }
+}
+
+private struct DismissSprintTileKey: EnvironmentKey {
+    static let defaultValue: () -> Void = {}
+}
+
+extension EnvironmentValues {
+    var dismissSprintTile: () -> Void {
+        get { self[DismissSprintTileKey.self] }
+        set { self[DismissSprintTileKey.self] = newValue }
+    }
+}
+
+/// Menu-like rows in the sprint tile popover; closes the popover after the action runs.
+private struct SprintActionStyle: ButtonStyle {
+    @Environment(\.dismissSprintTile) private var dismiss
+
+    func makeBody(configuration: Configuration) -> some View {
+        SprintActionRow(configuration: configuration, dismiss: dismiss)
+    }
+
+    private struct SprintActionRow: View {
+        let configuration: ButtonStyleConfiguration
+        let dismiss: () -> Void
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 12.5))
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .padding(.horizontal, 8)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(configuration.isPressed ? 0.12 : (hovering ? 0.06 : 0))))
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+                .onChange(of: configuration.isPressed) { _, pressed in
+                    if !pressed { DispatchQueue.main.async { dismiss() } }
+                }
+        }
     }
 }
