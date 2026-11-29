@@ -1499,7 +1499,7 @@ final class ScreenWatcher: ObservableObject {
         // 11/10: an alumni transfer panel on Zoom became 88 min of Recruiting from Grok
         // after the on-device rules had rightly left the call blank.
         guard !ScreenClassificationPolicy.showsNoTask(app: row.app, title: row.title),
-              ScreenClassificationPolicy.cloudLabelFits(category: category, app: row.app, title: row.title) else { return }
+              ScreenClassificationPolicy.cloudLabelFits(category: category, app: row.app, title: row.title, text: row.text ?? "") else { return }
         let key = "\(row.bundle)|\(row.title)"
         cloudLabels[key] = (category, Date())
         cloudLabels = cloudLabels.filter { Date().timeIntervalSince($0.value.at) < 1800 }
@@ -1546,7 +1546,7 @@ final class ScreenWatcher: ObservableObject {
         if result.0 == nil || labelUncertain, !ScreenClassificationPolicy.showsNoTask(app: app, title: title),
            let cloud = cloudLabels["\(bundle)|\(title)"],
            Date().timeIntervalSince(cloud.at) < 1800, candidates.contains(cloud.category),
-           ScreenClassificationPolicy.cloudLabelFits(category: cloud.category, app: app, title: title) {
+           ScreenClassificationPolicy.cloudLabelFits(category: cloud.category, app: app, title: title, text: text) {
             labelSource = "cloud reading of this window"
             labelReason = "Grok's reading of this window"
             labelUncertain = false
@@ -1603,7 +1603,7 @@ final class ScreenWatcher: ObservableObject {
         guard let judgment = SessionContinuity.parseVisionJudgment(reply.json),
               judgment.confidence != "low",
               let cat = judgment.category, candidates.contains(cat),
-              ScreenClassificationPolicy.cloudLabelFits(category: cat, app: app, title: title) else { return }
+              ScreenClassificationPolicy.cloudLabelFits(category: cat, app: app, title: title, text: ocr) else { return }
 
         let key = "\(bundle)|\(title)"
         cloudLabels[key] = (cat, Date())

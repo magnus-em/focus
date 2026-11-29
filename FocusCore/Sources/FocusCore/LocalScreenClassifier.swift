@@ -116,11 +116,15 @@ public struct LocalScreenClassifier: Sendable {
         var categoryScore: [String: Double] = [:]
         var categoryVotes: [String: Int] = [:]
         var bestTitleByCat: [String: String] = [:]
+        var bestWeightByCat: [String: Double] = [:]
         for item in top {
             let score = item.sim * item.sim * max(0.2, item.ex.weight)
             categoryScore[item.ex.category, default: 0] += score
             categoryVotes[item.ex.category, default: 0] += 1
-            if bestTitleByCat[item.ex.category] == nil { bestTitleByCat[item.ex.category] = item.ex.title }
+            if bestTitleByCat[item.ex.category] == nil {
+                bestTitleByCat[item.ex.category] = item.ex.title
+                bestWeightByCat[item.ex.category] = item.ex.weight
+            }
         }
         let ranked = categoryScore.sorted { $0.value > $1.value }
         guard let first = ranked.first else { return nil }
@@ -132,7 +136,10 @@ public struct LocalScreenClassifier: Sendable {
         let topSim = top.first(where: { $0.ex.category == first.key })?.sim ?? 0
 
         // Require either a strong multi-vote consensus or a high single-neighbor match with shared subject words.
-        let strongSingle = topSim >= 0.60 && margin >= minMargin && LearnedTitlePolicy.sharesWord(title, bestTitleByCat[first.key] ?? "")
+        // 11/27: one of Grok's readings (teacher weight 0.65) of a Claude mock-interview chat as Admin
+        // was "1 verified window" on its own and switched LeetCode → Admin; a lone match must be yours.
+        let strongSingle = topSim >= 0.60 && margin >= minMargin && (bestWeightByCat[first.key] ?? 0) >= 1
+            && LearnedTitlePolicy.sharesWord(title, bestTitleByCat[first.key] ?? "")
         guard (votes >= 2 && margin >= minMargin) || strongSingle else { return nil }
 
         // Deterministic safety invariants always have final veto.

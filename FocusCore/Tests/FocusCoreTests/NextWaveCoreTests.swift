@@ -57,6 +57,16 @@ final class NextWaveCoreTests: XCTestCase {
         let guarded = poisoned.predict(app: "Cursor", title: "ScreenWatcher.swift — focus", text: "improve focus app")
         XCTAssertEqual(guarded?.category, "Admin")
 
+        // A lone match must be one of your answers, not one of Grok's readings.
+        let teacherOnly = LocalScreenClassifier(examples: [
+            LocalScreenClassifier.Example(app: "Claude", title: "Weakest tower/sensor coverage", category: "Admin", weight: 0.65, at: now),
+        ])
+        XCTAssertNil(teacherOnly.predict(app: "Claude", title: "Weakest tower/sensor coverage", text: "binary search"))
+        let yours = LocalScreenClassifier(examples: [
+            LocalScreenClassifier.Example(app: "Claude", title: "Weakest tower/sensor coverage", category: "LeetCode", weight: 2.2, at: now),
+        ])
+        XCTAssertEqual(yours.predict(app: "Claude", title: "Weakest tower/sensor coverage", text: "binary search")?.category, "LeetCode")
+
         let report = ScreenClassificationReplay.evaluate(cases: [
             .init(app: "Preview", title: "cpsc4585_hmc_homework.pdf", text: "hamiltonian monte carlo", modelProposal: "Math", truth: "HW"),
             .init(app: "Cursor", title: "ScreenWatcher.swift — focus", text: "focus app", modelProposal: "SWE", truth: "Admin"),

@@ -552,6 +552,28 @@ final class SocialFeedPolicyTests: XCTestCase {
             "focus / attention span tips\nTake breaks every 25 minutes"))
     }
 
+    func testNovember27MockInterviewIsNotAdmin() {
+        let mock = "Exit Antigravity\nA Antigravity\nfocus / Fixing Inaccurate Work Timer\nLet's run this live, zero-Al, Anduril style.\n"
+            + "Problem: Border Towers & Single Point of Failure\n• crossings: list[int] — positions of ports of entry\n"
+            + "Part 1: Implement min_radius(crossings, towers) -> int — return the minimum radius 1 needed so every crossing is covered"
+        XCTAssertFalse(ScreenClassificationPolicy.isFocusProjectWork(title: "", text: mock))
+        XCTAssertNil(ScreenClassificationPolicy.evaluate(category: "Admin", app: "Gemini", title: "", text: mock).category)
+        XCTAssertNil(ScreenClassificationPolicy.evaluate(category: "Admin", app: "Claude", title: "Weakest tower/sensor coverage",
+            text: "he wanted me to return which tower was the weakest\nfrom bisect import bisect_left\ndef weakest_tower(ports, towers, r):\nreturn best_i, best\n"
+                + "Example 1: ports = [1, 2, 3]", source: .learned).category)
+        XCTAssertFalse(ScreenClassificationPolicy.cloudLabelFits(category: "Admin", app: "Claude", title: "Weakest tower/sensor coverage",
+            text: "Part 1: return the minimum radius"))
+        XCTAssertTrue(ScreenClassificationPolicy.isFocusProjectWork(title: "", text:
+            "Exit Antigravity\nA Antigravity\nfocus / Fixing Inaccurate Work Timer\nPrep stopwatches & quick resume (PrepStore.swift)\nLeetCode Tracker"))
+    }
+
+    func testNovember28CodingSearchShowsInterviewProblem() {
+        XCTAssertTrue(ScreenClassificationPolicy.showsInterviewProblem(app: "Google Chrome", title: "default dict in python - Google Search",
+            text: "i wanna either see if theres a parent in my union find or if not then set it to the current grid location"))
+        XCTAssertFalse(ScreenClassificationPolicy.showsInterviewProblem(app: "Google Chrome", title: "Python docs",
+            text: "union find"))
+    }
+
     func testArticleAboutAnAssistantIsNotAdmin() {
         XCTAssertNil(ScreenClassificationPolicy.evaluate(category: "Admin", app: "Google Chrome",
             title: "Dreaming: Better memory for a more helpful ChatGPT | OpenAI", text: "Memory in ChatGPT").category)

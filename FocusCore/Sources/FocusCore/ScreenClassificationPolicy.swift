@@ -106,6 +106,13 @@ public enum ScreenClassificationPolicy {
                   isSearchResults(title: i.title), searchNamesCodingSubject(i.title) else { return nil }
             return Decision(category: nil, reason: "Searching a coding subject is part of the work, not a break from it", uncertain: true)
         },
+        // 11/27: an Anduril mock interview ("Return the minimum radius…") in a Claude chat and in an
+        // Antigravity chat of the focus workspace was Admin (Grok, then a kNN match on Grok's reading)
+        // and switched LeetCode → Admin.
+        Rule(id: "admin-not-problem-statement", stage: .modelGuard) { i in
+            (i.category == "Admin" && showsProblemStatement(i.text))
+                ? Decision(category: nil, reason: "A coding problem statement is interview practice, not an errand", uncertain: true) : nil
+        },
         Rule(id: "model-video-not-admin", stage: .modelGuard) { i in
             (i.source == .model && i.category == "Admin" && isVideo(title: i.title))
                 ? Decision(category: "Leisure", reason: "A video is not an errand", uncertain: false) : nil
@@ -274,6 +281,8 @@ public enum ScreenClassificationPolicy {
         // 11/25: Antigravity heads each conversation with its workspace ("focus / Quant And ML Career
         // Roadmap"); without a Focus identifier on screen the model read those chats as Recruiting mid-LeetCode.
         let lines = body.components(separatedBy: "\n")
+        // 11/27: a mock interview run inside a focus-workspace chat carried the header too.
+        if showsProblemStatement(text) { return false }
         if body.contains("antigravity"),
            lines.contains(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("focus / ") }) { return true }
         // 11/23: an agent window building Focus ("SessionContinuity.swift", "AwayPanel.swift",
@@ -468,9 +477,10 @@ public enum ScreenClassificationPolicy {
     }
 
     /// Grok fills only blank or unsure labels; it doesn't get to call a search page reading or journaling.
-    public static func cloudLabelFits(category: String, app: String, title: String) -> Bool {
+    public static func cloudLabelFits(category: String, app: String, title: String, text: String = "") -> Bool {
         if ["Reading", "Journaling"].contains(category), isSearchResults(title: title) { return false }
         if category == "Reading", isVideo(title: title) { return false }
+        if category == "Admin", showsProblemStatement(text) { return false }
         return true
     }
 
@@ -514,12 +524,19 @@ public enum ScreenClassificationPolicy {
     /// A coding-interview problem in an editor or assistant chat: the usual algorithm marks,
     /// or a problem statement ("Return the smallest r such that…", "Return an order…").
     public static func showsInterviewProblem(app: String, title: String, text: String) -> Bool {
-        guard isCodeEditor(app: app) || isAssistantApp(app) else { return false }
-        if showsCodingProblem(title: title, text: text) { return true }
-        let content = normalized(String(text.prefix(2400)))
+        // 11/28: a Google AI Mode search on defaultdict for a union-find parent map switched LeetCode → SWE.
+        guard isCodeEditor(app: app) || isAssistantApp(app) || isSearchResults(title: title) else { return false }
+        if showsCodingProblem(title: title, text: text) || showsProblemStatement(text) { return true }
+        return normalized(String(text.prefix(2400))).range(of: #"\b(?:bisect|heappush|heappop|deque)\b"#, options: .regularExpression) != nil
+    }
+
+    /// The statement of a coding problem ("Return the minimum radius…", `list[int]`, Example 1:), stricter than
+    /// `showsCodingProblem`, whose marks (leetcode, graph, complexity) also fill chats about building Focus's prep tools.
+    public static func showsProblemStatement(_ text: String) -> Bool {
+        let content = normalized(String(text.prefix(4000)))
+        if ["list[int]", "class solution", "example 1:", "constraints:"].contains(where: content.contains) { return true }
         return content.range(of: #"\breturn (?:the|an?) (?:smallest|largest|minimum|maximum|min|max|number|length|size|count|shortest|longest|order|index|indices|sum|cheapest|fewest|most|least)\b"#,
                              options: .regularExpression) != nil
-            || content.range(of: #"\b(?:bisect|heappush|heappop|deque)\b"#, options: .regularExpression) != nil
     }
 
     private static func showsCodingProblem(title: String, text: String) -> Bool {
