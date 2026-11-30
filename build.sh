@@ -126,15 +126,17 @@ fi
 # MUR9TJXP6S (Magnus Melbourne / Yale account) — that's the team the
 # iCloud container is associated with. The gmail-account cert sits in
 # team 6PCPURKU8T which can't use the container.
+# The embedded profile is a development profile: a Developer ID signature
+# doesn't match it and launchd refuses to spawn the app (11/30, POSIX 163).
 SIGN_IDENTITY="${FOCUS_SIGN_IDENTITY:-}"
-if [ -z "$SIGN_IDENTITY" ]; then
-    SIGN_IDENTITY=$(security find-identity -v -p codesigning | grep "Developer ID Application" | head -1 | sed -E 's/.*"(.*)"/\1/')
-fi
 if [ -z "$SIGN_IDENTITY" ]; then
     SIGN_IDENTITY=$(security find-identity -v -p codesigning | grep "Apple Development: Magnus Melbourne" | head -1 | sed -E 's/.*"(.*)"/\1/')
 fi
 if [ -z "$SIGN_IDENTITY" ]; then
     SIGN_IDENTITY=$(security find-identity -v -p codesigning | grep "Apple Development" | head -1 | sed -E 's/.*"(.*)"/\1/')
+fi
+if [ -z "$SIGN_IDENTITY" ]; then
+    SIGN_IDENTITY=$(security find-identity -v -p codesigning | grep "Developer ID Application" | head -1 | sed -E 's/.*"(.*)"/\1/')
 fi
 
 # Strip xattrs that iCloud Drive adds to files under ~/Documents — they
