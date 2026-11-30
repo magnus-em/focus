@@ -70,7 +70,11 @@ public struct SessionContinuity: Sendable {
               !ScreenClassificationPolicy.isFocusProjectWork(title: title, text: text),
               !ScreenClassificationPolicy.isShopping(title: title, text: text),
               !ScreenClassificationPolicy.isMailThread(app: app, title: title),
-              !ScreenClassificationPolicy.isNewspaper(title: title) else { return nil }
+              !ScreenClassificationPolicy.isNewspaper(title: title),
+              !ScreenClassificationPolicy.isEmptyAssistantScreen(app: app, title: title, text: text) else { return nil }
+        // 11/29: a Recruiting thread carried over "medium, should, work" to a ChatGPT chat about what to build
+        // next, and to Reddit's settings and an upvote-buying dashboard while the user marketed their own app.
+        if cur.category == "Recruiting", !ScreenClassificationPolicy.supportsRecruiting(title: title, text: text) { return nil }
 
         let age = now.timeIntervalSince(cur.updatedAt)
         let appNorm = app.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -125,6 +129,13 @@ public struct SessionContinuity: Sendable {
         "about", "into", "chrome", "google", "safari", "window", "untitled", "page", "file", "edit",
         "view", "help", "search", "open", "close", "save", "copy", "paste", "return", "true", "false",
         "none", "null", "void", "const", "class", "function", "import", "using", "public", "private",
+        "should", "would", "could", "after", "before", "also", "already", "more", "other", "some", "there",
+        "their", "they", "them", "then", "than", "been", "were", "will", "just", "like", "only", "over", "very",
+        "much", "many", "most", "here", "which", "while", "these", "those", "each", "every", "need", "want",
+        "make", "made", "work", "next", "days", "hours", "time", "medium", "fast", "account", "people", "free",
+        "information", "always", "bookmark", "comment", "comments", "live", "allow", "access", "https", "http",
+        "chatgpt", "claude", "gemini", "settings", "profile", "share", "anything", "today", "really", "know",
+        "think", "still", "even", "back", "first", "last", "good", "well", "best", "into", "does", "doing",
     ]
 
     public static func extractTerms(title: String, text: String) -> Set<String> {

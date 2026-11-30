@@ -242,7 +242,7 @@ public enum ScreenClassificationPolicy {
         evaluateWithTrace(category: category, app: app, title: title, text: text, source: source).decision
     }
 
-    private static func isEmptyAssistantScreen(app: String, title: String, text: String) -> Bool {
+    public static func isEmptyAssistantScreen(app: String, title: String, text: String) -> Bool {
         let app = normalized(app)
         let title = normalized(title).components(separatedBy: " (").first ?? ""
         let assistant = ["chatgpt", "claude", "codex", "gemini", "antigravity"].contains { app.contains($0) }
@@ -374,11 +374,24 @@ public enum ScreenClassificationPolicy {
 
     public static func supportsRecruiting(title: String, text: String) -> Bool {
         if showsJobApplication(title: title, text: text) { return true }
+        // 11/29: a ChatGPT chat on getting users for the user's own interview app ("Recruiting Discord",
+        // "recruiting season" as channels) was Recruiting for 69 min across two auto-switches.
+        if showsProductGrowth(title: title, text: text) { return false }
         let page = normalized(String(title.prefix(240))) + " " + normalized(String(text.prefix(2400)))
         let marks = ["linkedin", "handshake", "glassdoor", "levels.fyi", "recruit", "internship", "job posting", "job offer",
                      "offer letter", "hiring", "careers", "resume", "cover letter", "application status", "apply now",
                      "applied to", "networking", "coffee chat", "superday", "onsite interview", "phone screen"]
         return marks.contains(where: page.contains) || containsWordBeginning("jobs", in: page)
+    }
+
+    /// Growing a product (users, distribution, launch, pricing), not looking for a job.
+    public static func showsProductGrowth(title: String, text: String) -> Bool {
+        let page = normalized(String(title.prefix(240))) + "\n" + normalized(String(text.prefix(2400)))
+        let marks = ["get users", "user acquisition", "acquiring users", "acquisition channel", "early adopters", "distribution",
+                     "product hunt", "go-to-market", "marketing", "conversion", "retention", "word of mouth", "growth",
+                     "launch", "competitor", "positioning", "pricing", "paying customers", "signups", "sign-ups", "seo",
+                     "google ads", "upvotes", "landing page", "waitlist", "referral source", "users fast"]
+        return marks.filter(page.contains).count >= 3
     }
 
     public static func isJournalApp(app: String, bundle: String = "") -> Bool {

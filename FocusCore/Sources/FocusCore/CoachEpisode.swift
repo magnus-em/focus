@@ -176,9 +176,14 @@ public enum CoachEpisode {
         }
         return (asked, prompts)
     }
+    /// 11/29: a notarytool `--password "xxxx-xxxx-xxxx-xxxx"` command in a terminal and Stripe's
+    /// `sk_test_…` secret key reached the prompt log's page text.
     public static func containsSecret(_ text: String) -> Bool {
         text.range(of: #"(?i)\b(xai-|sk-ant-|sk-)[a-z0-9_-]{12,}|\bAKIA[A-Z0-9]{16}\b|\b(password|api[_ -]?key|access[_ -]?token)\s*[:=]\s*[\"']?[a-z0-9_/-]{12,}"#,
-                   options: .regularExpression) != nil || showsPaymentCard(text)
+                   options: .regularExpression) != nil
+            || text.range(of: #"\b(sk|rk)_(test|live)_[A-Za-z0-9]{6,}|--password[ =]+[\"']?\S{6,}|\b[a-z]{4}-[a-z]{4}-[a-z]{4}-[a-z]{4}\b"#,
+                          options: .regularExpression) != nil
+            || showsPaymentCard(text)
     }
 
     /// 11/17: claude.ai's Add payment method form (card number, expiry, security code) went to Grok

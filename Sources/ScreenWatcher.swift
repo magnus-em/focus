@@ -1499,6 +1499,7 @@ final class ScreenWatcher: ObservableObject {
         // 11/10: an alumni transfer panel on Zoom became 88 min of Recruiting from Grok
         // after the on-device rules had rightly left the call blank.
         guard !ScreenClassificationPolicy.showsNoTask(app: row.app, title: row.title),
+              !ScreenClassificationPolicy.isEmptyAssistantScreen(app: row.app, title: row.title, text: row.text ?? ""),
               ScreenClassificationPolicy.cloudLabelFits(category: category, app: row.app, title: row.title, text: row.text ?? "") else { return }
         let key = "\(row.bundle)|\(row.title)"
         cloudLabels[key] = (category, Date())
@@ -1544,6 +1545,7 @@ final class ScreenWatcher: ObservableObject {
         let result = await classifyOnDevice(app: app, bundle: bundle, title: title, text: text, url: url)
         let candidates = candidateCategories()
         if result.0 == nil || labelUncertain, !ScreenClassificationPolicy.showsNoTask(app: app, title: title),
+           !ScreenClassificationPolicy.isEmptyAssistantScreen(app: app, title: title, text: text),
            let cloud = cloudLabels["\(bundle)|\(title)"],
            Date().timeIntervalSince(cloud.at) < 1800, candidates.contains(cloud.category),
            ScreenClassificationPolicy.cloudLabelFits(category: cloud.category, app: app, title: title, text: text) {

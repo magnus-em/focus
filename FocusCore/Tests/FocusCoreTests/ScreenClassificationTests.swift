@@ -787,4 +787,29 @@ final class SocialFeedPolicyTests: XCTestCase {
         let book = ScreenClassificationPolicy.evaluate(category: "Leisure", app: "Google Chrome", title: "lord of the flies - Google Search", text: "Images")
         XCTAssertEqual(book.category, "Leisure")
     }
+
+    func testNovember29ProductGrowthChatIsNotRecruiting() {
+        let growth = "Get Users Fast\nStartup early adopters\nSubmit Lowkey to suitable free software directories.\nContact CS clubs and recruiting community administrators.\nReddit post 12 users\nProduct Hunt 8 users\nRecruiting Discord 43 users\nConversion: What persuades them to install?\nRetention: Why do they come back?"
+        XCTAssertFalse(ScreenClassificationPolicy.supportsRecruiting(title: "Get Users Fast", text: growth))
+        XCTAssertNil(ScreenClassificationPolicy.evaluate(category: "Recruiting", app: "ChatGPT", title: "Get Users Fast", text: growth).category)
+        let apply = "Optiver FutureFocus: Quants 2027. Apply now. Upload your resume and cover letter. Internship eligibility."
+        XCTAssertTrue(ScreenClassificationPolicy.supportsRecruiting(title: "FutureFocus: Quants (Trading & Research) 2027", text: apply))
+
+        XCTAssertTrue(ScreenClassificationPolicy.isEmptyAssistantScreen(app: "ChatGPT", title: "ChatGPT", text: "Chat\nWork\nWhere should we begin?\n+ find me\nMedium"))
+
+        var thread = SessionContinuity()
+        let now = Date()
+        thread.observeConfirmed(category: "Recruiting", course: nil, title: "Applying To FutureFocus Quants",
+                                text: "internship application medium should work next focus already recruiter", at: now)
+        XCTAssertNil(thread.infer(app: "ChatGPT", title: "Choose Next Work",
+                                  text: "what should we work on next. I'd do an Anduril behavioral mock next, Focus already lets you reorder the queue. Medium",
+                                  runningCategory: "Recruiting", at: now.addingTimeInterval(30)))
+    }
+
+    func testNovember29SecretsInTerminalAndStripe() {
+        XCTAssertTrue(CoachEpisode.containsSecret(#"xcrun notarytool store-credentials "x" --password "abcd-efgh-ijkl-mnop""#))
+        XCTAssertTrue(CoachEpisode.containsSecret("Your sandbox API keys\nsk_test_51AbCdEfGhIjK"))
+        XCTAssertFalse(CoachEpisode.containsSecret("A well-known proof of the master theorem"))
+    }
 }
+
