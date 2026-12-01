@@ -53,10 +53,14 @@ public struct PrepTargetItem: Codable, Equatable, Identifiable, Sendable {
     public var notes: String
     public var alreadyAsked: Bool
     public var followUps: [PrepFollowUp]
+    /// How often reports say this company asks it ("Very likely", "Likely", "Reported", "Seen"), shown on the sprint board.
+    public var likelihood: String?
 
     public init(itemID: String, rank: Int, tier: Int = 1, title: String,
                 seedStatus: SeedStatus = .notDone, notes: String = "",
-                alreadyAsked: Bool = false, followUps: [PrepFollowUp] = []) {
+                alreadyAsked: Bool = false, followUps: [PrepFollowUp] = [],
+                likelihood: String? = nil) {
+        self.likelihood = likelihood
         self.itemID = itemID
         self.rank = rank
         self.tier = tier

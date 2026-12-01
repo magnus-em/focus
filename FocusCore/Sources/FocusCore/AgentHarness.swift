@@ -336,10 +336,12 @@ public enum AgentHarness {
                 public var notes: String?
                 public var alreadyAsked: Bool?
                 public var followUps: [FollowUpPatch]?
+                public var likelihood: String?
 
                 public init(itemID: String, title: String? = nil, tier: Int? = nil, rank: Int? = nil,
                             seedStatus: String? = nil, notes: String? = nil, alreadyAsked: Bool? = nil,
-                            followUps: [FollowUpPatch]? = nil) {
+                            followUps: [FollowUpPatch]? = nil, likelihood: String? = nil) {
+                    self.likelihood = likelihood
                     self.itemID = itemID; self.title = title; self.tier = tier; self.rank = rank
                     self.seedStatus = seedStatus; self.notes = notes; self.alreadyAsked = alreadyAsked
                     self.followUps = followUps

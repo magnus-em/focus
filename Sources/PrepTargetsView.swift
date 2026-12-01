@@ -141,7 +141,7 @@ struct CompanyFinalBanner: View {
             if !activeTier1.isEmpty {
                 Divider().opacity(0.4)
                 HStack {
-                    Text("Tier-1 sprint board (\(activeTier1.count) core problems · click any to start, follow up, or log)")
+                    Text("Top \(activeTier1.count) by how often \(list.company.components(separatedBy: " (").first ?? list.company) asks them · click any to start, follow up, or log")
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(Color.secondaryText)
                     Spacer()
@@ -154,7 +154,7 @@ struct CompanyFinalBanner: View {
                 }
 
                 if showSprintGrid {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 215), spacing: 8)], spacing: 8) {
                         ForEach(activeTier1) { target in
                             let st = statuses[target.itemID] ?? store.itemStatus(for: target)
                             sprintTile(target: target, status: st)
@@ -201,6 +201,9 @@ struct CompanyFinalBanner: View {
                         .foregroundStyle(Color.primary)
                         .lineLimit(1)
                     Spacer(minLength: 2)
+                    if let likelihood = target.likelihood {
+                        likelihoodChip(likelihood)
+                    }
                     if status.loggedToday {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 10.5))
@@ -300,6 +303,17 @@ struct CompanyFinalBanner: View {
         } label: {
             Label("Inspect follow-ups in Targets", systemImage: "list.bullet.rectangle")
         }
+    }
+
+    private func likelihoodChip(_ text: String) -> some View {
+        let strong = text.lowercased().hasPrefix("very")
+        let medium = strong || text.lowercased().hasPrefix("likely") || text.lowercased().hasPrefix("reported")
+        return Text(text)
+            .font(.system(size: 9.5, weight: .semibold))
+            .foregroundStyle(strong ? Color.white : (medium ? list.track.color : Color.secondaryText))
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .background(Capsule().fill(strong ? list.track.color : (medium ? list.track.color.opacity(0.14) : Color.primary.opacity(0.06))))
+            .fixedSize()
     }
 
     private func stageColor(_ s: PrepTargetItemStatus) -> Color {
@@ -590,6 +604,13 @@ struct PrepTargetsTabView: View {
                             .foregroundStyle(statusInfo.color)
                             .padding(.horizontal, 7).padding(.vertical, 2)
                             .background(Capsule().fill(statusInfo.color.opacity(0.14)))
+                        if let likelihood = target.likelihood {
+                            Text(likelihood)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(Color.secondaryText)
+                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                        }
                         if itemStatus.followUpsTotal > 0 {
                             let allFU = itemStatus.followUpsCoded >= itemStatus.followUpsTotal
                             Text(allFU ? "FU ✓" : "\(itemStatus.followUpsCoded)/\(itemStatus.followUpsTotal) FU")

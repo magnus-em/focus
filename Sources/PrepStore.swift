@@ -353,6 +353,7 @@ final class PrepStore: ObservableObject {
                     if let rank = patch.rank { targetLists[li].items[ii].rank = rank }
                     if let notes = patch.notes { targetLists[li].items[ii].notes = notes }
                     if let asked = patch.alreadyAsked { targetLists[li].items[ii].alreadyAsked = asked }
+                    if let l = patch.likelihood { targetLists[li].items[ii].likelihood = l.isEmpty ? nil : l }
                     if let rawStatus = patch.seedStatus, let st = PrepTargetItem.SeedStatus(rawValue: rawStatus) {
                         targetLists[li].items[ii].seedStatus = st
                     }
@@ -384,7 +385,8 @@ final class PrepStore: ObservableObject {
                     }
                     targetLists[li].items.append(PrepTargetItem(
                         itemID: patch.itemID, rank: nextRank, tier: patch.tier ?? 1, title: itemTitle,
-                        seedStatus: st, notes: patch.notes ?? "", alreadyAsked: patch.alreadyAsked ?? false, followUps: fus
+                        seedStatus: st, notes: patch.notes ?? "", alreadyAsked: patch.alreadyAsked ?? false, followUps: fus,
+                        likelihood: patch.likelihood
                     ))
                 }
             }
