@@ -306,7 +306,7 @@ struct CompanyFinalBanner: View {
     }
 
     private func likelihoodChip(_ text: String) -> some View {
-        let strong = text.lowercased().hasPrefix("very")
+        let strong = text.lowercased().hasPrefix("very") || text.lowercased().hasPrefix("recent")
         let medium = strong || text.lowercased().hasPrefix("likely") || text.lowercased().hasPrefix("reported")
         return Text(text)
             .font(.system(size: 9.5, weight: .semibold))
