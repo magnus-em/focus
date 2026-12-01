@@ -152,6 +152,7 @@ fileprivate final class CalendarLayoutCache {
 /// it. Review steps through the stretches where the log and the screen or the
 /// calendar disagree; a light day says why next to its numbers.
 struct DayCalendarPage: View {
+    @ObservedObject private var presence = PresenceMonitor.shared
     @ObservedObject var model: DayStoryModel
     let day: Date
     let focusMinutes: Double
@@ -1064,6 +1065,13 @@ struct DayCalendarPage: View {
                 }
                 Text("\(clock(t.start)) – \(t.running ? "now" : clock(t.end)) · \(durationText(minutes: t.end.timeIntervalSince(t.start) / 60))")
                     .font(.system(size: 12)).monospacedDigit().foregroundStyle(Color.secondaryText)
+            }
+            ForEach(presence.activityNotes.filter { $0.end > t.start && $0.start < t.end }) { note in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Away · \(clock(note.start))–\(clock(note.end))")
+                        .font(.caption).foregroundStyle(Color.secondaryText)
+                    Text(verbatim: note.text).font(.callout).textSelection(.enabled)
+                }
             }
             if !overlaps.isEmpty {
                 Label("This overlaps " + overlaps.map { "\($0.label) \(clock($0.start))–\($0.running ? "now" : clock($0.end))" }

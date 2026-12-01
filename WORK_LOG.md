@@ -1,5 +1,9 @@
 # Focus implementation work log
 
+## Away descriptions — 2026-11-30 (Codex)
+
+Added sentence entry to all three historical return prompts, category inference on the Mac, a manual fallback, and timestamped notes in Day calendar block details. All 439 core tests passed. A standalone prompt-model check exercised empty submission, model-unavailable fallback and the existing suggestion shortcut. Live Apple Intelligence classification and installed UI verification remain pending.
+
 ## Insights, goals and second-by-second capture — 2026-11-09/10 (Claude)
 
 - User: make the four-week screen report a Dashboard feature, rerun by a strong model on demand; track as much as possible, as accurately as possible; categories should switch on their own; emphasis should follow editable goals (recruiting first); "I'm good at hard technical work, failing at directing effort to stuff I don't want to do (hw, recruiting)".

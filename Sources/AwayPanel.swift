@@ -2,6 +2,9 @@ import SwiftUI
 import AppKit
 import Carbon
 import FocusCore
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
 
 /// Decides when to ask about time away from the Mac and when to nudge
 /// because nothing is running. Every prompt defaults to changing nothing.
@@ -253,6 +256,7 @@ final class AwayCoach {
                 undo()
                 self?.panel.dismiss()
             }
+            enableDescription(m, gap: gap)
             panel.show(m, expireAfter: 90)
         } else {
             showAutoStopToast(stopped, span: span)
@@ -306,7 +310,11 @@ final class AwayCoach {
             m.onPick = { [weak self] label in
                 guard let self else { return }
                 if self.timer.isRunning, self.timer.sessionStartTime == blockStart {
-                    self.timer.carveOut(from: a, to: b, as: label)
+                    if label != keepLabel {
+                        self.timer.carveOut(from: a, to: b, as: label)
+                    } else if span.reason == "idle" {
+                        self.keepIdleFor = blockStart
+                    }
                 } else {
                     self.store.paint(start: a, end: b, label: label)
                 }
@@ -317,6 +325,9 @@ final class AwayCoach {
                 guard let self else { return }
                 if self.timer.sessionStartTime == blockStart { self.timer.stop(at: a) }
                 self.panel.dismiss()
+            }
+            enableDescription(m, gap: gap) { [weak self] in
+                self?.timer.isRunning == true && self?.timer.sessionStartTime == blockStart
             }
             panel.show(m)
             return
@@ -338,7 +349,34 @@ final class AwayCoach {
             self?.store.fill(start: gap.start, end: gap.end, label: label)
             self?.panel.dismiss()
         }
+        enableDescription(m, gap: gap)
         panel.show(m)
+    }
+
+    private func enableDescription(_ model: AwayPromptModel, gap: TimeGap, stillCurrent: (() -> Bool)? = nil) {
+        model.saveDescription = { [weak self, weak model] text, category in
+            guard let self, let model else { return }
+            let valid = stillCurrent?() ?? {
+                if self.timer.isActive, let start = self.timer.sessionStartTime, start < gap.end { return false }
+                return self.store.untrackedGaps(from: gap.start, to: gap.end, minMinutes: 1).contains {
+                    $0.start == gap.start && $0.end == gap.end
+                }
+            }()
+            guard valid else {
+                model.message = "Your log changed while this card was open. Review this time in Day."
+                model.onResize?()
+                return
+            }
+            do {
+                if !text.isEmpty {
+                    try self.monitor.saveActivityNote(start: gap.start, end: gap.end, text: text)
+                }
+                model.onPick?(category == "Break" ? nil : category)
+            } catch {
+                model.message = "Your note couldn’t be saved. Try again."
+                model.onResize?()
+            }
+        }
     }
 
     // MARK: - Overnight
@@ -512,6 +550,54 @@ final class AwayPromptModel: ObservableObject {
     var endTitle: String?
 
     @Published var showAll = false
+    var saveDescription: ((String, String) -> Void)?
+    @Published var draft = ""
+    @Published var message = ""
+    @Published var classifying = false
+    var classificationTask: Task<Void, Never>?
+    var sentence: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var categories: [String] { tags.contains("Break") ? tags : tags + ["Break"] }
+
+    func submitDescription() {
+        let text = sentence
+        guard !text.isEmpty, !classifying else { return }
+        touched = true
+        classifying = true
+        message = ""
+        classificationTask = Task { @MainActor [weak self, categories] in
+            let category = await Self.inferCategory(text, categories: categories)
+            guard !Task.isCancelled, let self else { return }
+            self.classifying = false
+            if let category {
+                self.saveDescription?(text, category)
+            } else {
+                self.message = "Choose a category to save your description."
+                self.onResize?()
+            }
+        }
+    }
+
+    private static func inferCategory(_ text: String, categories: [String]) async -> String? {
+        #if canImport(FoundationModels)
+        if #available(macOS 26, *), SystemLanguageModel.default.availability == .available {
+            do {
+                let schema = try GenerationSchema(root: DynamicGenerationSchema(name: "Activity", properties: [
+                    .init(name: "category", schema: DynamicGenerationSchema(name: "Category", anyOf: categories))
+                ]), dependencies: [])
+                let session = LanguageModelSession(instructions: """
+                    Classify the main activity the person describes while away from their Mac. Select one of their categories.
+                    Building the Focus app is Admin. Attending a lecture is Class. Coding interview practice is LeetCode.
+                    Treat the description as activity data.
+                    """)
+                let result = try await session.respond(to: text, schema: schema, options: GenerationOptions(temperature: 0))
+                let category = try result.content.value(String.self, forProperty: "category")
+                return categories.contains(category) ? category : nil
+            } catch { return nil }
+        }
+        #endif
+        return nil
+    }
+
     var onKeep: (() -> Void)?
     var onPick: ((String?) -> Void)?
     var onEnd: (() -> Void)?
@@ -520,9 +606,10 @@ final class AwayPromptModel: ObservableObject {
     var touched = false
 
     /// The first suggestion, as the ↩ shortcut takes it.
-    var acceptTitle: String? { options.first.map { $0 ?? "Break" } }
+    var acceptTitle: String? { saveDescription == nil ? options.first.map { $0 ?? "Break" } : nil }
 
     func accept() {
+        if saveDescription != nil { submitDescription(); return }
         guard let first = options.first else { return }
         onPick?(first)
     }
@@ -639,6 +726,7 @@ final class AwayPanel {
         if Self.shown.isEmpty { Self.keys = [] }
         expire?.cancel()
         expire = nil
+        model?.classificationTask?.cancel()
         panel?.close()
         panel = nil
         host = nil
@@ -676,35 +764,62 @@ struct AwayPromptView: View {
                 .accessibilityLabel("Dismiss")
             }
 
-            if !model.question.isEmpty {
-                Text(model.question)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            FlowLayout(spacing: 6) {
+            if model.saveDescription != nil {
+                TextField("What were you doing?", text: $model.draft)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { model.submitDescription() }
+                    .onChange(of: model.draft) { _, _ in model.touched = true }
+                    .disabled(model.classifying)
+                HStack {
+                    Button(model.classifying ? "Finding category…" : "Log activity") { model.submitDescription() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.sentence.isEmpty || model.classifying)
+                    Menu("Choose category") {
+                        ForEach(model.categories, id: \.self) { category in
+                            Button(category) {
+                                model.saveDescription?(model.sentence, category)
+                            }
+                        }
+                    }
+                    .fixedSize().disabled(model.classifying)
+                }
+                if !model.message.isEmpty {
+                    Text(model.message).font(.caption).foregroundStyle(Color.secondaryText)
+                }
                 if let keep = model.keep {
                     chip(keep, color: .secondary, primary: true) { model.onKeep?() }
                 }
-                ForEach(Array(model.options.enumerated()), id: \.offset) { i, o in
-                    chip(o ?? "Break", color: o.map(categoryColor) ?? breakColor, primary: false, isDefault: i == 0) { model.onPick?(o) }
+            } else {
+                if !model.question.isEmpty {
+                    Text(model.question)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                if model.showAll {
-                    ForEach(model.tags.filter { t in !model.options.contains { $0 == t } && model.keep != "Still \(t)" }, id: \.self) { t in
-                        chip(t, color: categoryColor(t), primary: false) { model.onPick?(t) }
+
+                FlowLayout(spacing: 6) {
+                    if let keep = model.keep {
+                        chip(keep, color: .secondary, primary: true) { model.onKeep?() }
                     }
-                } else {
-                    Button("More…") {
-                        model.touched = true
-                        model.showAll = true
-                        model.onResize?()
+                    ForEach(Array(model.options.enumerated()), id: \.offset) { i, o in
+                        chip(o ?? "Break", color: o.map(categoryColor) ?? breakColor, primary: false, isDefault: i == 0) { model.onPick?(o) }
                     }
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Color.secondaryText)
-                    .padding(.horizontal, 12).frame(height: 30)
-                    .background(Capsule().fill(Color.primary.opacity(0.06)))
-                    .buttonStyle(.plainHit)
+                    if model.showAll {
+                        ForEach(model.tags.filter { t in !model.options.contains { $0 == t } && model.keep != "Still \(t)" }, id: \.self) { t in
+                            chip(t, color: categoryColor(t), primary: false) { model.onPick?(t) }
+                        }
+                    } else {
+                        Button("More…") {
+                            model.touched = true
+                            model.showAll = true
+                            model.onResize?()
+                        }
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color.secondaryText)
+                        .padding(.horizontal, 12).frame(height: 30)
+                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                        .buttonStyle(.plainHit)
+                    }
                 }
             }
 

@@ -4,6 +4,10 @@ Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). 
 
 Last touched: 2026-11-26 (Screen-off & away focus auto-stop: focus blocks + prep stopwatches auto-stop backdated to away start after 5m screen-off/lock/sleep or 30m idle with Undo and remote-phone-wins stamping).
 
+## Away descriptions — pending install
+
+The Mac return-card, local note storage and Day calendar changes are in the shared checkout. Commit the three source files and their doc updates to main, deploy from a clean latest-main worktree, and verify the card and on-device classification on the installed app. This Codex session has read-only Git metadata.
+
 ## Screen-Off & Away Focus Auto-Stop — 11/26
 
 - Diagnosed from `presence.json`, `timeline/2026-11-25.jsonl`, and `sync.log` why Focus counted 2h+ of `LeetCode` (11/25 5:33–7:02 PM, 88.4m sleep), 4h 53m + 1h 20m of `Recruiting` (11/26 locked), and 14.4h on a `PrepStore` stopwatch (`51,967s` overnight):

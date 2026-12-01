@@ -4,6 +4,10 @@ Standalone macOS focus, study, and interview-prep app with a live menu-bar remot
 
 Built for a quant + SWE + ML interview prep workflow: focus sessions tagged by category, Interview Prep Hub (SWE · Quant · ML), daily commitment, hours-based daily goal, and automatic screen tracking.
 
+## Describing time away on Mac
+
+On historical return cards, Return or **Log activity** classifies the submitted sentence with on-device Foundation Models using configured categories plus Break. **Choose category** also saves the sentence when the model is unavailable. The original text and the displayed interval live on this Mac in `Focus/away-notes.json` and appear on overlapping blocks in Day → Calendar. A match with the running category preserves its timer. Closing a card cancels pending classification.
+
 ## Location
 
 The repo lives at `~/Code/focus` (moved out of `~/Documents` and renamed from `focus_tracker` on 2026-10-11). Never put it back under `~/Documents` or `~/Desktop`: iCloud Desktop & Documents evicts files to the cloud, and git/SwiftPM hang on the placeholders. `build.sh` refuses to run from those folders.

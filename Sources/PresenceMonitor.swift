@@ -12,6 +12,13 @@ struct AwaySpan: Codable, Equatable, Identifiable {
     var minutes: Double { end.timeIntervalSince(start) / 60 }
 }
 
+struct AwayActivityNote: Codable, Identifiable {
+    let start: Date
+    let end: Date
+    let text: String
+    var id: Date { start }
+}
+
 /// Watches whether anyone is at this Mac: screen lock, display sleep, system
 /// sleep and keyboard/mouse idle. Away spans are device-local evidence for
 /// prompts, the morning review and the week view; nothing becomes a session
@@ -20,6 +27,28 @@ final class PresenceMonitor: ObservableObject {
     static let shared = PresenceMonitor()
 
     @Published private(set) var spans: [AwaySpan] = []
+    @Published private(set) var activityNotes: [AwayActivityNote] = []
+
+    private var notesURL: URL {
+        fileURL.deletingLastPathComponent().appendingPathComponent("away-notes.json")
+    }
+
+    func saveActivityNote(start: Date, end: Date, text: String) throws {
+        var notes = try loadActivityNotes()
+        notes.removeAll { $0.start == start && $0.end == end }
+        notes.append(AwayActivityNote(start: start, end: end, text: text))
+        try JSONEncoder().encode(notes).write(to: notesURL, options: .atomic)
+        activityNotes = notes
+    }
+
+    private func loadActivityNotes() throws -> [AwayActivityNote] {
+        do {
+            return try JSONDecoder().decode([AwayActivityNote].self, from: Data(contentsOf: notesURL))
+        } catch CocoaError.fileReadNoSuchFile {
+            return []
+        }
+    }
+
     /// Start of the current unbroken stretch at the Mac.
     @Published private(set) var presentSince = Date()
     @Published private(set) var isAway = false
@@ -64,6 +93,7 @@ final class PresenceMonitor: ObservableObject {
     }()
 
     private init() {
+        activityNotes = (try? loadActivityNotes()) ?? []
         if let data = try? Data(contentsOf: fileURL),
            let saved = try? JSONDecoder().decode([AwaySpan].self, from: data) {
             spans = saved
