@@ -599,6 +599,9 @@ final class SocialFeedPolicyTests: XCTestCase {
         XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Admin", app: "Google Chrome",
             title: "Your Orders - Amazon.com", text: "Track package\nReturn or replace items").category, "Admin")
         XCTAssertTrue(ScreenClassificationPolicy.isPlaceholderPage(app: "Google Chrome", title: "Rewarded ad"))
+        XCTAssertTrue(ScreenClassificationPolicy.isPlaceholderPage(app: "Google Chrome", title: "Adunit"))
+        XCTAssertTrue(ScreenClassificationPolicy.isPlaceholderPage(app: "Google Chrome", title: "flyfi.com/#/adunit?utm_source=cna"))
+        XCTAssertFalse(ScreenClassificationPolicy.isPlaceholderPage(app: "Google Chrome", title: "Dive-LD | Anduril"))
         XCTAssertTrue(ScreenClassificationPolicy.isPlaceholderPage(app: "Google Chrome",
             title: "Citi® / AAdvantage® Platinum Sel…rcard® Inflight Offer | Citi.com"))
     }

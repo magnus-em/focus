@@ -609,7 +609,9 @@ public enum ScreenClassificationPolicy {
         if ["", "new tab", "new incognito tab", "new private tab", "start page", "untitled", "blocked · focus"].contains(title) { return true }
         // 10/18: Canvas and Yale CAS sign-in pages were Admin and drew a card on the way to coursework.
         // 10/26: an inflight Wi-Fi portal's "Rewarded ad" and card offer were Leisure mid-LeetCode.
-        if title == "rewarded ad" || ["inflight", "in-flight", "captive portal", "wi-fi login", "wifi login"].contains(where: title.contains) {
+        // 11/30: JetBlue's Fly-Fi ad gate ("Adunit", or its bare flyfi.com URL before the title loads) was 4 min of Leisure mid-LeetCode.
+        if ["rewarded ad", "adunit", "ad unit"].contains(title)
+            || ["inflight", "in-flight", "captive portal", "wi-fi login", "wifi login", "flyfi.com", "deltawifi.com", "unitedwifi.com", "gogoinflight", "viasat.com/inflight"].contains(where: title.contains) {
             return true
         }
         return title.range(of: #"^(?:log ?in|sign ?in|central authentication service)(?:$|\s*[-|:·])"#, options: .regularExpression) != nil
