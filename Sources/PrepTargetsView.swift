@@ -201,9 +201,6 @@ struct CompanyFinalBanner: View {
                         .foregroundStyle(Color.primary)
                         .lineLimit(1)
                     Spacer(minLength: 2)
-                    if let likelihood = target.likelihood {
-                        likelihoodChip(likelihood)
-                    }
                     if status.loggedToday {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 10.5))
@@ -217,6 +214,9 @@ struct CompanyFinalBanner: View {
                         .foregroundStyle(dotColor)
                         .lineLimit(1)
                     Spacer(minLength: 2)
+                    if let likelihood = target.likelihood {
+                        likelihoodChip(likelihood)
+                    }
                     if status.followUpsTotal > 0 {
                         let allDone = status.followUpsCoded >= status.followUpsTotal
                         Text(allDone ? "✓ FU" : "\(status.followUpsCoded)/\(status.followUpsTotal) FU")
