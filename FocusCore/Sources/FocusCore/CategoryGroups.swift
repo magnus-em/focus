@@ -116,15 +116,25 @@ public enum CategoryGroup: String, CaseIterable, Codable, Sendable {
         #endif
     }
 
-    /// The group for a block. Breaks and unlabeled blocks are Free time. A
-    /// category added later without a table entry falls back on focus vs
-    /// life (Learning & projects or Life) until it's given a group.
+    /// The group for a block. Breaks and unlabeled blocks are Free time.
+    /// Checks the active `WorkspaceTaxonomy` first so non-CS presets (e.g.
+    /// Models/Decks/Writing) map to their configured focus buckets cleanly,
+    /// then falls back to the legacy table and focus-vs-life heuristic.
     public static func of(_ label: String?, isBreak: Bool = false, isLife: Bool? = nil) -> CategoryGroup {
         if isBreak { return .freeTime }
         guard let label = label?.trimmingCharacters(in: .whitespaces), !label.isEmpty else { return .freeTime }
+        if let mapped = WorkspaceTaxonomy.group(for: label) {
+            return mapped
+        }
         if let g = table[label] ?? table.first(where: { $0.key.caseInsensitiveCompare(label) == .orderedSame })?.value {
             return g
         }
         return (isLife ?? FocusCategories.isLife(label)) ? .life : .learning
+    }
+
+    /// User-facing bucket title for the active `WorkspaceProfile`
+    /// (e.g. "Analysis" / "Deliverables" for Finance, "School" / "Career" for Students).
+    public var displayName: String {
+        WorkspaceTaxonomy.displayGroupName(self)
     }
 }

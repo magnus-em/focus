@@ -41,6 +41,8 @@ public final class SyncedDefaults {
         "goals.v1",
         "courses.v1",
         "prep.mobileSummary.v1",
+        "localSyncSecret.v1",
+        "workspaceProfile.v1",
         "leetCodeMinutesGoal",
         "sweGoal",
         "sweWeeklyGoal",

@@ -14,8 +14,20 @@ final class GoalsStore: ObservableObject {
     private init() {
         if let d = Goals.Document.decode(UserDefaults.standard.string(forKey: Goals.key)) {
             doc = d
-        } else {
+        } else if WorkspaceProfileStore.shared.isLegacyPersonalInstall {
             doc = Goals.seed()
+            if let s = doc.encoded() { SyncedDefaults.shared.set(s, forKey: Goals.key) }
+        } else {
+            let focusTags = WorkspaceProfileStore.shared.profile.focusTagNames
+            let primary = focusTags.first ?? "Deep Work"
+            let goal = Goals.Goal(
+                title: primary,
+                why: "Consistent daily distraction-free focus.",
+                categories: focusTags,
+                weeklyHours: Double(WorkspaceProfileStore.shared.profile.defaultDailyGoalHours * 5),
+                dailyMinutes: 60
+            )
+            doc = Goals.Document(goals: [goal], history: [Goals.Change(at: Date(), summary: "Started with \(primary)")])
             if let s = doc.encoded() { SyncedDefaults.shared.set(s, forKey: Goals.key) }
         }
         observer = NotificationCenter.default.addObserver(forName: SyncedDefaults.didImportRemoteChanges, object: nil, queue: .main) { [weak self] _ in

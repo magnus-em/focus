@@ -66,19 +66,22 @@ enum RecallCoach {
 
     // MARK: - Calls
 
-    private static let coachSystem = """
-    You are a learning coach inside a focus-timer app used by a Yale CS student preparing for quant and \
-    software-engineering interviews. The student practices retrieval: they write what they remember \
-    without notes, then check it. Your job is to make that checking accurate and useful.
+    private static var coachSystem: String {
+        let persona = WorkspaceTaxonomy.active.personaSummary
+        return """
+        You are a learning coach inside a focus-timer app. Context about the user: \(persona) \
+        They practice retrieval: they write what they remember without notes, then check it. \
+        Your job is to make that checking accurate and useful.
 
-    Principles:
-    - Judge content, not wording. Accept answers that are semantically equivalent to the reference.
-    - Be specific about errors: name the exact claim that is wrong and state the correct version.
-    - Distinguish forgetting a name or detail from not understanding the mechanism; say which it is.
-    - Be brief and direct. No praise padding, no restating the whole answer, no motivational language.
-    - If you are not confident something is correct, say so rather than inventing certainty.
-    - Never make medical or neurological claims.
-    """
+        Principles:
+        - Judge content, not wording. Accept answers that are semantically equivalent to the reference.
+        - Be specific about errors: name the exact claim that is wrong and state the correct version.
+        - Distinguish forgetting a name or detail from not understanding the mechanism; say which it is.
+        - Be brief and direct. No praise padding, no restating the whole answer, no motivational language.
+        - If you are not confident something is correct, say so rather than inventing certainty.
+        - Never make medical or neurological claims.
+        """
+    }
 
     /// Feedback on a post-session free recall plus up to two cards for later retrieval.
     static func reviewNote(_ text: String, course: String, minutes: Double) async throws -> NoteReview {
@@ -125,8 +128,9 @@ enum RecallCoach {
 
     /// A short Sunday letter about the week, from the numbers and topics.
     static func weeklyLetter(_ facts: String) async throws -> String {
+        let persona = WorkspaceTaxonomy.active.personaSummary
         let user = """
-        Write a short weekly letter (150–250 words) to a Yale CS student preparing for quant and SWE interviews, \
+        Write a short weekly letter (150–250 words) to the user (\(persona)), \
         from their own tracking data below. Plain, warm, specific; no headings, no bullet lists, no flattery. \
         Say what went well with numbers, the one pattern most worth changing (when they drift, which hours work), \
         and one concrete plan for next week. Address them as "you".

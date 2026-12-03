@@ -8,6 +8,7 @@ private let groupByName = Dictionary(uniqueKeysWithValues: CategoryGroup.allCase
 /// Categories outside the table keep their own below.
 public func categoryColor(_ tag: String) -> Color {
     let key = tag.lowercased()
+    if let mapped = WorkspaceTaxonomy.group(for: tag) { return mapped.color }
     if let group = groupByLowercased[key] ?? groupByName[key] { return group.color }
     return ownCategoryColor(key)
 }
@@ -40,6 +41,9 @@ func ownCategoryColor(_ key: String) -> Color {
 }
 
 public func categoryIcon(_ category: String) -> String {
+    if let icon = WorkspaceTaxonomy.icon(for: category), !icon.isEmpty {
+        return icon
+    }
     switch category.lowercased() {
     case "sleep": return "bed.double.fill"
     case "meals": return "fork.knife"

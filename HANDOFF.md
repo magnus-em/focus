@@ -2,7 +2,23 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-11-26 (Screen-off & away focus auto-stop: focus blocks + prep stopwatches auto-stop backdated to away start after 5m screen-off/lock/sleep or 30m idle with Undo and remote-phone-wins stamping).
+Last touched: 2026-12-03 (Focus 2.0 foundation: LAN Multipeer HMAC auth, general Workflow Profiles/Presets + Tier-0 classifier, standalone Circle Pods UI + SocialCore + Cloudflare PodRoom Durable Object backend, and Developer ID DMG release pipeline).
+
+## Focus Social Pods ("Circle"), Workflow Generalization & Multi-Mac Distribution — 12/03
+
+- **LAN Timer Hijack Fix** (`FocusCore/LocalTimerBroadcast.swift`, `FocusCore/SyncedDefaults.swift`, `LocalTimerBroadcastAuthTests`): replaced unauthenticated Multipeer auto-accept with account-scoped 256-bit `localSyncSecret.v1` (synced via iCloud KVS) + discovery fingerprint filter + HMAC-SHA256 invite challenge + signed message envelopes. Multiple Macs on shared home/campus Wi-Fi can no longer collide.
+- **General Workflows & Standalone App Shell** (`FocusCore/WorkspaceProfile.swift`, `Sources/WorkspaceProfileStore.swift`, `Sources/OnboardingView.swift`, `Sources/SettingsView.swift`, `Sources/DashboardView.swift`, `Sources/LockInApp.swift`, `Sources/ScreenWatcher.swift`, `Sources/CourseRosterStore.swift`, `Sources/GoalsStore.swift`, `Sources/StrategistStore.swift`, `Sources/RecruitingStore.swift`, `Sources/PrepStore.swift`, `Sources/RecallCoach.swift`, `deploy.sh`):
+  - Added `WorkspaceProfile` (`Focus/profile.json`), 6 workflow presets, `FocusModule` sidebar/popover/poller gating, dynamic `WorkspaceTaxonomy`, and zero-LLM `Tier0ScreenClassifier` fallback for macOS 14/15 Macs.
+  - Gated personal Yale/Anduril/NorthStar seeds strictly on `isLegacyPersonalInstall` (auto-detected for existing installs so Magnus's setup is unchanged; fresh Macs get a 4-step standalone onboarding wizard).
+  - Made standalone launch open the main window when `openWindowOnLaunch` is on (`deploy.sh` passes `--args --quiet` so automated deploys stay invisible).
+- **Social Pods ("Circle") + Cloudflare Durable Object Backend** (`FocusCore/SocialCore.swift`, `Sources/SocialStore.swift`, `Sources/CircleView.swift`, `Sources/TimerView.swift`, `Sources/QuickSwitch.swift`, `backend/social-worker/`):
+  - Pure edge-projection boundary (`SocialProjector`, 4 privacy tiers + Ghost Mode), Reward Mailbox (queues cheers/overtakes while focusing, unlocks on block end), twin Focus/Deep rings, 1-click Focus Together co-op sprints with shared unbroken flame, 2-up 24h Day Ribbons, Today Ghost marker on sidebar goal bar, rotating daily crowns, Circle Boss Fight, and locked-goal 1v1 wagers.
+  - Production-scalable Cloudflare Worker (`PodRoom` Durable Object with WebSocket Hibernation + DO Alarms + D1 schema in `backend/social-worker/`) ready to deploy via `wrangler deploy`.
+- **Multi-Mac Developer ID Release Pipeline** (`Focus-Release.entitlements`, `scripts/release.sh`): signs with `Developer ID Application` (`Seismos Network LLC`), packages `Focus-<version>.dmg`, and supports `notarytool` notarization + stapling.
+- **Pending next steps**:
+  - Run `cd backend/social-worker && npx wrangler d1 create focus-social && npx wrangler deploy` to take live multi-Mac Pods online and paste the Worker URL into `Circle → Server`.
+  - Store Apple notarization credentials (`xcrun notarytool store-credentials focus-notary ...`) and run `NOTARY_PROFILE=focus-notary ./scripts/release.sh` to produce a notarized `.dmg` for brother/friends.
+  - Follow-on slices: Sign in with Apple native macOS auth sheet in `CircleView`, Sparkle 2 `appcast.xml` auto-updates, and `FocusPad` iOS Lock Screen Live Activity desk widget.
 
 ## Away descriptions — pending install
 

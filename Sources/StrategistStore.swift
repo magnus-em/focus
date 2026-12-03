@@ -41,8 +41,23 @@ final class StrategistStore: ObservableObject {
 
     private init() {
         let now = Date()
-        let loadedStar = Self.decode(Strategist.NorthStar.self, from: Self.northStarURL) ?? Strategist.NorthStar.defaultSeed(now: now)
-        let loadedLife = Self.decode(Strategist.LifeContext.self, from: Self.lifeContextURL) ?? Strategist.LifeContext.defaultSeed(now: now)
+        let isLegacy = WorkspaceProfileStore.shared.isLegacyPersonalInstall
+        let defaultStar: Strategist.NorthStar = isLegacy
+            ? Strategist.NorthStar.defaultSeed(now: now)
+            : Strategist.NorthStar(
+                headline: "Build deep, consistent focus habits",
+                targetOutcome: "Protect daily deep work and follow through on what matters most.",
+                graduationPlan: "",
+                activeSpike: "",
+                guardrails: ["Protect unbroken focus stretches before checking messages or feeds."],
+                milestones: [],
+                updatedAt: now
+            )
+        let defaultLife: Strategist.LifeContext = isLegacy
+            ? Strategist.LifeContext.defaultSeed(now: now)
+            : Strategist.LifeContext(updatedAt: now)
+        let loadedStar = Self.decode(Strategist.NorthStar.self, from: Self.northStarURL) ?? defaultStar
+        let loadedLife = Self.decode(Strategist.LifeContext.self, from: Self.lifeContextURL) ?? defaultLife
         self.northStar = loadedStar
         self.lifeContext = loadedLife
         if let savedPlan = Self.decode(Strategist.ContingencyPlan.self, from: Self.planURL) {

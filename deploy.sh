@@ -106,5 +106,5 @@ else
 fi
 
 echo "── Launching ────────────────────────────────"
-open /Applications/Focus.app
+open -g /Applications/Focus.app --args --quiet
 echo "Done."

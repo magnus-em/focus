@@ -170,6 +170,17 @@ final class QuickSwitch {
         case "switcher": showSwitcher()
         case "prep", "leetcode":
             if let openSection { openSection(.prep) } else { openPrep?() }
+        case "circle", "friends", "social":
+            Task { @MainActor in openSection?(.circle) }
+        case "pod":
+            if pathArg?.lowercased() == "join", let code = param("code") {
+                Task { @MainActor in
+                    await SocialStore.shared.joinPod(inviteCode: code)
+                    openSection?(.circle)
+                }
+            } else {
+                Task { @MainActor in openSection?(.circle) }
+            }
         case "courses", "finals":
             Task { @MainActor in openSection?(.courses) }
         case "recruiting", "pipeline":
@@ -617,12 +628,13 @@ final class FocusAppDelegate: NSObject, NSApplicationDelegate {
             let pairs: [(String, Selector, String)] = [
                 ("Today", #selector(menuNavDay), "1"),
                 ("Week", #selector(menuNavWeek), "2"),
-                ("Courses", #selector(menuNavCourses), "3"),
-                ("Interview Prep", #selector(menuNavPrep), "4"),
-                ("Recruiting", #selector(menuNavRecruiting), "5"),
-                ("Insights", #selector(menuNavInsights), "6"),
-                ("Reading List", #selector(menuNavReader), "7"),
-                ("Notes", #selector(menuNavNotes), "8"),
+                ("Circle", #selector(menuNavCircle), "3"),
+                ("Courses", #selector(menuNavCourses), "4"),
+                ("Interview Prep", #selector(menuNavPrep), "5"),
+                ("Recruiting", #selector(menuNavRecruiting), "6"),
+                ("Insights", #selector(menuNavInsights), "7"),
+                ("Reading List", #selector(menuNavReader), "8"),
+                ("Notes", #selector(menuNavNotes), "9"),
             ]
             for (title, sel, key) in pairs {
                 let item = NSMenuItem(title: title, action: sel, keyEquivalent: key)
@@ -650,6 +662,7 @@ final class FocusAppDelegate: NSObject, NSApplicationDelegate {
     @objc private func menuOpenSettings() { Self.onOpenSection?(.settings) }
     @objc private func menuNavDay() { Self.onOpenSection?(.day) }
     @objc private func menuNavWeek() { Self.onOpenSection?(.week) }
+    @objc private func menuNavCircle() { Self.onOpenSection?(.circle) }
     @objc private func menuNavCourses() { Self.onOpenSection?(.courses) }
     @objc private func menuNavPrep() { Self.onOpenSection?(.prep) }
     @objc private func menuNavRecruiting() { Self.onOpenSection?(.recruiting) }

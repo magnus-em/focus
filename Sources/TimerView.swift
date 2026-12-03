@@ -26,11 +26,14 @@ struct TimerView: View {
     @ObservedObject var prep: PrepStore
     var onOpenApp: () -> Void
     var onOpenPrep: () -> Void
+    var onOpenCircle: (() -> Void)? = nil
     @Binding var showDayReview: Bool
     @Binding var detent: Detent
     @ObservedObject private var syncMonitor = CloudSyncMonitor.shared
     @ObservedObject private var streak = FocusStreakStore.shared
     @ObservedObject private var autopilot = AutopilotToast.shared
+    @ObservedObject private var social = SocialStore.shared
+    @ObservedObject private var profileStore = WorkspaceProfileStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isVisible = false
     @State private var savedCategoryTotals: [String: Double] = [:]
@@ -82,7 +85,53 @@ struct TimerView: View {
     private var running: String? { timer.isActive ? (onBreak ? "Break" : timer.currentLabel) : nil }
 
     private var showsPrepCardMain: Bool {
-        prep.isRunning || (timer.isActive && !timer.isOnBreak && [FocusCategories.leetCode, "Quant"].contains(timer.currentLabel))
+        guard profileStore.isEnabled(.interviewPrep) else { return false }
+        return prep.isRunning || (timer.isActive && !timer.isOnBreak && [FocusCategories.leetCode, "Quant"].contains(timer.currentLabel))
+    }
+
+    @ViewBuilder
+    private var circleAmbientRow: some View {
+        if let friend = social.primaryLiveFriend, let pod = social.selectedPod {
+            let mins = max(1, friend.elapsedSeconds(at: Date()) / 60)
+            let alreadyInCoop = pod.activeCoop?.participantIds.contains(social.userId) == true
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(friend.status == .drifting ? Color.attention : Color.good)
+                    .frame(width: 7, height: 7)
+                Text("\(friend.displayName) · \(mins)m deep")
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .lineLimit(1)
+                if social.liveFocusingFriendsCount > 1 {
+                    Text("+\(social.liveFocusingFriendsCount - 1)")
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Color.secondaryText)
+                }
+                Spacer(minLength: 4)
+                if !alreadyInCoop {
+                    Button("Join") {
+                        social.joinMemberBlock(friend, in: pod.id)
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(CategoryGroup.school.color))
+                    .buttonStyle(.plainHit)
+                }
+                Button {
+                    onOpenCircle?()
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color.secondaryText)
+                }
+                .buttonStyle(.plainHit)
+                .help("Open Circle in Focus")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
+        }
     }
 
     var body: some View {
@@ -91,6 +140,7 @@ struct TimerView: View {
             hero
             liveReadingBar
             autopilotAndPeepBar
+            circleAmbientRow
             if !timer.isActive {
                 if !FocusCategories.isLife(timer.currentLabel) { presets }
             }
@@ -103,7 +153,7 @@ struct TimerView: View {
             if detent == .large {
                 Divider().opacity(0.45)
                 focusTotals
-                if !showsPrepCardMain {
+                if !showsPrepCardMain && profileStore.isEnabled(.interviewPrep) {
                     PrepPopoverCard(store: prep, openPrepHub: onOpenPrep)
                 }
                 wellbeingTotals

@@ -40,15 +40,15 @@ public enum ScreenClassificationPolicy {
                 ? Decision(category: nil, reason: "A new or empty chat does not show the task", uncertain: true) : nil
         },
         Rule(id: "focus-project-admin", stage: .hardInvariant) { i in
-            isFocusProjectWork(title: i.title, text: i.text)
+            (WorkspaceTaxonomy.enableFocusProjectAdminRule && isFocusProjectWork(title: i.title, text: i.text))
                 ? Decision(category: "Admin", reason: "Your rule: work on the Focus project is Admin", uncertain: false) : nil
         },
         Rule(id: "leetcode-practice", stage: .hardInvariant) { i in
-            isLeetCodePractice(title: i.title)
+            (WorkspaceTaxonomy.isModuleEnabled(.interviewPrep) && isLeetCodePractice(title: i.title))
                 ? Decision(category: FocusCategories.leetCode, reason: "LeetCode or NeetCode interview practice", uncertain: false) : nil
         },
         Rule(id: "coding-practice", stage: .hardInvariant) { i in
-            isCodingPractice(title: i.title)
+            (WorkspaceTaxonomy.isModuleEnabled(.interviewPrep) && isCodingPractice(title: i.title))
                 ? Decision(category: "SWE", reason: "A coding practice site", uncertain: false) : nil
         },
         Rule(id: "journal-app", stage: .hardInvariant) { i in

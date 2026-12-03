@@ -14,12 +14,21 @@ final class CourseRosterStore: ObservableObject {
 
     private init() {
         let saved = CoachCourse.RosterDocument.decode(UserDefaults.standard.string(forKey: CoachCourse.rosterKey))
-        let initial = saved ?? CoachCourse.RosterDocument(currentSemester: "Fall 2026", entries: CoachCourse.defaultRoster)
+        let defaultEntries = WorkspaceProfileStore.shared.isLegacyPersonalInstall ? CoachCourse.defaultRoster : []
+        let initial = saved ?? CoachCourse.RosterDocument(currentSemester: Self.currentSemesterLabel(), entries: defaultEntries)
         self.doc = initial
-        CoachCourse.setRoster(initial.entries)
+        CoachCourse.setRoster(initial.entries, allowEmpty: !WorkspaceProfileStore.shared.isLegacyPersonalInstall)
         sub = NotificationCenter.default.publisher(for: SyncedDefaults.didImportRemoteChanges)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.reloadFromDefaults() }
+    }
+
+    private static func currentSemesterLabel(now: Date = Date()) -> String {
+        let cal = Calendar.current
+        let month = cal.component(.month, from: now)
+        let year = cal.component(.year, from: now)
+        let term = month <= 5 ? "Spring" : (month <= 8 ? "Summer" : "Fall")
+        return "\(term) \(year)"
     }
 
     var activeEntries: [CoachCourse.RosterEntry] { doc.active }

@@ -156,10 +156,10 @@ public enum CoachCourse {
         roster.filter { !$0.archived }
     }
 
-    public static func setRoster(_ entries: [RosterEntry]) {
+    public static func setRoster(_ entries: [RosterEntry], allowEmpty: Bool = false) {
         rosterLock.lock()
         defer { rosterLock.unlock() }
-        _roster = entries.isEmpty ? defaultRoster : entries
+        _roster = (entries.isEmpty && !allowEmpty) ? defaultRoster : entries
     }
 
     public static func resetRosterToDefault() {

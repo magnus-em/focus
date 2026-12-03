@@ -19,6 +19,7 @@ struct SettingsView: View {
     @ObservedObject private var bridge = BrowserBridge.shared
     @ObservedObject private var reader = ReaderStore.shared
     @ObservedObject private var roster = CourseRosterStore.shared
+    @ObservedObject private var profileStore = WorkspaceProfileStore.shared
     @AppStorage("settingsTab") private var selectedTab: SettingsTab = .general
     @State private var readerToken = ""
     @State private var showCourseRoster = false
@@ -109,29 +110,87 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var generalTab: some View {
+        SettingsCard("Workspace & workflow") {
+            HStack {
+                Text("Workflow preset")
+                    .font(.system(size: 12, weight: .medium))
+                Spacer()
+                Picker("", selection: Binding(
+                    get: { profileStore.profile.preset },
+                    set: { profileStore.applyPreset($0, syncCategoriesTo: settings, updateGoal: false) }
+                )) {
+                    ForEach(WorkflowPreset.onboardingChoices) { p in
+                        Text(p.title).tag(p)
+                    }
+                    if profileStore.profile.preset == .custom {
+                        Text("Custom").tag(WorkflowPreset.custom)
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+            }
+            ToggleRow(
+                label: "Open main Focus window on launch",
+                isOn: Binding(
+                    get: { profileStore.profile.openWindowOnLaunch },
+                    set: { profileStore.setOpenWindowOnLaunch($0) }
+                )
+            )
+            IntRow(
+                label: "Deep-stretch ring target",
+                value: Binding(
+                    get: { profileStore.profile.deepStretchTargetMinutes },
+                    set: { profileStore.setDeepStretchTarget($0) }
+                ),
+                range: 15...120,
+                suffix: "m",
+                zeroLabel: "45m"
+            )
+            Divider().opacity(0.4)
+            Text("Optional sidebar modules")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.secondaryText)
+            ForEach(FocusModule.allCases) { mod in
+                ToggleRow(
+                    label: mod.title,
+                    isOn: Binding(
+                        get: { profileStore.isEnabled(mod) },
+                        set: { profileStore.setModule(mod, enabled: $0) }
+                    )
+                )
+            }
+            Text("Turn off modules you don't use (like Interview Prep or Courses) to keep Focus clean for your workflow.")
+                .font(.system(size: 11))
+                .foregroundStyle(Color.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
         SettingsCard("Focus") {
             IntervalRow(label: "Focus block length", value: $settings.workMinutes, range: 5...90, step: 5, unit: "min")
             IntRow(label: "Daily goal", value: $settings.dailyGoal, range: 0...12, suffix: "h", zeroLabel: "Off")
         }
 
-        SettingsCard("Courses & semester") {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(roster.doc.currentSemester)
-                        .font(.system(size: 12.5, weight: .semibold))
-                    Text(roster.activeEntries.map(\.code).joined(separator: " · "))
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.secondaryText)
-                        .lineLimit(2)
+        if profileStore.isEnabled(.courses) {
+            SettingsCard("Courses & semester") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(roster.doc.currentSemester)
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text(roster.activeEntries.isEmpty ? "No courses added yet" : roster.activeEntries.map(\.code).joined(separator: " · "))
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.secondaryText)
+                            .lineLimit(2)
+                    }
+                    Spacer()
+                    Button("Manage courses…") { showCourseRoster = true }
+                        .controlSize(.small)
                 }
-                Spacer()
-                Button("Manage courses…") { showCourseRoster = true }
-                    .controlSize(.small)
+                Text("Drives course recognition on screen, calendar lecture/exam matching, and the Courses hub. Syncs over iCloud.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Text("Drives course recognition on screen, calendar lecture/exam matching, and the Courses hub. Syncs over iCloud.")
-                .font(.system(size: 11))
-                .foregroundStyle(Color.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
         }
 
         SettingsCard("Categories") {

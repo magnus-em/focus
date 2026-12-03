@@ -45,7 +45,9 @@ final class RecruitingStore: ObservableObject {
         let iq = Self.loadInvites()
         pendingInvites = iq.pending
         dismissedInviteIDs = iq.dismissed
-        seedAndurilIfMissing()
+        if WorkspaceProfileStore.shared.isLegacyPersonalInstall {
+            seedAndurilIfMissing()
+        }
         stats = RecruitingPipeline.stats(for: doc.entries)
     }
 

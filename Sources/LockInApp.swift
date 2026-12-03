@@ -145,7 +145,7 @@ struct FocusApp: App {
                 openReview: {
                     EveningReviewWindowController.shared.open(store: store, days: days, settings: appSettings, timer: timer, recall: recall)
                 },
-                openOnboarding: { onboarding.open(settings: appSettings) }
+                openOnboarding: { onboarding.open(settings: appSettings, onFinish: { FocusAppDelegate.onReopen?() }) }
             )
         }
         prep.openPrepHub = { openMain(.prep) }
@@ -197,8 +197,11 @@ struct FocusApp: App {
             object: nil, queue: .main
         ) { _ in
             Task { @MainActor in
+                let isQuietLaunch = CommandLine.arguments.contains("--quiet")
                 if !appSettings.hasCompletedOnboarding {
-                    onboarding.open(settings: appSettings)
+                    onboarding.open(settings: appSettings, onFinish: { openMain(nil) })
+                } else if !isQuietLaunch && WorkspaceProfileStore.shared.profile.openWindowOnLaunch {
+                    openMain(nil)
                 }
                 if ZetamacWindowController.wasOpenAtQuit {
                     zetamacCtrl.open(store: zetamac)
@@ -234,16 +237,24 @@ struct FocusApp: App {
             }
             return merged
         }
+        let profileStore = WorkspaceProfileStore.shared
+        SocialStore.shared.start(timerManager: timer, sessionStore: store, settings: appSettings)
         FocusModes.shared.start(timer: timer)
         CoachDayWorker.shared.start(store: store, days: days, settings: appSettings)
         DayBriefPublisher.shared.start(store: store, timer: timer, settings: appSettings)
-        _ = CourseRosterStore.shared
-        CourseHubStore.shared.refresh()
-        RecruitingStore.shared.start()
+        if profileStore.isEnabled(.courses) {
+            _ = CourseRosterStore.shared
+            CourseHubStore.shared.refresh()
+        }
+        if profileStore.isEnabled(.recruiting) {
+            RecruitingStore.shared.start()
+        }
         LiveBriefingStore.shared.start(sessionStore: store, settings: appSettings, timerManager: timer)
-        StrategistStore.shared.openSection = { openMain($0) }
-        StrategistStore.shared.openZetamac = { zetamacCtrl.open(store: zetamac) }
-        StrategistStore.shared.start(sessionStore: store, settings: appSettings, timerManager: timer, prepStore: prep)
+        if profileStore.isEnabled(.strategist) {
+            StrategistStore.shared.openSection = { openMain($0) }
+            StrategistStore.shared.openZetamac = { zetamacCtrl.open(store: zetamac) }
+            StrategistStore.shared.start(sessionStore: store, settings: appSettings, timerManager: timer, prepStore: prep)
+        }
         AgentHarnessBridge.shared.start(sessionStore: store, settings: appSettings, timerManager: timer, prepStore: prep)
         QuickSwitch.shared?.openGallery = { name, dark in
             // "dashboard-calendar@2026-11-04~day-calendar": that day, in that layout, scrolled to that section.
@@ -254,10 +265,11 @@ struct FocusApp: App {
             let galleryScroll = scrollParts.count > 1 ? scrollParts[1] : nil
             switch base {
             case "dashboard", "dashboard-review", "dashboard-trends", "dashboard-week", "dashboard-calendar", "dashboard-classic",
-                 "dashboard-courses", "dashboard-recruiting",
+                 "dashboard-circle", "dashboard-courses", "dashboard-recruiting",
                  "dashboard-insights", "dashboard-prep", "dashboard-ask", "dashboard-reader", "dashboard-notes", "dashboard-settings":
                 let dest: String = switch base {
                 case "dashboard-trends", "dashboard-week": "Week"
+                case "dashboard-circle": "Circle"
                 case "dashboard-courses": "Courses"
                 case "dashboard-recruiting": "Recruiting"
                 case "dashboard-insights": "Insights"
@@ -330,6 +342,9 @@ struct FocusApp: App {
                     WhereWasIRow(line: .init(text: "Last time on MATH 244 (12:52 PM): Inclusion–exclusion for ball distributions; you asked: Why inclusion-exclusion on (b) but not (c)?", url: nil, bundle: "com.openai.chat", topic: "Inclusion–exclusion for ball distributions", end: Date().addingTimeInterval(-7200)), color: categoryColor("Math"))
                     WhereWasIRow(line: .init(text: "Last time on SWE (Tue 4:50 PM): Two Sum with a hash map", url: URL(string: "https://leetcode.com/problems/two-sum/"), bundle: "com.google.Chrome", topic: "Two Sum with a hash map", end: Date().addingTimeInterval(-3600)), color: categoryColor("SWE"))
                 }.padding(16), name: name, dark: dark, size: NSSize(width: 360, height: 160))
+            case "onboarding":
+                DesignGallery.show(OnboardingView(settings: appSettings, onFinish: {}),
+                                   name: name, dark: dark, size: NSSize(width: 640, height: 580))
             case "reader":
                 DesignGallery.show(ReaderView(), name: name, dark: dark, size: NSSize(width: 1180, height: 800))
             case "learned-labels":
@@ -457,8 +472,9 @@ struct MenuBarTitle: View {
 
     @ViewBuilder
     private var main: some View {
-        let name = timer.isOnBreak ? "Break" : timer.currentLabel.isEmpty ? "Focus" : CategoryGroup.of(timer.currentLabel).rawValue
-        let title = "\(name)  \(timer.menuBarTimeText)"
+        let name = timer.isOnBreak ? "Break" : timer.currentLabel.isEmpty ? "Focus" : CategoryGroup.of(timer.currentLabel).displayName
+        let coopSuffix = SocialStore.shared.activeCoop != nil ? "  2×" : ""
+        let title = "\(name)  \(timer.menuBarTimeText)\(coopSuffix)"
         if let extra {
             Image(nsImage: Self.image(title, symbol: extra.symbol, extra.text))
                 .accessibilityLabel("\(title), \(extra.symbol == nil ? "" : "without a distraction ")\(extra.text)")
@@ -663,28 +679,40 @@ struct PopoverContent: View {
     }
 
     private var moreItems: [TimerView.MoreItem] {
-        return [
+        let p = WorkspaceProfileStore.shared
+        let liveFriends = SocialStore.shared.liveFocusingFriendsCount
+        var items: [TimerView.MoreItem] = [
             .init(title: "Open Focus", icon: "macwindow") { openSection(nil) },
-            .init(title: "Courses", icon: "books.vertical") { openSection(.courses) },
-            .init(title: "Recruiting", icon: "briefcase") { openSection(.recruiting) },
-            .init(title: "Insights", icon: "chart.line.uptrend.xyaxis") { openSection(.insights) },
-            .init(title: "Reading List", icon: "book", badge: readerInbox > 0 ? "\(readerInbox)" : nil) {
-                openSection(.reader)
-            },
-            .init(title: "Math Sprint", icon: "plus.forwardslash.minus",
-                  badge: zetamacStore.isGameActive ? zetamacLiveTimeShort : (zetamacStore.bestScore > 0 ? "best \(zetamacStore.bestScore)" : nil),
-                  divider: true,
-                  action: openZetamac),
-            .init(title: "Settings…", icon: "gearshape", divider: true) { openSection(.settings) },
-            .init(title: "End Day", icon: "moon") {
-                withAnimation(.spring(response: 0.55, dampingFraction: 0.85)) { dayStore.endDay() }
-                if dayStore.todayCommitmentNeedsReview, let r = dayStore.todayRecord {
-                    reviewTarget = r
-                }
-                openSection(.day)
-            },
-            .init(title: "Quit Focus", icon: "power") { NSApplication.shared.terminate(nil) },
+            .init(title: "Circle", icon: "person.2.fill", badge: liveFriends > 0 ? "\(liveFriends) live" : nil) { openSection(.circle) },
         ]
+        if p.isEnabled(.courses) {
+            items.append(.init(title: "Courses", icon: "books.vertical") { openSection(.courses) })
+        }
+        if p.isEnabled(.recruiting) {
+            items.append(.init(title: "Recruiting", icon: "briefcase") { openSection(.recruiting) })
+        }
+        items.append(.init(title: "Insights", icon: "chart.line.uptrend.xyaxis") { openSection(.insights) })
+        if p.isEnabled(.reader) {
+            items.append(.init(title: "Reading List", icon: "book", badge: readerInbox > 0 ? "\(readerInbox)" : nil) {
+                openSection(.reader)
+            })
+        }
+        if p.isEnabled(.interviewPrep) {
+            items.append(.init(title: "Math Sprint", icon: "plus.forwardslash.minus",
+                               badge: zetamacStore.isGameActive ? zetamacLiveTimeShort : (zetamacStore.bestScore > 0 ? "best \(zetamacStore.bestScore)" : nil),
+                               divider: true,
+                               action: openZetamac))
+        }
+        items.append(.init(title: "Settings…", icon: "gearshape", divider: true) { openSection(.settings) })
+        items.append(.init(title: "End Day", icon: "moon") {
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.85)) { dayStore.endDay() }
+            if dayStore.todayCommitmentNeedsReview, let r = dayStore.todayRecord {
+                reviewTarget = r
+            }
+            openSection(.day)
+        })
+        items.append(.init(title: "Quit Focus", icon: "power") { NSApplication.shared.terminate(nil) })
+        return items
     }
 
     private var readerInbox: Int { ReaderStore.shared.inboxCount }
@@ -868,6 +896,7 @@ struct PopoverContent: View {
                     prep: prepStore,
                     onOpenApp: { openSection(.day) },
                     onOpenPrep: { openSection(.prep) },
+                    onOpenCircle: { openSection(.circle) },
                     showDayReview: $showDayReview,
                     detent: Binding(get: { detentOverride ?? (expandedStored ? .large : .small) },
                                     set: { if detentOverride != nil { detentOverride = $0 } else { expandedStored = $0 == .large } })
@@ -896,12 +925,19 @@ struct PageBar: View {
     @Namespace private var selectionNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let pages: [(tag: Int, title: String, icon: String)] = [
-        (0, "Now", "timer"),
-        (2, "Prep", "chevron.left.forwardslash.chevron.right"),
-        (1, "Stats", "chart.bar"),
-        (3, "Notes", "square.and.pencil"),
-    ]
+    @ObservedObject private var profileStore = WorkspaceProfileStore.shared
+
+    private var pages: [(tag: Int, title: String, icon: String)] {
+        var list: [(tag: Int, title: String, icon: String)] = [(0, "Now", "timer")]
+        if profileStore.isEnabled(.interviewPrep) {
+            list.append((2, "Prep", "chevron.left.forwardslash.chevron.right"))
+        }
+        list.append((1, "Stats", "chart.bar"))
+        if profileStore.isEnabled(.notes) {
+            list.append((3, "Notes", "square.and.pencil"))
+        }
+        return list
+    }
 
     var body: some View {
         HStack(spacing: 0) {

@@ -216,9 +216,13 @@ final class PrepStore: ObservableObject {
                 return
             }
         }
-        // First-run editable seed for the tightened Anduril SWE Intern Final 12-problem core.
-        targetLists = [PrepTargetSeeds.andurilFinal()]
-        saveTargets()
+        // First-run editable seed for the tightened Anduril SWE Intern Final 12-problem core (legacy personal install only).
+        if WorkspaceProfileStore.shared.isLegacyPersonalInstall {
+            targetLists = [PrepTargetSeeds.andurilFinal()]
+            saveTargets()
+        } else {
+            targetLists = []
+        }
     }
 
     private func saveTargets() {

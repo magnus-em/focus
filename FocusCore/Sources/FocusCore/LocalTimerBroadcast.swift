@@ -1,14 +1,99 @@
 import Foundation
+import CryptoKit
 import MultipeerConnectivity
+
+/// Account-scoped HMAC authentication for `LocalTimerBroadcast`.
+/// Prevents Macs belonging to different users on the same home or campus Wi-Fi
+/// from auto-connecting over MultipeerConnectivity and hijacking each other's timers.
+public enum LocalTimerAuth {
+    public static let secretKey = "localSyncSecret.v1"
+
+    public struct InviteProof: Codable, Sendable {
+        public let v: Int
+        public let ts: Int64
+        public let nonce: String
+        public let mac: Data
+    }
+
+    public struct SignedEnvelope: Codable, Sendable {
+        public let v: Int
+        public let payload: Data
+        public let mac: Data
+    }
+
+    public static func loadOrCreateSecret(defaults: UserDefaults = .standard, syncToCloud: Bool = true) -> Data {
+        if let raw = defaults.string(forKey: secretKey),
+           let data = Data(base64Encoded: raw),
+           data.count >= 32 {
+            return data
+        }
+        let key = SymmetricKey(size: .bits256)
+        let data = key.withUnsafeBytes { Data($0) }
+        let encoded = data.base64EncodedString()
+        if syncToCloud {
+            SyncedDefaults.shared.set(encoded, forKey: secretKey)
+        } else {
+            defaults.set(encoded, forKey: secretKey)
+        }
+        return data
+    }
+
+    public static func accountFingerprint(secret: Data) -> String {
+        var input = Data("focus-lan-v2|".utf8)
+        input.append(secret)
+        let digest = SHA256.hash(data: input)
+        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func makeInviteContext(secret: Data, peerName: String, now: Date = Date(), nonce: String = UUID().uuidString) -> Data? {
+        let ts = Int64(now.timeIntervalSince1970)
+        let key = SymmetricKey(data: secret)
+        let msg = Data("invite|\(peerName)|\(ts)|\(nonce)".utf8)
+        let mac = Data(HMAC<SHA256>.authenticationCode(for: msg, using: key))
+        return try? JSONEncoder().encode(InviteProof(v: 2, ts: ts, nonce: nonce, mac: mac))
+    }
+
+    public static func verifyInviteContext(_ context: Data?, secret: Data, peerName: String, now: Date = Date(), maxSkewSeconds: TimeInterval = 300) -> Bool {
+        guard let context,
+              let proof = try? JSONDecoder().decode(InviteProof.self, from: context),
+              proof.v == 2,
+              !proof.nonce.isEmpty else {
+            return false
+        }
+        let skew = abs(now.timeIntervalSince1970 - TimeInterval(proof.ts))
+        guard skew <= maxSkewSeconds else { return false }
+        let key = SymmetricKey(data: secret)
+        let msg = Data("invite|\(peerName)|\(proof.ts)|\(proof.nonce)".utf8)
+        return HMAC<SHA256>.isValidAuthenticationCode(proof.mac, authenticating: msg, using: key)
+    }
+
+    public static func wrapEnvelope(_ payload: Data, secret: Data) -> Data? {
+        let key = SymmetricKey(data: secret)
+        let mac = Data(HMAC<SHA256>.authenticationCode(for: payload, using: key))
+        return try? JSONEncoder().encode(SignedEnvelope(v: 2, payload: payload, mac: mac))
+    }
+
+    public static func unwrapEnvelope(_ data: Data, secret: Data) -> Data? {
+        guard let env = try? JSONDecoder().decode(SignedEnvelope.self, from: data),
+              env.v == 2 else {
+            return nil
+        }
+        let key = SymmetricKey(data: secret)
+        guard HMAC<SHA256>.isValidAuthenticationCode(env.mac, authenticating: env.payload, using: key) else {
+            return nil
+        }
+        return env.payload
+    }
+}
 
 /// Same-wifi instant timer state broadcast over Bonjour + Apple's
 /// MultipeerConnectivity. Used as a fast-path on top of the
 /// CloudKit-backed `TimerStateSync` — when both devices are on the
 /// same local network, state changes propagate in tens of ms.
 ///
-/// When peers can't see each other (different networks, or local-network
-/// permission denied), nothing breaks: CloudKit eventually delivers the
-/// same update via SwiftData. Local broadcast is purely an accelerator.
+/// Peers are strictly authenticated via an iCloud-KVS-synced per-account
+/// `localSyncSecret.v1` (fingerprint filter + HMAC invite challenge + signed
+/// message envelopes) so multiple Focus users on the same Wi-Fi never collide.
 public final class LocalTimerBroadcast: NSObject, ObservableObject {
     /// Bonjour service type. Must be 1-15 chars, alphanumeric + hyphen.
     /// Apple advertises as `_focus-timer._tcp.local.`
@@ -57,10 +142,23 @@ public final class LocalTimerBroadcast: NSObject, ObservableObject {
     }
 
     public let deviceID: String
+    private let secretLock = NSLock()
+    private var _syncSecret: Data
     private let peer: MCPeerID
     private let session: MCSession
-    private let advertiser: MCNearbyServiceAdvertiser
+    private var advertiser: MCNearbyServiceAdvertiser
     private let browser: MCNearbyServiceBrowser
+    private var kvsObserver: NSObjectProtocol?
+
+    private var syncSecret: Data {
+        secretLock.lock()
+        defer { secretLock.unlock() }
+        return _syncSecret
+    }
+
+    private var accountFingerprint: String {
+        LocalTimerAuth.accountFingerprint(secret: syncSecret)
+    }
 
     /// Called on the main thread when a peer sends us state.
     public var onMessage: ((Message) -> Void)?
@@ -77,8 +175,10 @@ public final class LocalTimerBroadcast: NSObject, ObservableObject {
     /// stays idle while A is running for an unbounded amount of time.
     public var onPeerConnected: (() -> Void)?
 
-    public init(deviceID: String) {
+    public init(deviceID: String, secret: Data? = nil) {
         self.deviceID = deviceID
+        let initialSecret = secret ?? LocalTimerAuth.loadOrCreateSecret()
+        self._syncSecret = initialSecret
 
         #if os(macOS)
         let displayName = "Mac-\(deviceID.prefix(8))"
@@ -88,7 +188,12 @@ public final class LocalTimerBroadcast: NSObject, ObservableObject {
 
         self.peer = MCPeerID(displayName: displayName)
         self.session = MCSession(peer: peer, securityIdentity: nil, encryptionPreference: .required)
-        self.advertiser = MCNearbyServiceAdvertiser(peer: peer, discoveryInfo: nil, serviceType: Self.serviceType)
+        let fp = LocalTimerAuth.accountFingerprint(secret: initialSecret)
+        self.advertiser = MCNearbyServiceAdvertiser(
+            peer: peer,
+            discoveryInfo: ["acct": fp, "v": "2"],
+            serviceType: Self.serviceType
+        )
         self.browser = MCNearbyServiceBrowser(peer: peer, serviceType: Self.serviceType)
 
         super.init()
@@ -100,13 +205,44 @@ public final class LocalTimerBroadcast: NSObject, ObservableObject {
         #if !targetEnvironment(simulator)
         advertiser.startAdvertisingPeer()
         browser.startBrowsingForPeers()
+        if secret == nil {
+            kvsObserver = NotificationCenter.default.addObserver(
+                forName: SyncedDefaults.didImportRemoteChanges,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.refreshSecretFromDefaults()
+            }
+        }
         #endif
     }
 
     deinit {
+        if let kvsObserver { NotificationCenter.default.removeObserver(kvsObserver) }
         advertiser.stopAdvertisingPeer()
         browser.stopBrowsingForPeers()
         session.disconnect()
+    }
+
+    private func refreshSecretFromDefaults() {
+        guard let raw = UserDefaults.standard.string(forKey: LocalTimerAuth.secretKey),
+              let updated = Data(base64Encoded: raw),
+              updated.count >= 32 else { return }
+        secretLock.lock()
+        let changed = updated != _syncSecret
+        if changed { _syncSecret = updated }
+        secretLock.unlock()
+        guard changed else { return }
+        advertiser.stopAdvertisingPeer()
+        let nextAdvertiser = MCNearbyServiceAdvertiser(
+            peer: peer,
+            discoveryInfo: ["acct": LocalTimerAuth.accountFingerprint(secret: updated), "v": "2"],
+            serviceType: Self.serviceType
+        )
+        nextAdvertiser.delegate = self
+        advertiser = nextAdvertiser
+        advertiser.startAdvertisingPeer()
+        SyncLog.event("mpSecretRotated", ["acct": String(accountFingerprint.prefix(6))])
     }
 
     public func send(_ message: Message) {
@@ -117,7 +253,8 @@ public final class LocalTimerBroadcast: NSObject, ObservableObject {
             ])
             return
         }
-        guard let data = try? JSONEncoder().encode(message) else { return }
+        guard let payload = try? JSONEncoder().encode(message),
+              let data = LocalTimerAuth.wrapEnvelope(payload, secret: syncSecret) else { return }
         SyncLog.event("mpSend", [
             "phase": message.phase,
             "isRunning": message.isRunning,
@@ -167,7 +304,11 @@ extension LocalTimerBroadcast: MCSessionDelegate {
     }
 
     public func session(_ session: MCSession, didReceive data: Data, fromPeer peerID: MCPeerID) {
-        guard let msg = try? JSONDecoder().decode(Message.self, from: data) else {
+        guard let payload = LocalTimerAuth.unwrapEnvelope(data, secret: syncSecret) else {
+            SyncLog.event("mpRecvAuthFail", ["peer": peerID.displayName])
+            return
+        }
+        guard let msg = try? JSONDecoder().decode(Message.self, from: payload) else {
             SyncLog.event("mpRecvDecodeFail", ["peer": peerID.displayName])
             return
         }
@@ -199,8 +340,12 @@ extension LocalTimerBroadcast: MCNearbyServiceAdvertiserDelegate {
                            didReceiveInvitationFromPeer peerID: MCPeerID,
                            withContext context: Data?,
                            invitationHandler: @escaping (Bool, MCSession?) -> Void) {
-        // Auto-accept invitations from peers (we authenticate by sharing the
-        // same iCloud account anyway — the data is harmless either way).
+        let valid = LocalTimerAuth.verifyInviteContext(context, secret: syncSecret, peerName: peerID.displayName)
+        if !valid {
+            SyncLog.event("mpInviteRejected", ["peer": peerID.displayName])
+            invitationHandler(false, nil)
+            return
+        }
         invitationHandler(true, session)
     }
 
@@ -213,11 +358,14 @@ extension LocalTimerBroadcast: MCNearbyServiceBrowserDelegate {
     public func browser(_ browser: MCNearbyServiceBrowser,
                         foundPeer peerID: MCPeerID,
                         withDiscoveryInfo info: [String : String]?) {
+        // Only invite peers sharing the same account-scoped sync secret fingerprint.
+        guard info?["acct"] == accountFingerprint else { return }
         // Only one side needs to invite — use deterministic ordering by
         // displayName so we don't both try to invite each other.
         guard peerID.displayName > peer.displayName else { return }
         guard !session.connectedPeers.contains(peerID) else { return }
-        browser.invitePeer(peerID, to: session, withContext: nil, timeout: 30)
+        let context = LocalTimerAuth.makeInviteContext(secret: syncSecret, peerName: peer.displayName)
+        browser.invitePeer(peerID, to: session, withContext: context, timeout: 30)
     }
 
     public func browser(_ browser: MCNearbyServiceBrowser, lostPeer peerID: MCPeerID) {}

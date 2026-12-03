@@ -1,5 +1,14 @@
 # Focus implementation work log
 
+## Focus Social Pods, Workflow Generalization & Multi-Mac Distribution — 2026-12-03
+
+- Authenticated `LocalTimerBroadcast` over LAN using an iCloud-KVS-synced 256-bit `localSyncSecret.v1` (fingerprint discovery filter + HMAC-SHA256 invite context + signed message envelopes; 3 new `LocalTimerBroadcastAuthTests`).
+- Added `WorkspaceProfile`, 6 presets (`General Deep Work`, `Student`, `Software Engineer`, `Finance & Consulting`, `Research & Writing`, `CS + Quant / SWE Prep`), `FocusModule` gating across sidebar/popover/background stores, dynamic `WorkspaceTaxonomy`, zero-LLM `Tier0ScreenClassifier` fallback for macOS 14/15 Macs, standalone-first window launch (`--args --quiet` in `deploy.sh`), de-personalized fresh-install seeds, Settings → Workspace & workflow controls, and a 4-step standalone `OnboardingView` (4 new `WorkspaceProfileTests`).
+- Built Focus Social ("Circle"): `FocusCore/SocialCore.swift` (`SocialProjector` 4-tier edge redaction + Ghost Mode, Reward Mailbox, fair 300-pt scoring with 60m goal floor & 1.5× Co-Op bonus, crowns, Boss Fight, friend streak freezes, nudge/overtake hysteresis; 6 new `SocialCoreTests`), `Sources/SocialStore.swift` (WebSocket/REST transport + Local Preview Pod), `Sources/CircleView.swift`, popover ambient strip, and sidebar Today Ghost marker.
+- Built Cloudflare Workers + Durable Objects (`PodRoom`) backend in `backend/social-worker/` with WebSocket Hibernation, 150s sleep leases, atomic Co-Op sprints, velocity anti-gaming, and D1 schema (5/5 Node TypeScript tests passing).
+- Added `Focus-Release.entitlements` and `scripts/release.sh` for Developer ID signing, DMG packaging, and `notarytool` notarization/stapling.
+- Verified 452/452 `FocusCore` tests, 5/5 backend tests, signed Mac release build, and hidden light/dark gallery shots (`dashboard-circle`, `onboarding`).
+
 ## Away descriptions — 2026-11-30 (Codex)
 
 Added sentence entry to all three historical return prompts, category inference on the Mac, a manual fallback, and timestamped notes in Day calendar block details. All 439 core tests passed. A standalone prompt-model check exercised empty submission, model-unavailable fallback and the existing suggestion shortcut. Live Apple Intelligence classification and installed UI verification remain pending.

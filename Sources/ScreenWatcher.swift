@@ -1738,8 +1738,14 @@ final class ScreenWatcher: ObservableObject {
             return (pred.category, cache[key]?.summary ?? fallbackSummary)
         }
         guard #available(macOS 26.0, *), Self.modelAvailable, !text.isEmpty || !title.isEmpty else {
+            if let tier0 = Tier0ScreenClassifier.classify(app: app, title: title, url: url, availableCategories: candidates) {
+                labelSource = "workflow rule"
+                labelReason = tier0.reason
+                labelUncertain = false
+                return (tier0.category, fallbackSummary)
+            }
             labelSource = "nothing to go on"
-            labelReason = "No available local model or visible text for this task"
+            labelReason = "No available local model or matching app rule for this task"
             labelUncertain = true
             return (nil, fallbackSummary)
         }

@@ -371,6 +371,20 @@ class AppSettings: ObservableObject {
         interviewDate = epoch > 0 ? Date(timeIntervalSince1970: epoch) : nil
         hasCompletedOnboarding = d.bool(forKey: "hasCompletedOnboarding")
 
+        let isFreshInstall = !hasCompletedOnboarding && tags.isEmpty
+        if isFreshInstall {
+            let starter = WorkspaceProfile.forPreset(.general)
+            tags = starter.tagNames
+            lifeTags = starter.lifeTagNames
+            quickStartTag = starter.focusTagNames.first ?? "Deep Work"
+            d.set(true, forKey: "didAddHWChoresTags")
+            d.set(true, forKey: "didAddLifeCategories")
+            d.set(true, forKey: "didAddJournalingCategory")
+            d.set(true, forKey: "didAddWellbeingGroup")
+            d.set(true, forKey: "didAddRecruitingCategory")
+            d.set(true, forKey: "didAddLeetCodeSubcategory")
+        }
+
         if !d.bool(forKey: "didAddHWChoresTags") {
             for t in ["HW", "Chores"] where !tags.contains(t) { tags.append(t) }
             sd.set(tags, forKey: "tags")

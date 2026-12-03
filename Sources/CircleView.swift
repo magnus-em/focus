@@ -1,0 +1,1004 @@
+import SwiftUI
+import FocusCore
+
+/// Standalone Circle page: ambient co-presence Pods, Apple-Fitness-style Focus & Deep rings,
+/// 1-click Focus Together co-op sprints with shared unbroken flames, 2-up 24-hour Day Ribbons,
+/// Reward Mailbox, rotating daily crowns, cooperative Boss Fight, and 1v1 Weekly Wagers.
+struct CircleView: View {
+    @ObservedObject private var social = SocialStore.shared
+    @ObservedObject var timer: TimerManager
+    @ObservedObject var settings: AppSettings
+
+    @State private var showCreatePod = false
+    @State private var showJoinPod = false
+    @State private var showServerSheet = false
+    @State private var showWagerSheet = false
+    @State private var revealWhileFocusing = false
+
+    @State private var draftPodName = ""
+    @State private var draftPodStyle: SocialPodStyle = .brotherPact
+    @State private var draftInviteCode = ""
+    @State private var draftServerURL = ""
+    @State private var draftAuthToken = ""
+    @State private var draftDisplayName = ""
+    @State private var draftWagerOpponentId = ""
+    @State private var draftWagerMetric: SocialWager.Metric = .points
+    @State private var draftWagerStake = "Loser buys Chipotle"
+
+    private let accent = CategoryGroup.school.color
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                headerRow
+                podSwitcherBar
+
+                if let msg = social.statusMessage {
+                    HStack(spacing: 8) {
+                        Image(systemName: "info.circle.fill").foregroundStyle(accent)
+                        Text(msg).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
+                }
+
+                if let pod = social.selectedPod {
+                    if let coop = pod.activeCoop, coop.status == .active {
+                        activeCoopBanner(coop: coop, pod: pod)
+                    }
+
+                    mailboxBanner
+
+                    liveDesksSection(pod: pod)
+
+                    if social.isUserFocusing && !revealWhileFocusing {
+                        focusSafeVeil
+                    } else {
+                        twoUpRibbonsSection(pod: pod)
+                        crownsAndRivalryGrid(pod: pod)
+                    }
+                } else {
+                    emptyPodState
+                }
+            }
+            .padding(24)
+        }
+        .sheet(isPresented: $showCreatePod) { createPodSheet }
+        .sheet(isPresented: $showJoinPod) { joinPodSheet }
+        .sheet(isPresented: $showServerSheet) { serverConfigSheet }
+        .sheet(isPresented: $showWagerSheet) { createWagerSheet }
+    }
+
+    // MARK: - Header & Pod Switcher
+
+    private var headerRow: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 10) {
+                    Text("Circle")
+                        .font(.system(size: 26, weight: .bold))
+                    connectionPill
+                }
+                Text("Verified Focus and Deep rings with brothers and close friends — raw screen content never leaves your Mac.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.secondaryText)
+            }
+            Spacer(minLength: 12)
+            HStack(spacing: 8) {
+                ghostToggleButton
+                if let pod = social.selectedPod {
+                    privacyMenu(for: pod)
+                }
+                Button {
+                    draftServerURL = social.serverURL
+                    draftAuthToken = social.authToken
+                    draftDisplayName = social.displayName
+                    showServerSheet = true
+                } label: {
+                    Label("Server", systemImage: "network")
+                        .font(.system(size: 12, weight: .medium))
+                        .padding(.horizontal, 12)
+                        .frame(height: 36)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
+                }
+                .buttonStyle(.plainHit)
+                .help("Configure Cloudflare Pod server and display name")
+            }
+        }
+    }
+
+    private var connectionPill: some View {
+        let dotColor: Color = {
+            switch social.connectionState {
+            case .connected: return Color.good
+            case .localPreview: return accent
+            case .connecting, .reconnecting: return Color.attention
+            case .offline: return Color.secondaryText
+            }
+        }()
+        return HStack(spacing: 6) {
+            Circle().fill(dotColor).frame(width: 7, height: 7)
+            Text(social.connectionState.label)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.secondaryText)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Capsule().fill(Color.primary.opacity(0.05)))
+    }
+
+    private var ghostToggleButton: some View {
+        Button {
+            social.setGhostMode(hours: social.isGhostMode ? nil : 2)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: social.isGhostMode ? "eye.slash.fill" : "eye.slash")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(social.isGhostMode ? "Ghost on" : "Ghost")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(social.isGhostMode ? Color.attention : Color.primary)
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(social.isGhostMode ? Color.attention.opacity(0.14) : Color.primary.opacity(0.06))
+            )
+        }
+        .buttonStyle(.plainHit)
+        .help("Temporarily hide your live desk presence for 2 hours")
+    }
+
+    private func privacyMenu(for pod: SocialPod) -> some View {
+        Menu {
+            Text("What \(pod.name) can see from your Mac")
+            Divider()
+            ForEach(SocialPrivacyTier.allCases) { tier in
+                Button {
+                    social.setPodPrivacy(tier, for: pod.id)
+                } label: {
+                    HStack {
+                        Text(tier.title)
+                        if pod.myPrivacyTier == tier { Image(systemName: "checkmark") }
+                    }
+                }
+            }
+            Divider()
+            Toggle("Accountability Pact (drift flicker & 👀 nudges)", isOn: Binding(
+                get: { pod.myPactOptIn },
+                set: { social.setPodPactOptIn($0, for: pod.id) }
+            ))
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "lock.shield")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(pod.myPrivacyTier.title)
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plainHit)
+        .menuIndicator(.hidden)
+        .help("Choose your privacy ceiling for this Pod")
+    }
+
+    private var podSwitcherBar: some View {
+        HStack(spacing: 8) {
+            ForEach(social.pods) { pod in
+                let selected = pod.id == social.selectedPod?.id
+                Button {
+                    social.selectedPodId = pod.id
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(pod.name)
+                            .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                        Text("\(pod.members.count)")
+                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(selected ? accent : Color.secondaryText)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(selected ? accent.opacity(0.16) : Color.primary.opacity(0.06)))
+                    }
+                    .foregroundStyle(selected ? Color.primary : Color.secondaryText)
+                    .padding(.horizontal, 14)
+                    .frame(height: 36)
+                    .background(
+                        Capsule().fill(selected ? accent.opacity(0.14) : Color.primary.opacity(0.04))
+                    )
+                }
+                .buttonStyle(.plainHit)
+            }
+
+            Spacer(minLength: 8)
+
+            if let pod = social.selectedPod {
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(pod.inviteCode, forType: .string)
+                    AutopilotToast.shared.showNotice(
+                        title: "Copied invite code \(pod.inviteCode)",
+                        detail: "Send this code to your brother or friend to join \(pod.name).",
+                        accent: accent
+                    )
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 11))
+                        Text(pod.inviteCode)
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    }
+                    .foregroundStyle(Color.secondaryText)
+                    .padding(.horizontal, 12)
+                    .frame(height: 34)
+                    .background(Capsule().fill(Color.primary.opacity(0.05)))
+                }
+                .buttonStyle(.plainHit)
+                .help("Copy invite code for \(pod.name)")
+            }
+
+            Button {
+                draftInviteCode = ""
+                showJoinPod = true
+            } label: {
+                Text("Join code")
+                    .font(.system(size: 12, weight: .medium))
+                    .padding(.horizontal, 12)
+                    .frame(height: 34)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+            }
+            .buttonStyle(.plainHit)
+
+            Button {
+                draftPodName = ""
+                draftPodStyle = .brotherPact
+                showCreatePod = true
+            } label: {
+                Label("New Pod", systemImage: "plus")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .frame(height: 34)
+                    .background(Capsule().fill(accent))
+            }
+            .buttonStyle(.plainHit)
+        }
+    }
+
+    // MARK: - Active Co-Op Synced Sprint Banner
+
+    private func activeCoopBanner(coop: SocialCoopSession, pod: SocialPod) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            let rem = coop.remainingSeconds(at: ctx.date)
+            let flame = coop.sharedFlameSeconds(at: ctx.date)
+            let participants = pod.members.filter { coop.participantIds.contains($0.userId) }
+
+            HStack(spacing: 16) {
+                ZStack {
+                    Circle()
+                        .fill((coop.isFlameIntact ? Color.orange : Color.secondaryText).opacity(0.15))
+                        .frame(width: 44, height: 44)
+                    Image(systemName: coop.isFlameIntact ? "flame.fill" : "flame.slash")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(coop.isFlameIntact ? Color.orange : Color.secondaryText)
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text("Focus Together · \(participants.count) locked in")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text(coop.isFlameIntact ? "Shared flame \(formatClock(flame))" : "Duo flame broke")
+                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(coop.isFlameIntact ? Color.orange : Color.secondaryText)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill((coop.isFlameIntact ? Color.orange : Color.secondaryText).opacity(0.12)))
+                    }
+                    Text("Verified minutes in this shared block earn 1.5× competition points. Staying distraction-free earns a Clean Duo.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.secondaryText)
+                }
+
+                Spacer()
+
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(formatClock(rem))
+                        .font(.system(size: 22, weight: .bold).monospacedDigit())
+                    Text("left together")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.secondaryText)
+                }
+
+                Button("Leave") {
+                    social.leaveActiveCoop(in: pod.id)
+                }
+                .font(.system(size: 12, weight: .medium))
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
+                .buttonStyle(.plainHit)
+            }
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(accent.opacity(0.08))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(accent.opacity(0.28), lineWidth: 1))
+            )
+        }
+    }
+
+    // MARK: - Reward Mailbox
+
+    @ViewBuilder
+    private var mailboxBanner: some View {
+        let queued = social.mailbox.queuedDuringFocus.count
+        let unread = social.mailbox.delivered.filter { !$0.read }
+
+        if social.isUserFocusing && queued > 0 {
+            HStack(spacing: 10) {
+                Image(systemName: "tray.full.fill").foregroundStyle(accent)
+                Text("\(queued) social update\(queued == 1 ? "" : "s") held quietly in your Reward Mailbox until this focus block ends.")
+                    .font(.system(size: 13, weight: .medium))
+                Spacer()
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.04)))
+        } else if !unread.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("Reward Mailbox", systemImage: "sparkles")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.good)
+                    Spacer()
+                    Button("Mark read") { social.markMailboxRead() }
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.secondaryText)
+                        .buttonStyle(.plainHit)
+                }
+                ForEach(unread.prefix(4)) { ev in
+                    HStack(spacing: 8) {
+                        Text(ev.emoji ?? "🔥")
+                        Text(ev.message).font(.system(size: 13))
+                        Spacer()
+                        Text(ev.createdAt, style: .relative)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.secondaryText)
+                    }
+                }
+            }
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Color.good.opacity(0.08))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.good.opacity(0.25), lineWidth: 1))
+            )
+        }
+    }
+
+    // MARK: - Live Desks Grid
+
+    private func liveDesksSection(pod: SocialPod) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Live desks")
+                    .font(.system(size: 15, weight: .semibold))
+                Text("Outer ring is today's verified Focus goal; inner ring is longest unbroken distraction-free stretch.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.secondaryText)
+            }
+
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 14)], spacing: 14) {
+                    ForEach(pod.members) { member in
+                        deskCard(member: member, pod: pod, now: ctx.date)
+                    }
+                }
+            }
+        }
+    }
+
+    private func deskCard(member: SocialPresence, pod: SocialPod, now: Date) -> some View {
+        let isMe = member.userId == social.userId
+        let ringColor = colorForToken(member.colorToken)
+        let elapsed = member.elapsedSeconds(at: now)
+        let streak = member.liveStreakSeconds(at: now)
+        let canJoin = !isMe && member.isLiveFocusing && !(pod.activeCoop?.participantIds.contains(social.userId) ?? false)
+        let canTap = !isMe && social.myLivePresence.map {
+            SocialScoring.canSendDeskTap(sender: $0, recipient: member, lastTapToRecipientAt: nil, now: now)
+        } ?? false
+        let canEyes = !isMe && pod.myPactOptIn && member.pactEnabled && member.status == .drifting
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 14) {
+                twinRings(
+                    focusProgress: member.focusRingProgress,
+                    deepProgress: member.deepRingProgress,
+                    focusColor: member.focusRingProgress >= 1.0 ? Color.good : ringColor,
+                    monogram: member.monogram,
+                    isDrifting: member.status == .drifting
+                )
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(isMe ? "\(member.displayName) (You)" : member.displayName)
+                            .font(.system(size: 15, weight: .semibold))
+                        if member.friendStreakDays > 0 && !isMe {
+                            Text("🔥 \(member.friendStreakDays)d")
+                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(Color.orange)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color.orange.opacity(0.12)))
+                        }
+                        Spacer(minLength: 4)
+                        statusPill(member: member)
+                    }
+
+                    HStack(spacing: 8) {
+                        Text("\(durationText(minutes: Double(member.todayVerifiedMinutes))) / \(durationText(minutes: Double(member.dailyGoalMinutes)))")
+                            .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                        Text("·")
+                            .foregroundStyle(Color.secondaryText)
+                        Text("Deep \(member.longestStretchMinutes)m / \(member.deepTargetMinutes)m")
+                            .font(.system(size: 12).monospacedDigit())
+                            .foregroundStyle(Color.secondaryText)
+                    }
+
+                    if member.isLiveFocusing {
+                        HStack(spacing: 8) {
+                            if let cat = member.categoryLabel {
+                                Text(cat)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(ringColor)
+                            }
+                            Text(formatClock(elapsed))
+                                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                                .foregroundStyle(Color.secondaryText)
+                            if streak >= 60 {
+                                Label(formatClock(streak), systemImage: "flame.fill")
+                                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(Color.orange)
+                            }
+                            Text(member.verification.badgeLabel)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(member.verification == .verifiedDesk ? Color.good : Color.secondaryText)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill((member.verification == .verifiedDesk ? Color.good : Color.secondaryText).opacity(0.12)))
+                        }
+                    } else if let line = member.headline {
+                        Text(line)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.secondaryText)
+                            .lineLimit(1)
+                    }
+                }
+            }
+
+            if !isMe {
+                HStack(spacing: 8) {
+                    if canJoin {
+                        Button {
+                            social.joinMemberBlock(member, in: pod.id)
+                        } label: {
+                            Label("Join block", systemImage: "person.2.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 12)
+                                .frame(height: 32)
+                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(ringColor))
+                        }
+                        .buttonStyle(.plainHit)
+                    }
+
+                    if canEyes {
+                        Button {
+                            social.sendEyesBack(to: member, in: pod.id)
+                        } label: {
+                            Text("Eyes back 👀")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Color.attention)
+                                .padding(.horizontal, 12)
+                                .frame(height: 32)
+                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.attention.opacity(0.14)))
+                        }
+                        .buttonStyle(.plainHit)
+                    } else if canTap {
+                        Button {
+                            social.sendDeskTap(to: member, in: pod.id)
+                        } label: {
+                            Label("Tap desk", systemImage: "hand.tap")
+                                .font(.system(size: 12, weight: .medium))
+                                .padding(.horizontal, 12)
+                                .frame(height: 32)
+                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
+                        }
+                        .buttonStyle(.plainHit)
+                    }
+
+                    Spacer()
+
+                    HStack(spacing: 4) {
+                        ForEach(["🔥", "👏", "🫡"], id: \.self) { emoji in
+                            Button {
+                                social.sendCheer(emoji: emoji, to: member, in: pod.id)
+                            } label: {
+                                Text(emoji)
+                                    .font(.system(size: 13))
+                                    .frame(width: 30, height: 30)
+                                    .background(Circle().fill(Color.primary.opacity(0.05)))
+                            }
+                            .buttonStyle(.plainHit)
+                            .help("Send \(emoji) to \(member.displayName)'s Reward Mailbox")
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(.background.secondary)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(member.status == .drifting ? Color.attention.opacity(0.55) : Color.primary.opacity(0.06), lineWidth: 1)
+                )
+        )
+    }
+
+    private func twinRings(focusProgress: Double, deepProgress: Double, focusColor: Color, monogram: String, isDrifting: Bool) -> some View {
+        ZStack {
+            Circle().stroke(focusColor.opacity(0.16), lineWidth: 6)
+            Circle()
+                .trim(from: 0, to: min(1.0, max(0.02, focusProgress)))
+                .stroke(isDrifting ? Color.attention : focusColor, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+
+            Circle().stroke(Color.orange.opacity(0.16), lineWidth: 5).padding(9)
+            Circle()
+                .trim(from: 0, to: min(1.0, max(0.02, deepProgress)))
+                .stroke(Color.orange, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .padding(9)
+
+            Text(monogram)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Color.primary)
+        }
+        .frame(width: 60, height: 60)
+    }
+
+    private func statusPill(member: SocialPresence) -> some View {
+        let (text, color): (String, Color) = {
+            switch member.status {
+            case .focusing: return ("Focusing", Color.good)
+            case .drifting: return ("Drifting", Color.attention)
+            case .onBreak: return ("Break", CategoryGroup.freeTime.color)
+            case .scheduled: return ("In session", CategoryGroup.school.color)
+            case .wellbeing: return ("Wellbeing", CategoryGroup.wellbeing.color)
+            case .restDay: return ("Rest day", Color.secondaryText)
+            case .ghost: return ("Ghost", Color.secondaryText)
+            case .idle: return ("Idle", Color.secondaryText)
+            case .offline: return ("Offline", Color.secondaryText)
+            }
+        }()
+        return HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(text).font(.system(size: 11, weight: .semibold))
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(color.opacity(0.12)))
+    }
+
+    // MARK: - Focus-Safe Veil
+
+    private var focusSafeVeil: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(accent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Day ribbons, crowns, and wager standings pause while you focus")
+                    .font(.system(size: 14, weight: .semibold))
+                Text("Live desks stay glanceable for co-working. Everything else opens cleanly when your block ends.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.secondaryText)
+            }
+            Spacer()
+            Button("Peek anyway") {
+                revealWhileFocusing = true
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Color.secondaryText)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
+            .buttonStyle(.plainHit)
+        }
+        .padding(18)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
+    }
+
+    // MARK: - 2-Up 24h Day Ribbons
+
+    private func twoUpRibbonsSection(pod: SocialPod) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Today side by side")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("Compressed 24-hour focus ribbons (4 AM to 4 AM). Shows focus rhythm and verified blocks, never raw window titles.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.secondaryText)
+                }
+                Spacer()
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(pod.todayRibbons) { ribbon in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(ribbon.userId == social.userId ? "\(ribbon.displayName) (You)" : ribbon.displayName)
+                                .font(.system(size: 13, weight: .semibold))
+                            if let line = ribbon.headline {
+                                Text("· \(line)")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Color.secondaryText)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Text("\(durationText(minutes: Double(ribbon.verifiedFocusMinutes))) verified · 🔥 \(ribbon.longestUnbrokenMinutes)m")
+                                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                                .foregroundStyle(Color.secondaryText)
+                        }
+
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.primary.opacity(0.06))
+                                ForEach(Array(ribbon.segments.enumerated()), id: \.offset) { _, seg in
+                                    let x = geo.size.width * CGFloat(seg.startMin) / 1440.0
+                                    let w = max(3, geo.size.width * CGFloat(seg.endMin - seg.startMin) / 1440.0)
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .fill(colorForToken(seg.colorToken).opacity(seg.verified ? 0.92 : 0.45))
+                                        .frame(width: w, height: 18)
+                                        .offset(x: x)
+                                }
+                            }
+                        }
+                        .frame(height: 18)
+                    }
+                }
+
+                HStack {
+                    ForEach(["4a", "8a", "12p", "4p", "8p", "12a", "4a"], id: \.self) { label in
+                        Text(label)
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(Color.secondaryText)
+                        if label != "4a" || true { Spacer() }
+                    }
+                }
+                .padding(.top, 2)
+            }
+            .padding(16)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
+        }
+    }
+
+    // MARK: - Crowns, Boss Fight & Weekly Wagers
+
+    private func crownsAndRivalryGrid(pod: SocialPod) -> some View {
+        let crowns = SocialScoring.evaluateDailyCrowns(ribbons: pod.todayRibbons)
+        return VStack(alignment: .leading, spacing: 14) {
+            if !crowns.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Today's crowns")
+                        .font(.system(size: 15, weight: .semibold))
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 10)], spacing: 10) {
+                        ForEach(crowns) { crown in
+                            HStack(spacing: 10) {
+                                Image(systemName: crown.kind.symbol)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(CategoryGroup.career.color)
+                                    .frame(width: 24)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(crown.kind.rawValue)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(Color.secondaryText)
+                                    Text(crown.winnerName)
+                                        .font(.system(size: 13, weight: .semibold))
+                                    Text(crown.metricText)
+                                        .font(.system(size: 11).monospacedDigit())
+                                        .foregroundStyle(Color.secondaryText)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(12)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.background.secondary))
+                        }
+                    }
+                }
+            }
+
+            HStack(alignment: .top, spacing: 14) {
+                if let boss = pod.bossFight {
+                    bossFightCard(boss: boss, pod: pod)
+                }
+                wagersCard(pod: pod)
+            }
+        }
+    }
+
+    private func bossFightCard(boss: SocialBossFight, pod: SocialPod) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Circle boss fight · \(boss.bossName)")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("\(boss.weekLabel) · Verified minutes deal damage; stretches past 45m crit 2×")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.secondaryText)
+                }
+                Spacer()
+                Text(boss.isDefeated ? "Defeated!" : "\(boss.remainingHP) HP left")
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(boss.isDefeated ? Color.good : CategoryGroup.career.color)
+            }
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.08))
+                    Capsule()
+                        .fill(boss.isDefeated ? Color.good : CategoryGroup.career.color)
+                        .frame(width: max(8, geo.size.width * boss.progress))
+                }
+            }
+            .frame(height: 10)
+
+            HStack(spacing: 12) {
+                ForEach(pod.members) { m in
+                    let dmg = boss.damageByUser[m.userId] ?? 0
+                    Text("\(m.displayName): \(dmg) dmg")
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundStyle(Color.secondaryText)
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
+    }
+
+    private func wagersCard(pod: SocialPod) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Weekly competitions")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("Locked goals at start (max 300 pts/day, 1.5× Focus Together)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.secondaryText)
+                }
+                Spacer()
+                if pod.members.contains(where: { $0.userId != social.userId }) {
+                    Button {
+                        draftWagerOpponentId = pod.members.first(where: { $0.userId != social.userId })?.userId ?? ""
+                        showWagerSheet = true
+                    } label: {
+                        Label("New", systemImage: "plus")
+                            .font(.system(size: 11, weight: .semibold))
+                            .padding(.horizontal, 10)
+                            .frame(height: 28)
+                            .background(Capsule().fill(Color.primary.opacity(0.07)))
+                    }
+                    .buttonStyle(.plainHit)
+                }
+            }
+
+            if pod.wagers.isEmpty {
+                Text("Start a 7-day 1-on-1 wager with a friendly stake like coffee or Chipotle.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.secondaryText)
+            } else {
+                ForEach(pod.wagers.prefix(3)) { wager in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(wager.title).font(.system(size: 13, weight: .semibold))
+                            Spacer()
+                            Text(wager.stakeText)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(accent)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(accent.opacity(0.12)))
+                        }
+                        HStack(spacing: 14) {
+                            ForEach(wager.participantIds, id: \.self) { uid in
+                                let name = pod.members.first(where: { $0.userId == uid })?.displayName ?? (uid == social.userId ? social.displayName : "Friend")
+                                let pts = wager.scoresByUser[uid] ?? 0
+                                Text("\(name): \(pts) pts")
+                                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(Color.secondaryText)
+                            }
+                            Spacer()
+                            Text(wager.metric.rawValue)
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color.secondaryText)
+                        }
+                    }
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
+    }
+
+    private var emptyPodState: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Start a small Pod with your brother or friends")
+                .font(.system(size: 18, weight: .semibold))
+            Text("Create a Pod to get a 6-character invite code, or join one with a code.")
+                .font(.system(size: 13))
+                .foregroundStyle(Color.secondaryText)
+            HStack(spacing: 10) {
+                Button("Create Pod") { showCreatePod = true }
+                    .buttonStyle(.borderedProminent)
+                Button("Join with code") { showJoinPod = true }
+                    .buttonStyle(.bordered)
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
+    }
+
+    // MARK: - Sheets
+
+    private var createPodSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Create a Pod").font(.system(size: 18, weight: .bold))
+            Text("Small invite-only rooms (2–12 people) for ambient accountability.")
+                .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+            TextField("Pod name (e.g. Brothers, Roommates)", text: $draftPodName)
+                .textFieldStyle(.roundedBorder)
+            Picker("Style", selection: $draftPodStyle) {
+                ForEach(SocialPodStyle.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            HStack {
+                Spacer()
+                Button("Cancel") { showCreatePod = false }
+                Button("Create") {
+                    let name = draftPodName
+                    let style = draftPodStyle
+                    showCreatePod = false
+                    Task { await social.createPod(name: name, style: style) }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(draftPodName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(22)
+        .frame(width: 400)
+    }
+
+    private var joinPodSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Join a Pod").font(.system(size: 18, weight: .bold))
+            Text("Enter the invite code shared by your brother or friend.")
+                .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+            TextField("Invite code (e.g. BROS-42K)", text: $draftInviteCode)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 14, design: .monospaced))
+            HStack {
+                Spacer()
+                Button("Cancel") { showJoinPod = false }
+                Button("Join") {
+                    let code = draftInviteCode
+                    showJoinPod = false
+                    Task { await social.joinPod(inviteCode: code) }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(draftInviteCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(22)
+        .frame(width: 380)
+    }
+
+    private var serverConfigSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Circle server & identity").font(.system(size: 18, weight: .bold))
+            Text("Point Focus at your deployed Cloudflare Pod Worker (`backend/social-worker`) for real-time cross-Mac sync. Leave blank to stay in Local Preview.")
+                .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Display name").font(.system(size: 12, weight: .semibold))
+                TextField("Your name", text: $draftDisplayName).textFieldStyle(.roundedBorder)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Worker URL").font(.system(size: 12, weight: .semibold))
+                TextField("https://focus-social.your-domain.workers.dev", text: $draftServerURL).textFieldStyle(.roundedBorder)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Auth token (optional for local dev)").font(.system(size: 12, weight: .semibold))
+                SecureField("Bearer token", text: $draftAuthToken).textFieldStyle(.roundedBorder)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { showServerSheet = false }
+                Button("Save") {
+                    social.updateDisplayName(draftDisplayName)
+                    social.configureServer(url: draftServerURL, token: draftAuthToken)
+                    showServerSheet = false
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(22)
+        .frame(width: 440)
+    }
+
+    private var createWagerSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Start a 7-day wager").font(.system(size: 18, weight: .bold))
+            Text("Daily goals lock at the start (60m minimum floor) so competition stays fair across different schedules.")
+                .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            if let pod = social.selectedPod {
+                let peers = pod.members.filter { $0.userId != social.userId }
+                Picker("Opponent", selection: $draftWagerOpponentId) {
+                    ForEach(peers) { Text($0.displayName).tag($0.userId) }
+                }
+                Picker("Metric", selection: $draftWagerMetric) {
+                    ForEach(SocialWager.Metric.allCases) { Text($0.rawValue).tag($0) }
+                }
+                TextField("Friendly stake (e.g. Loser buys Chipotle)", text: $draftWagerStake)
+                    .textFieldStyle(.roundedBorder)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { showWagerSheet = false }
+                    Button("Start wager") {
+                        if let opp = peers.first(where: { $0.userId == draftWagerOpponentId }) ?? peers.first {
+                            social.createWager(in: pod.id, opponent: opp, metric: draftWagerMetric, stakeText: draftWagerStake)
+                        }
+                        showWagerSheet = false
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+        .padding(22)
+        .frame(width: 420)
+    }
+
+    // MARK: - Helpers
+
+    private func colorForToken(_ token: String) -> Color {
+        switch token {
+        case "blue": CategoryGroup.school.color
+        case "orange": CategoryGroup.career.color
+        case "purple": CategoryGroup.learning.color
+        case "cyan": CategoryGroup.wellbeing.color
+        default: CategoryGroup.freeTime.color
+        }
+    }
+
+    private func formatClock(_ totalSeconds: Int) -> String {
+        let s = max(0, totalSeconds)
+        let h = s / 3600
+        let m = (s % 3600) / 60
+        let sec = s % 60
+        if h > 0 { return String(format: "%d:%02d:%02d", h, m, sec) }
+        return String(format: "%d:%02d", m, sec)
+    }
+}

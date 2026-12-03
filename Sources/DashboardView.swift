@@ -9,6 +9,7 @@ import SwiftUI
 enum DashboardDestination: String, CaseIterable, Identifiable {
     case day = "Today"
     case week = "Week"
+    case circle = "Circle"
     case courses = "Courses"
     case prep = "Interview Prep"
     case recruiting = "Recruiting"
@@ -17,14 +18,26 @@ enum DashboardDestination: String, CaseIterable, Identifiable {
     case notes = "Notes"
     case settings = "Settings"
 
-    static let coreItems: [DashboardDestination] = [.day, .week, .courses, .prep, .recruiting, .insights]
+    static let coreItems: [DashboardDestination] = [.day, .week, .circle, .courses, .prep, .recruiting, .insights]
     static let workspaceItems: [DashboardDestination] = [.reader, .notes]
+
+    var requiredModule: FocusModule? {
+        switch self {
+        case .courses: .courses
+        case .prep: .interviewPrep
+        case .recruiting: .recruiting
+        case .reader: .reader
+        case .notes: .notes
+        case .day, .week, .circle, .insights, .settings: nil
+        }
+    }
 
     /// Old names still open the page that replaced them.
     init?(name: String) {
         switch name {
         case "Day", "Today", "Review", "Ask", "Ask Focus", "Coach": self = .day
         case "Week", "Trends": self = .week
+        case "Circle", "Friends", "Social", "Pods": self = .circle
         case "Courses", "Classes", "Finals": self = .courses
         case "Prep", "Interview Prep": self = .prep
         case "Recruiting", "Jobs", "Pipeline": self = .recruiting
@@ -42,6 +55,7 @@ enum DashboardDestination: String, CaseIterable, Identifiable {
         switch self {
         case .day: "calendar.day.timeline.left"
         case .week: "calendar"
+        case .circle: "person.2.fill"
         case .courses: "books.vertical"
         case .prep: "chevron.left.forwardslash.chevron.right"
         case .recruiting: "briefcase"
@@ -55,14 +69,15 @@ enum DashboardDestination: String, CaseIterable, Identifiable {
     var help: String {
         switch self {
         case .day: "Today's calendar, live synthesis, timer log, and quick fixes"
-        case .week: "Last 7 days: focus rhythm, courses, exams, and interview prep"
+        case .week: "Last 7 days: focus rhythm, courses, exams, and goals"
+        case .circle: "Ambient co-presence Pods, live desks, Focus Together sprints, and weekly competitions"
         case .courses: "Course pages, semester shaky notebook, and finals drills"
         case .prep: "Daily 1–2h interview prep hub across SWE, Quant, and ML"
         case .recruiting: "Recruiting pipeline, targets, OAs, and interviews"
         case .insights: "Goals, distraction-free focus stretches, AI usage, and accuracy"
         case .reader: "Saved articles, arXiv papers, PDFs, and highlights"
         case .notes: "Quick distraction dump and scratchpad"
-        case .settings: "Timer, tracking, YouTube filter, and iCloud sync"
+        case .settings: "Workspace modules, timer, screen tracking, and sync"
         }
     }
 }
@@ -297,6 +312,8 @@ struct DashboardView: View {
     @ObservedObject private var readerStore = ReaderStore.shared
     @ObservedObject private var courseHub = CourseHubStore.shared
     @ObservedObject private var recruiting = RecruitingStore.shared
+    @ObservedObject private var profileStore = WorkspaceProfileStore.shared
+    @ObservedObject private var socialStore = SocialStore.shared
     let openZetamac: () -> Void
     let openReview: () -> Void
     let openOnboarding: (() -> Void)?
@@ -624,8 +641,16 @@ struct DashboardView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    sidebarSection("Focus", items: DashboardDestination.coreItems)
-                    sidebarSection("Workspace", items: DashboardDestination.workspaceItems)
+                    let visibleCore = DashboardDestination.coreItems.filter { item in
+                        item.requiredModule.map { profileStore.isEnabled($0) } ?? true
+                    }
+                    let visibleWorkspace = DashboardDestination.workspaceItems.filter { item in
+                        item.requiredModule.map { profileStore.isEnabled($0) } ?? true
+                    }
+                    sidebarSection("Focus", items: visibleCore)
+                    if !visibleWorkspace.isEmpty {
+                        sidebarSection("Workspace", items: visibleWorkspace)
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
@@ -696,6 +721,15 @@ struct DashboardView: View {
 
     private func sidebarBadge(for item: DashboardDestination) -> (text: String, color: Color)? {
         switch item {
+        case .circle:
+            if socialStore.activeCoop != nil {
+                return ("2× live", Color.orange)
+            }
+            let live = socialStore.liveFocusingFriendsCount
+            if live > 0 { return ("\(live) live", Color.good) }
+            let unread = socialStore.mailbox.unreadCount
+            if unread > 0 && !socialStore.isUserFocusing { return ("\(unread) new", accent) }
+            return nil
         case .courses:
             if let soon = courseHub.courses.compactMap(\.daysUntilExam).min(), soon <= 14 {
                 return ("\(soon)d", soon <= 4 ? Color.attention : Color.secondaryText)
@@ -804,6 +838,8 @@ struct DashboardView: View {
                         }
                     }
                 }
+            case .circle:
+                CircleView(timer: timerManager, settings: settings)
             case .courses:
                 CoursesView(timerManager: timerManager, recallStore: recallStore,
                             initialCourseCode: navigation.selectedCourseCode,
@@ -1591,6 +1627,7 @@ private struct SidebarTimerCard: View {
     @ObservedObject var timer: TimerManager
     @ObservedObject var store: SessionStore
     @ObservedObject var settings: AppSettings
+    @ObservedObject private var social = SocialStore.shared
 
     private var onBreak: Bool { timer.isActive && timer.isOnBreak }
 
@@ -1643,7 +1680,7 @@ private struct SidebarTimerCard: View {
         ForEach([CategoryGroup.school, .career, .learning], id: \.self) { g in
             let items = focusTags(for: g)
             if !items.isEmpty {
-                Section(g.rawValue) {
+                Section(g.displayName) {
                     ForEach(items, id: \.self) { t in
                         Button(t) { pick(t) }
                     }
@@ -1702,9 +1739,16 @@ private struct SidebarTimerCard: View {
                                 Capsule().fill(Color.primary.opacity(0.08))
                                 Capsule().fill(mins >= goal ? Color.good : accent)
                                     .frame(width: mins > 0 ? max(4, geo.size.width * CGFloat(min(1, mins / goal))) : 0)
+                                if let ghost = social.todayGhostLeader, ghost.progress > 0 {
+                                    RoundedRectangle(cornerRadius: 1)
+                                        .fill(Color.orange.opacity(0.85))
+                                        .frame(width: 2.5, height: 8)
+                                        .offset(x: max(0, min(geo.size.width - 2.5, geo.size.width * CGFloat(ghost.progress))))
+                                        .help("\(ghost.name): \(durationText(minutes: Double(ghost.minutes))) verified today")
+                                }
                             }
                         }
-                        .frame(height: 4)
+                        .frame(height: 6)
                         HStack {
                             Text(durationText(minutes: mins))
                                 .font(.system(size: 11, weight: .medium)).monospacedDigit()
@@ -2672,11 +2716,12 @@ struct InsightsSection: View {
     }
 
     private static func coachLetter(client: XAIClient, facts: String) async throws -> String {
+        let persona = WorkspaceTaxonomy.active.personaSummary
         let system = """
-        Write a short weekly letter (150–250 words) to a Yale CS student preparing for quant and SWE interviews, \
+        Write a short weekly letter (150–250 words) to the user (\(persona)), \
         from their own tracking data. Plain, warm, specific; no headings, no bullet lists, no flattery. \
-        Say what went well with numbers, the one pattern most worth changing (which course or goal got too little, \
-        practice vs. reading, when they drift), and one concrete plan for next week. Address them as "you". \
+        Say what went well with numbers, the one pattern most worth changing (which category or goal got too little, \
+        deep focus vs. fragmented work, when they drift), and one concrete plan for next week. Address them as "you". \
         Use only the facts given; don't invent courses, exams or numbers.
         """
         let schema: [String: Any] = [
