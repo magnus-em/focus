@@ -479,7 +479,23 @@ struct CircleView: View {
                 }
             }
 
-            if !isMe {
+            if isMe {
+                HStack(spacing: 8) {
+                    Label(social.isGhostMode ? "Hidden in Ghost Mode" : "Sharing: \(pod.myPrivacyTier.title)", systemImage: social.isGhostMode ? "eye.slash" : "lock.shield")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.secondaryText)
+                    Spacer()
+                    if pod.myPactOptIn {
+                        Text("Pact active")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.good)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.good.opacity(0.12)))
+                    }
+                }
+                .frame(height: 32)
+            } else {
                 HStack(spacing: 8) {
                     if canJoin {
                         Button {
@@ -540,6 +556,7 @@ struct CircleView: View {
             }
         }
         .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(.background.secondary)

@@ -32,7 +32,7 @@ fi
 echo "── Building release binary (Focus $VERSION build $BUILD_NUMBER · $BUNDLE_ID) ──"
 swift build -c release
 
-OUT_DIR="$PWD/.build/release-dist"
+OUT_DIR="$PWD/.build/release-dist.noindex"
 APP="$OUT_DIR/Focus.app"
 DMG="$OUT_DIR/Focus-$VERSION.dmg"
 rm -rf "$OUT_DIR"
@@ -128,6 +128,8 @@ hdiutil create -volname "Focus $VERSION" -srcfolder "$DMG_ROOT" -ov -format UDZO
 rm -rf "$DMG_ROOT"
 
 codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$APP" 2>/dev/null || true
+rm -rf "$APP"
 
 if [ -z "${SKIP_NOTARIZE:-}" ] && [ -n "${NOTARY_PROFILE:-}" ]; then
     echo "── Submitting to Apple Notary Service (profile: $NOTARY_PROFILE) ──"

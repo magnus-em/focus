@@ -586,7 +586,15 @@ final class SocialStore: ObservableObject {
         let dayKey = ISO8601DateFormatter.dayOnly.string(from: rollover)
         let isRest = StrategistStore.shared.lifeContext.mode == .recovery || StrategistStore.shared.lifeContext.mode == .travel
 
-        let ribbon = SocialProjector.buildDayRibbon(
+        let calTotals = FocusStats.focusCategoryMinutes(
+            store.sessions,
+            live: timerManager?.currentInProgressSession,
+            on: now,
+            through: now,
+            lifeTags: lifeSet
+        )
+        let calendarTodayFocusMins = Int(calTotals.values.reduce(0, +).rounded())
+        var ribbon = SocialProjector.buildDayRibbon(
             userId: userId,
             displayName: displayName,
             localDayKey: dayKey,
@@ -600,6 +608,12 @@ final class SocialStore: ObservableObject {
             tier: maxActivePrivacyTier,
             now: now
         )
+        if calendarTodayFocusMins > ribbon.totalFocusMinutes {
+            ribbon.totalFocusMinutes = calendarTodayFocusMins
+            if settings.screenWatch {
+                ribbon.verifiedFocusMinutes = max(ribbon.verifiedFocusMinutes, calendarTodayFocusMins)
+            }
+        }
         myTodayRibbon = ribbon
         syncMyRibbonIntoPods(ribbon)
         evaluateLocalEdge(force: forceEdge)
