@@ -161,4 +161,18 @@ final class CoachCourseTests: XCTestCase {
         XCTAssertNil(CoachCourse.stretch(start: at(15, 0), end: at(16, 0), category: "SWE", records: day, context: context))
         XCTAssertNil(CoachCourse.stretch(start: at(15, 0), end: at(16, 0), category: "Math", records: [], context: context))
     }
+
+    /// 12/3: an AI startup watchlist chat during Discrete Math (MATH 244, subject Math)
+    /// must not be attributed to MATH 244 just because the timer was on Class, while
+    /// CPSC 4585 (category HW) still captures MCMC/Gibbs chats in class.
+    func testOtherSubjectDuringClassIsNotAttributedToCalendarCourse() {
+        let discrete = CoachCourse.ClassEvent(start: at(13, 5), end: at(14, 20), title: "Discrete Math")
+        let prob = CoachCourse.ClassEvent(start: at(16, 0), end: at(17, 15), title: "Probabilistic Programming")
+        let context = CoachCourse.Context(classes: [discrete, prob])
+        let aiStartup = rec(14, 0, title: "AI Startup Briefing Setup", screen: "AI", tracked: "Class")
+        let mcmc = rec(16, 30, title: "Explain MCMC Intuitively", screen: "AI", tracked: "Class")
+        let courses = CoachCourse.attribute([aiStartup, mcmc], context: context)
+        XCTAssertNil(courses[aiStartup.source.id])
+        XCTAssertEqual(courses[mcmc.source.id], .init(course: "CPSC 4585", basis: .calendar))
+    }
 }

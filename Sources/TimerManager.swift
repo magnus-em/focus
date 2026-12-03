@@ -57,6 +57,8 @@ class TimerManager: ObservableObject {
     var sessionStore: SessionStore?
     /// Fired after a command from another device (phone Shortcut, etc.) is applied.
     var onCommandApplied: ((TimerCommand) -> Void)?
+    /// Fired when the user manually starts, switches to, or relabels the running block as `Class`.
+    var onManualClassStart: ((Date) -> Void)?
     /// Fired when a focus segment is saved because the user switched, stopped
     /// or took a break (not on auto-finalize or crash recovery).
     var onFocusSegmentSaved: ((WorkSession) -> Void)?
@@ -176,11 +178,15 @@ class TimerManager: ObservableObject {
     }
 
     func start() {
+        let startingFreshClass = core.block == nil && currentLabel == "Class"
         lastStopWasAutoAway = false
         cancelPauseGrace()
         perform("start") { core, now in
             if core.block != nil { return core.resume(now: now) }
             return core.begin(isBreak: false, label: currentLabel, kinds: [], plannedSeconds: totalTime, at: now, now: now)
+        }
+        if startingFreshClass, let start = sessionStartTime {
+            onManualClassStart?(start)
         }
     }
 
@@ -191,20 +197,26 @@ class TimerManager: ObservableObject {
 
     /// Rename the running block without splitting it (undo of a screen
     /// auto-switch). Focus ↔ focus only, so the countdown stays as it is.
-    func relabelRunning(_ label: String) {
+    func relabelRunning(_ label: String, automatic: Bool = false) {
         guard isActive, currentPhase == .work, label != currentLabel else { return }
         perform("relabel \(label)") { core, now in core.relabel(label, workSeconds: workDuration, now: now) }
+        if !automatic, label == "Class", let start = sessionStartTime {
+            onManualClassStart?(start)
+        }
     }
 
     /// Split the timeline at `date`: whatever was running is saved up to
     /// then, and focus on `label` runs from then. A focus segment under a
     /// minute is relabeled rather than saved.
-    func switchTo(_ label: String, at requested: Date = Date()) {
+    func switchTo(_ label: String, at requested: Date = Date(), automatic: Bool = false) {
         lastStopWasAutoAway = false
         AwayPanel.dismissAll()
         cancelPauseGrace()
         perform("switch \(label)", notify: true) { core, now in
             core.switchTo(label, at: requested, workSeconds: workDuration, now: now)
+        }
+        if !automatic, label == "Class", let start = sessionStartTime {
+            onManualClassStart?(start)
         }
     }
 
@@ -251,6 +263,9 @@ class TimerManager: ObservableObject {
                 return core.startBreak(minutes: command.minutes, label: currentLabel, at: command.createdAt,
                                        now: now, id: command.id)
             }
+        }
+        if command.action == .switchTo, command.label == "Class", let start = sessionStartTime {
+            onManualClassStart?(start)
         }
     }
 

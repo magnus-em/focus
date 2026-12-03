@@ -618,6 +618,10 @@ final class AwayPromptModel: ObservableObject {
         if let onKeep { onKeep() } else { onClose?() }
     }
 
+    func closeCard() {
+        if let onClose { onClose() } else { onKeep?() }
+    }
+
     init(icon: String, title: String, subtitle: String, question: String, keep: String?, options: [String?], tags: [String]) {
         self.icon = icon
         self.title = title
@@ -753,14 +757,14 @@ struct AwayPromptView: View {
                         .foregroundStyle(Color.secondaryText)
                 }
                 Spacer()
-                Button { model.dismissCard() } label: {
+                Button { model.closeCard() } label: {
                     Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.secondaryText)
                         .iconTarget()
                 }
                 .buttonStyle(.plainHit)
                 .padding(-6)
                 .keyboardShortcut(.cancelAction)
-                .help((model.keep.map { "\($0) — change nothing" } ?? "Dismiss") + " (⌃⌥⌘\\)")
+                .help("Dismiss without answering")
                 .accessibilityLabel("Dismiss")
             }
 

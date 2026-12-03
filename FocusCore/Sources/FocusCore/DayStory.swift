@@ -495,11 +495,14 @@ public enum DayStory {
         let tracking = tracked.map { MorningReviewPlanner.Tracking(start: $0.start, end: $0.end, category: $0.label) }
         for c in MorningReviewPlanner.candidates(observations: observed, tracking: tracking, reviewed: [],
                                                  from: dayStart, to: dayEnd, minimumMinutes: 10) {
-            guard let seen = c.screen, let tr = c.tracked, !c.uncertain, !c.overlappingTracking, tr != "Class",
-                  tr != "Sleep", !classTimes.contains(where: { $0.0 < c.end && $0.1 > c.start }) else { continue }
-            let running = tracked.contains { $0.running && $0.start <= c.start && c.end >= $0.end.addingTimeInterval(-60) }
-            fixes.append(Fix(kind: .screenDiffers(seen: seen), start: c.start, end: c.end, tracked: tr, suggestion: seen,
-                             running: running))
+            guard let seen = c.screen, let tr = c.tracked, !c.uncertain, !c.overlappingTracking,
+                  tr != "Sleep" else { continue }
+            for (segStart, segEnd) in subtracting(classTimes, from: (c.start, c.end))
+            where segEnd.timeIntervalSince(segStart) >= 10 * 60 {
+                let running = tracked.contains { $0.running && $0.start <= segStart && segEnd >= $0.end.addingTimeInterval(-60) }
+                fixes.append(Fix(kind: .screenDiffers(seen: seen), start: segStart, end: segEnd, tracked: tr, suggestion: seen,
+                                 running: running))
+            }
         }
         var ids = Set<String>()
         return fixes.filter { ids.insert($0.id).inserted }.sorted {
@@ -514,6 +517,21 @@ public enum DayStory {
         case .untracked(let seen): return seen == nil ? 2 : 1
         case .screenDiffers: return 2
         }
+    }
+
+    private static func subtracting(_ holes: [(Date, Date)], from range: (Date, Date)) -> [(Date, Date)] {
+        guard range.1 > range.0 else { return [] }
+        let sorted = holes.filter { $0.1 > range.0 && $0.0 < range.1 }.sorted { $0.0 < $1.0 }
+        guard !sorted.isEmpty else { return [range] }
+        var out: [(Date, Date)] = []
+        var cursor = range.0
+        for (h0, h1) in sorted {
+            if h0 > cursor { out.append((cursor, min(h0, range.1))) }
+            cursor = max(cursor, h1)
+            if cursor >= range.1 { break }
+        }
+        if cursor < range.1 { out.append((cursor, range.1)) }
+        return out
     }
 
     private static func untracked(_ a: Date, _ b: Date, items: [Item], focus: Set<String>) -> Fix {

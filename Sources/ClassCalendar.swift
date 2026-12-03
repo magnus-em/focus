@@ -42,6 +42,19 @@ final class ClassCalendar: ObservableObject {
         return today.first { $0.startDate <= date && $0.endDate > date }
     }
 
+    /// Today's local enrolled calendar classes as pure policy windows, deduplicated by title+start.
+    func todayWindows(at date: Date = Date()) -> [ClassAutopilotPolicy.ClassWindow] {
+        if date.timeIntervalSince(loadedAt) > 300 || !Calendar.current.isDate(loadedAt, inSameDayAs: date) { refresh() }
+        var seen = Set<String>()
+        return today.compactMap { e in
+            guard let start = e.startDate, let end = e.endDate, end > start else { return nil }
+            let title = e.title ?? "Class"
+            let key = "\(title)@\(Int(start.timeIntervalSince1970))"
+            guard seen.insert(key).inserted else { return nil }
+            return ClassAutopilotPolicy.ClassWindow(key: key, title: title, start: start, end: end)
+        }
+    }
+
     /// The latest class that ended after `start` (while Class was running) and
     /// isn't followed by one still going.
     func endedClass(since start: Date, now: Date = Date()) -> EKEvent? {
@@ -66,6 +79,7 @@ final class ClassCalendar: ObservableObject {
         exams = Self.enrolledExams(in: ahead)
         status = today.isEmpty ? "No classes on your calendar today"
             : "\(today.count) class\(today.count == 1 ? "" : "es") today: " + today.map { $0.title ?? "" }.joined(separator: ", ")
+        ScreenCoach.shared?.checkClassExpiry(isAway: PresenceMonitor.shared.isAway)
     }
 
     /// Classes (and exams) across a multi-day range in a single EventKit query, keyed by start of day.

@@ -350,4 +350,29 @@ final class DayStoryTests: XCTestCase {
         XCTAssertEqual(gap.first?.fixes.first?.kind, .untracked(seen: nil))
         XCTAssertEqual(gap.first?.moments.count, 5)
     }
+
+    /// 12/3: Class bled from 1:05 PM through 5:05 PM across Discrete Math (1:05–2:20) and
+    /// Probabilistic Programming (4:00–5:15) while 1:15–3:15 showed Recruiting on screen.
+    /// Calendar class windows stay protected, while the non-class gap (2:20–3:15) surfaces a fix.
+    func testClassOutsideCalendarWindowSurfacesScreenDiffersFix() {
+        let events: [DayStory.CalendarEvent] = [
+            .init(start: at(13, 5), end: at(14, 20), title: "Discrete Math"),
+            .init(start: at(16, 0), end: at(17, 15), title: "Probabilistic Programming"),
+        ]
+        let s = DayStory.build(
+            day: day,
+            now: at(17, 5),
+            tracked: [.init(start: at(13, 5), end: at(17, 5), label: "Class", running: true)],
+            record: nil,
+            observations: [],
+            events: events,
+            screen: [.init(start: at(13, 15), end: at(15, 15), category: "Recruiting")],
+            focus: focus,
+            calendar: calendar
+        )
+        let fix = s.fixes.first { $0.kind == .screenDiffers(seen: "Recruiting") }
+        XCTAssertNotNil(fix)
+        XCTAssertEqual(fix?.start, at(14, 20))
+        XCTAssertEqual(fix?.end, at(15, 15))
+    }
 }

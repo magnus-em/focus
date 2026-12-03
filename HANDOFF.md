@@ -2,7 +2,20 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-12-03 (Focus 2.0 foundation: LAN Multipeer HMAC auth, general Workflow Profiles/Presets + Tier-0 classifier, standalone Circle Pods UI + SocialCore + Cloudflare PodRoom Durable Object backend, and Developer ID DMG release pipeline).
+Last touched: 2026-12-03 (Autonomous calendar `Class` lifecycle fix: `ClassAutopilotPolicy`, wake/away expiry & gap splitting, `AwayPanel` close vs keep fix, `DayStory` outside-class fix detection, and `CoachCourse` cross-subject guard).
+
+## Autonomous Calendar `Class` Lifecycle Fix — 12/03
+
+- Diagnosed from `prompt-log.jsonl`, `sync.log`, `presence.json`, `screen.json`, and `episodes/2026-12-03.jsonl` why `Class` ran continuously from 1:05 PM → 5:05 PM (4h) despite Discrete Math ending at 2:20 PM and 50+ min of Recruiting on screen:
+  1. `ScreenCoach.consider()` checked `trailingRun(notBefore: ended.endDate)` just 35s after 2:20 PM (guaranteed `nil` since a run requires 2 min), fell straight through to `suggestClassExit`, and burned `classExitAsked`.
+  2. Clicking `✕` on `AwayPromptView` called `dismissCard()` → `onKeep()` (`"kept Class"`) instead of `onClose()`.
+  3. After `classExitAsked` was set, `ScreenCoach` unconditionally returned `"In Class: no suggestions"` forever without checking if a class was still active.
+  4. `ClassCalendar.endedClass` returned `nil` whenever a later class (4:00 PM Probabilistic Programming) started, and `AwayAutoStop` skipped `Class` as a life tag, letting two lectures fuse across a 1h 40m gap.
+  5. `DayStory.fixList` skipped all `tr == "Class"` rows even outside calendar hours, and `CoachCourse.direct` attributed an `AI` startup chat during `MATH 244` to `MATH 244` solely because `trackedCategory == "Class"`.
+- **Fix** (`FocusCore/ClassAutopilotPolicy.swift`, `FocusCore/DayStory.swift`, `FocusCore/CoachCourse.swift`, `Sources/ScreenWatcher.swift`, `Sources/ClassCalendar.swift`, `Sources/TimerManager.swift`, `Sources/AwayPanel.swift`):
+  - Pure `ClassAutopilotPolicy` state machine: waits up to 5m after class end for any-category screen run (focus or life), falls back to dominant post-class screen category or stops cleanly at `ended.end` (including on 30s ticks / away / sleep / wake), splits across ≥ 15m gaps before later classes, overrides auto-entered lectures after ≥ 10m sustained non-lecture work (`Recruiting`/`LeetCode`/Focus-project `Admin`), and honors explicit manual overrides (`screenClassManualOverrides`).
+  - Fixed `AwayPromptView` `✕` to call `closeCard()` (`onClose`), `DayStory.fixList` to subtract calendar class windows rather than skipping all `Class`, and `CoachCourse.direct` to reject conflicting subject attribution during `Class`.
+- **Verified**: 466/466 `FocusCore` tests pass (`ClassAutopilotPolicyTests`, `DayStoryTests`, `CoachCourseTests`).
 
 ## Focus Social Pods ("Circle"), Workflow Generalization & Multi-Mac Distribution — 12/03
 

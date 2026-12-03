@@ -1991,6 +1991,15 @@ final class ScreenCoach {
             guard let timer, timer.isActive, !timer.isOnBreak, !timer.currentLabel.isEmpty else { return nil }
             return timer.currentLabel
         }
+        timer.onManualClassStart = { [weak self] blockStart in
+            Task { @MainActor in self?.recordManualClassStart(blockStart: blockStart) }
+        }
+        PresenceMonitor.shared.addAwayListener { [weak self] _ in
+            Task { @MainActor in self?.checkClassExpiry(isAway: true) }
+        }
+        PresenceMonitor.shared.addReturnListener { [weak self] _ in
+            Task { @MainActor in self?.checkClassExpiry(isAway: false) }
+        }
         watcher.start(settings: settings)
         ClassCalendar.shared.start()
         startGoalNudges()
@@ -1998,12 +2007,19 @@ final class ScreenCoach {
             Task { @MainActor in
                 self?.watcher.resetEvidence()
                 self?.panel.dismiss()
+                self?.checkClassExpiry(isAway: true)
+            }
+        }
+        let wake: @Sendable (Notification) -> Void = { [weak self] _ in
+            Task { @MainActor in
+                self?.checkClassExpiry(isAway: true)
             }
         }
         let ws = NSWorkspace.shared.notificationCenter
         observers = [
             ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main, using: reset),
             ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main, using: reset),
+            ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: wake),
             DistributedNotificationCenter.default().addObserver(
                 forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main, using: reset),
         ]
@@ -2158,70 +2174,7 @@ final class ScreenCoach {
         guard (!panel.isBusy || distractionCardShowing), !(AwayCoach.shared?.isBusy ?? false) else {
             return say("A card is already showing")
         }
-        // In class you're in Class, whatever the screen shows, until the
-        // calendar class is over (10/14: Class ran 1.5 h past the exam).
-        if timer.isActive, !timer.isOnBreak, timer.currentLabel == "Class" {
-            if let start = timer.sessionStartTime, let ended = ClassCalendar.shared.endedClass(since: start),
-               !classExitAsked.contains(Self.classKey(ended)) {
-                say("Class ended on your calendar: \(ended.title ?? "")")
-                if settings.screenAutoAlways,
-                   let postRun = trailingRun(notBefore: ended.endDate, running: "Class"),
-                   !FocusCategories.isLife(postRun.category) {
-                    if distractionCardShowing {
-                        distractionCardShowing = false
-                        panel.dismiss()
-                    }
-                    let key = Self.classKey(ended)
-                    classExitAsked.insert(key)
-                    timer.switchTo(postRun.category, at: ended.endDate)
-                    let clock = ended.endDate.formatted(date: .omitted, time: .shortened)
-                    AutopilotToast.shared.show(
-                        from: "Class", to: postRun.category,
-                        reason: "Class ended at \(clock)",
-                        detail: "Switched from Class since \(clock)"
-                    ) { [weak self] in
-                        self?.timer.relabelRunning("Class")
-                    }
-                    return
-                }
-                guard !panel.isBusy else { return say("A card is already showing") }
-                suggestClassExit(ended)
-                return
-            }
-            return say("In Class: no suggestions")
-        }
-        // "Still SWE" on the class card means you're not in it (10/13: kept
-        // SWE on all four), so the screen gets its say again.
-        if let lecture = ClassCalendar.shared.currentClass(), !classDeclined.contains(Self.classKey(lecture)) {
-            say("In class on your calendar: \(lecture.title ?? "")")
-            let key = Self.classKey(lecture)
-            if settings.screenAutoAlways, !classPrompted.contains(key), settings.tags.contains("Class") {
-                if distractionCardShowing {
-                    distractionCardShowing = false
-                    panel.dismiss()
-                }
-                classPrompted.insert(key)
-                let prev: String? = timer.isActive ? (timer.isOnBreak ? "Break" : timer.currentLabel) : nil
-                guard let startAt = lecture.startDate else { return }
-                timer.switchTo("Class", at: startAt)
-                let clock = startAt.formatted(date: .omitted, time: .shortened)
-                AutopilotToast.shared.show(
-                    from: prev, to: "Class",
-                    reason: lecture.title ?? "Calendar class",
-                    detail: "Since \(clock) · calendar"
-                ) { [weak self] in
-                    guard let self else { return }
-                    self.classDeclined.insert(key)
-                    switch prev {
-                    case nil: self.timer.stop(at: startAt)
-                    case "Break": self.timer.startManualBreak(minutes: 0, at: startAt)
-                    case let label?: self.timer.relabelRunning(label)
-                    }
-                }
-                return
-            }
-            guard !panel.isBusy else { return say("A card is already showing") }
-            suggestClass(lecture)
+        if handleClassAutopilot(isAway: false) {
             return
         }
         let running: String? = timer.isActive ? (timer.isOnBreak ? "Break" : timer.currentLabel) : nil
@@ -2397,6 +2350,7 @@ final class ScreenCoach {
     }
 
     private func goalNudgeTick() {
+        checkClassExpiry(isAway: PresenceMonitor.shared.isAway || PresenceMonitor.idleSeconds >= 300)
         let now = Date()
         let active = timer.isActive
         let label = timer.isOnBreak ? "Break" : timer.currentLabel
@@ -2555,6 +2509,414 @@ final class ScreenCoach {
     private var classExitAsked = loadClassKeys("screenClassExitAsked") {
         didSet { Self.saveClassKeys(classExitAsked, "screenClassExitAsked") }
     }
+    /// Explicit user Class overrides (manual Class start outside calendar, Undo on auto-exit/override,
+    /// or clicking "Still in Class"). Persisted 24h so relaunches keep user intent.
+    private var manualClassOverrides = loadClassKeys("screenClassManualOverrides") {
+        didSet { Self.saveClassKeys(manualClassOverrides, "screenClassManualOverrides") }
+    }
+
+    func recordManualClassStart(blockStart: Date) {
+        let now = Date()
+        let windows = ClassCalendar.shared.todayWindows(at: now)
+        if let current = ClassAutopilotPolicy.currentClass(at: now, in: windows) {
+            manualClassOverrides.insert(ClassAutopilotPolicy.lectureOverrideKey(current.key))
+            classDeclined.remove(current.key)
+        } else {
+            manualClassOverrides.insert(ClassAutopilotPolicy.blockOverrideKey(blockStart))
+        }
+    }
+
+    /// Periodic / wake / away guard so an ended calendar Class block never bleeds
+    /// across idle, sleep, or the gap into a later lecture.
+    func checkClassExpiry(isAway: Bool) {
+        guard settings.screenSuggest,
+              timer.isActive, !timer.isOnBreak, timer.currentLabel == "Class" else { return }
+        _ = handleClassAutopilot(isAway: isAway)
+    }
+
+    private func screenEvidence(from run: Run) -> ClassAutopilotPolicy.ScreenEvidence {
+        ClassAutopilotPolicy.ScreenEvidence(
+            category: run.category,
+            start: run.start,
+            summary: run.summary,
+            keys: run.keys,
+            trusted: run.trusted,
+            projectAdmin: run.projectAdmin
+        )
+    }
+
+    private func dominantPostClassEvidence(from classEnd: Date, to now: Date) -> ClassAutopilotPolicy.ScreenEvidence? {
+        let samples = watcher.samples.filter {
+            $0.date >= classEnd && $0.date <= now && $0.active && !$0.uncertain && $0.category != nil
+                && ($0.bundleID != ScreenWatcher.ownBundle || $0.source == "in-app")
+                && $0.summary != "Private"
+        }
+        guard !samples.isEmpty else { return nil }
+        var secondsByCategory: [String: TimeInterval] = [:]
+        var firstAtByCategory: [String: Date] = [:]
+        var lastSummaryByCategory: [String: String] = [:]
+        var keysByCategory: [String: Set<String>] = [:]
+        var allRuleByCategory: [String: Bool] = [:]
+        var total: TimeInterval = 0
+        for i in samples.indices {
+            let s = samples[i]
+            guard let cat = s.category else { continue }
+            let nextDate = i + 1 < samples.count ? samples[i + 1].date : now
+            let dur = max(5, min(30, nextDate.timeIntervalSince(s.date)))
+            secondsByCategory[cat, default: 0] += dur
+            if firstAtByCategory[cat] == nil { firstAtByCategory[cat] = s.date }
+            lastSummaryByCategory[cat] = s.summary
+            if !ScreenWatcher.isGeneric(title: s.title, app: s.app) && s.source != "in-app" {
+                keysByCategory[cat, default: []].insert(s.memoryKey)
+            }
+            allRuleByCategory[cat] = (allRuleByCategory[cat] ?? (cat == "Admin")) && (s.source == "rule")
+            total += dur
+        }
+        guard total >= 60,
+              let best = secondsByCategory.max(by: { $0.value < $1.value }),
+              best.value >= 60,
+              best.value / total >= 0.6 else { return nil }
+        return ClassAutopilotPolicy.ScreenEvidence(
+            category: best.key,
+            start: firstAtByCategory[best.key] ?? classEnd,
+            summary: lastSummaryByCategory[best.key] ?? "",
+            keys: keysByCategory[best.key] ?? [],
+            trusted: false,
+            projectAdmin: allRuleByCategory[best.key] ?? false
+        )
+    }
+
+    private func nonLectureContradiction(notBefore floor: Date) -> ClassAutopilotPolicy.ScreenEvidence? {
+        let samples = watcher.samples.filter {
+            ($0.bundleID != ScreenWatcher.ownBundle || $0.source == "in-app") && $0.summary != "Private"
+        }
+        guard let last = samples.last, last.active, !last.uncertain, let c = last.category else { return nil }
+        let isProjectAdmin = c == "Admin" && last.source == "rule"
+        guard isProjectAdmin || ClassAutopilotPolicy.nonLectureCategories.contains(c) else { return nil }
+        var start = last.date, hits = 0, total = 0, missStreak = 0
+        var keyCounts: [String: Int] = [:]
+        var allLearned = true
+        var allProjectAdmin = isProjectAdmin
+        var newer = last.date
+        for s in samples.reversed() {
+            if newer.timeIntervalSince(s.date) > 120 { break }
+            if s.date < floor { break }
+            newer = s.date
+            guard s.active else { continue }
+            total += 1
+            let matches = s.category == c && !s.uncertain && (!isProjectAdmin || s.source == "rule")
+            if matches {
+                hits += 1; missStreak = 0; start = s.date
+                if !ScreenWatcher.isGeneric(title: s.title, app: s.app) && s.source != "in-app" {
+                    keyCounts[s.memoryKey, default: 0] += 1
+                }
+                allLearned = allLearned && (s.learned || s.source == "in-app" || s.source == "hard-rule")
+                allProjectAdmin = allProjectAdmin && s.source == "rule"
+            } else {
+                missStreak += 1
+                if missStreak >= 2 { total -= 2; break }
+            }
+        }
+        guard hits >= 8,
+              Double(hits) / Double(max(total, 1)) >= 0.8,
+              last.date.timeIntervalSince(start) >= ClassAutopilotPolicy.contradictionSeconds else { return nil }
+        let keys = Set(keyCounts.filter { $0.value >= 2 && Double($0.value) >= Double(hits) * 0.25 }.keys)
+        return ClassAutopilotPolicy.ScreenEvidence(
+            category: c,
+            start: start,
+            summary: last.summary,
+            keys: keys,
+            trusted: allLearned,
+            projectAdmin: allProjectAdmin
+        )
+    }
+
+    private func activeNonLecturePreClass(lectureStart: Date, running: String?, blockStart: Date?) -> Bool {
+        guard let running, let blockStart, blockStart < lectureStart,
+              ClassAutopilotPolicy.nonLectureCategories.contains(running) else { return false }
+        let confirmed = watcher.samples.filter {
+            $0.date >= lectureStart && $0.active && !$0.uncertain && $0.category == running
+        }
+        return confirmed.count >= 2
+    }
+
+    /// Runs `ClassAutopilotPolicy`. Returns `true` when calendar class logic handled
+    /// this tick (do not fall through to general screen switching).
+    private func handleClassAutopilot(isAway: Bool) -> Bool {
+        let say = { [watcher] (s: String) in watcher.coachStatus = s }
+        let now = Date()
+        let windows = ClassCalendar.shared.todayWindows(at: now)
+        let running: String? = timer.isActive ? (timer.isOnBreak ? "Break" : timer.currentLabel) : nil
+        let blockStart = timer.isActive ? timer.sessionStartTime : nil
+        let owned = (running == "Class" && blockStart != nil)
+            ? ClassAutopilotPolicy.ownedClass(blockStart: blockStart!, in: windows)
+            : nil
+        let current = ClassAutopilotPolicy.currentClass(at: now, in: windows)
+
+        var postRun: ClassAutopilotPolicy.ScreenEvidence?
+        var postDom: ClassAutopilotPolicy.ScreenEvidence?
+        if let owned, now >= owned.end {
+            if let r = trailingRun(notBefore: owned.end, running: "Class") {
+                postRun = screenEvidence(from: r)
+            }
+            postDom = dominantPostClassEvidence(from: owned.end, to: now)
+        }
+
+        let contradiction: ClassAutopilotPolicy.ScreenEvidence? =
+            (running == "Class" && current != nil)
+            ? nonLectureContradiction(notBefore: max(blockStart ?? current!.start, current!.start))
+            : nil
+
+        let preClassActive = current.map {
+            activeNonLecturePreClass(lectureStart: $0.start, running: running, blockStart: blockStart)
+        } ?? false
+
+        let decision = ClassAutopilotPolicy.evaluate(.init(
+            now: now,
+            autoAlways: settings.screenAutoAll,
+            runningLabel: running,
+            blockStart: blockStart,
+            classes: windows,
+            promptedKeys: classPrompted,
+            declinedKeys: classDeclined,
+            exitAskedKeys: classExitAsked,
+            manualOverrideKeys: manualClassOverrides,
+            isAwayOrSleeping: isAway || PresenceMonitor.shared.isAway || PresenceMonitor.idleSeconds >= 300,
+            postClassRun: postRun,
+            postClassDominant: postDom,
+            duringClassContradiction: contradiction,
+            activeNonLecturePreClass: preClassActive
+        ))
+
+        let clock = { (d: Date) in d.formatted(date: .omitted, time: .shortened) }
+
+        switch decision {
+        case .stayInClass(let reason):
+            say(reason)
+            return true
+
+        case .waitForPostClassEvidence(let ended):
+            say("\(ended.title) ended at \(clock(ended.end)): watching what's next")
+            return true
+
+        case .autoExitClassToCategory(let ended, let evidence, let classEnd, let switchAt, let gapSplit):
+            dismissDistractionIfNeeded()
+            classExitAsked.insert(ended.key)
+            if gapSplit {
+                timer.stopForAway(at: classEnd)
+                timer.switchTo(evidence.category, at: switchAt, automatic: true)
+            } else {
+                timer.switchTo(evidence.category, at: switchAt, automatic: true)
+            }
+            lastAuto = ("Class", evidence.category, switchAt)
+            SyncLog.event("classAutoExit", [
+                "class": ended.title,
+                "to": evidence.category,
+                "classEnd": ISO8601DateFormatter().string(from: classEnd),
+                "switchAt": ISO8601DateFormatter().string(from: switchAt),
+                "gapSplit": gapSplit,
+            ])
+            say("Class ended at \(clock(classEnd)): switched to \(evidence.category)")
+            let reason = "\(ended.title) ended at \(clock(classEnd))"
+            let detail = gapSplit
+                ? "Ended Class at \(clock(classEnd)) · \(evidence.category) since \(clock(switchAt))"
+                : "Switched from Class since \(clock(classEnd))"
+            AutopilotToast.shared.show(
+                from: "Class",
+                to: evidence.category,
+                reason: reason,
+                detail: detail,
+                categories: settings.tags,
+                onCorrect: { [weak self] picked in
+                    self?.applyToastCorrection(picked: picked, from: evidence.category, since: switchAt, keys: evidence.keys)
+                },
+                onUndo: { [weak self] in
+                    guard let self else { return }
+                    self.manualClassOverrides.insert(ClassAutopilotPolicy.endedOverrideKey(ended.key))
+                    if gapSplit {
+                        self.timer.sessionStore?.paint(start: classEnd, end: switchAt, label: "Class")
+                    }
+                    self.timer.relabelRunning("Class", automatic: true)
+                    if let start = self.timer.sessionStartTime {
+                        self.manualClassOverrides.insert(ClassAutopilotPolicy.blockOverrideKey(start))
+                    }
+                    self.snoozed[evidence.category] = Date().addingTimeInterval(20 * 60)
+                }
+            )
+            return true
+
+        case .autoStopEndedClass(let ended, let stopAt):
+            dismissDistractionIfNeeded()
+            classExitAsked.insert(ended.key)
+            timer.stopForAway(at: stopAt)
+            SyncLog.event("classAutoEnd", [
+                "class": ended.title,
+                "endedAt": ISO8601DateFormatter().string(from: stopAt),
+                "away": isAway,
+            ])
+            say("\(ended.title) ended at \(clock(stopAt))")
+            let title = "Ended Class"
+            let reason = "\(ended.title) ended at \(clock(stopAt))"
+            let detail = "Ended Class at \(clock(stopAt)) · calendar"
+            let undo: () -> Void = { [weak self] in
+                guard let self else { return }
+                self.manualClassOverrides.insert(ClassAutopilotPolicy.endedOverrideKey(ended.key))
+                self.timer.switchTo("Class", at: stopAt, automatic: true)
+                if let start = self.timer.sessionStartTime {
+                    self.manualClassOverrides.insert(ClassAutopilotPolicy.blockOverrideKey(start))
+                }
+            }
+            if isAway || PresenceMonitor.shared.isAway {
+                AutopilotToast.shared.record(from: "Class", to: "Stopped", title: title, accentCategory: "Class",
+                                             reason: reason, detail: detail, onUndo: undo)
+            } else {
+                AutopilotToast.shared.show(from: "Class", to: "Stopped", title: title, accentCategory: "Class",
+                                           reason: reason, detail: detail, onUndo: undo)
+            }
+            return true
+
+        case .splitEndedClassForNext(let ended, let next, let enterNext):
+            dismissDistractionIfNeeded()
+            classExitAsked.insert(ended.key)
+            timer.stopForAway(at: ended.end)
+            if enterNext && settings.tags.contains("Class") {
+                classPrompted.insert(next.key)
+                timer.switchTo("Class", at: next.start, automatic: true)
+            }
+            SyncLog.event("classAutoSplit", [
+                "ended": ended.title,
+                "endedAt": ISO8601DateFormatter().string(from: ended.end),
+                "next": next.title,
+                "enteredNext": enterNext,
+            ])
+            say("Split \(ended.title) at \(clock(ended.end)) before \(next.title)")
+            let reason = "\(ended.title) ended at \(clock(ended.end))"
+            let detail = enterNext
+                ? "Trimmed gap · \(next.title) since \(clock(next.start))"
+                : "Ended Class at \(clock(ended.end))"
+            let undo: () -> Void = { [weak self] in
+                guard let self else { return }
+                self.manualClassOverrides.insert(ClassAutopilotPolicy.endedOverrideKey(ended.key))
+                if enterNext {
+                    self.timer.sessionStore?.paint(start: ended.end, end: next.start, label: "Class")
+                } else {
+                    self.timer.switchTo("Class", at: ended.end, automatic: true)
+                }
+                if let start = self.timer.sessionStartTime {
+                    self.manualClassOverrides.insert(ClassAutopilotPolicy.blockOverrideKey(start))
+                }
+            }
+            if isAway || PresenceMonitor.shared.isAway {
+                AutopilotToast.shared.record(from: "Class", to: enterNext ? "Class" : "Stopped",
+                                             title: "Ended \(ended.title)", accentCategory: "Class",
+                                             reason: reason, detail: detail, onUndo: undo)
+            } else {
+                AutopilotToast.shared.show(from: "Class", to: enterNext ? "Class" : "Stopped",
+                                           title: "Ended \(ended.title)", accentCategory: "Class",
+                                           reason: reason, detail: detail, onUndo: undo)
+            }
+            return true
+
+        case .autoOverrideActiveClass(let lecture, let evidence):
+            dismissDistractionIfNeeded()
+            classDeclined.insert(lecture.key)
+            timer.switchTo(evidence.category, at: evidence.start, automatic: true)
+            lastAuto = ("Class", evidence.category, evidence.start)
+            SyncLog.event("classAutoOverride", [
+                "class": lecture.title,
+                "to": evidence.category,
+                "since": ISO8601DateFormatter().string(from: evidence.start),
+            ])
+            say("Switched to \(evidence.category): active \(evidence.category) during \(lecture.title)")
+            AutopilotToast.shared.show(
+                from: "Class",
+                to: evidence.category,
+                reason: "\(evidence.category) on screen during \(lecture.title)",
+                detail: "Since \(clock(evidence.start)) · screen",
+                categories: settings.tags,
+                onCorrect: { [weak self] picked in
+                    self?.applyToastCorrection(picked: picked, from: evidence.category, since: evidence.start, keys: evidence.keys)
+                },
+                onUndo: { [weak self] in
+                    guard let self else { return }
+                    self.classDeclined.remove(lecture.key)
+                    self.manualClassOverrides.insert(ClassAutopilotPolicy.lectureOverrideKey(lecture.key))
+                    self.timer.relabelRunning("Class", automatic: true)
+                    self.snoozed[evidence.category] = Date().addingTimeInterval(20 * 60)
+                }
+            )
+            return true
+
+        case .promptClassExit(let ended):
+            guard !isAway, !panel.isBusy else { return true }
+            let screenHint = postRun?.category ?? postDom?.category
+            suggestClassExit(ended, screenHint: screenHint)
+            return true
+
+        case .autoEnterClass(let lecture):
+            guard settings.tags.contains("Class") else { return false }
+            dismissDistractionIfNeeded()
+            classPrompted.insert(lecture.key)
+            let prev = running
+            timer.switchTo("Class", at: lecture.start, automatic: true)
+            say("In class on your calendar: \(lecture.title)")
+            AutopilotToast.shared.show(
+                from: prev,
+                to: "Class",
+                reason: lecture.title,
+                detail: "Since \(clock(lecture.start)) · calendar"
+            ) { [weak self] in
+                guard let self else { return }
+                self.classDeclined.insert(lecture.key)
+                switch prev {
+                case nil: self.timer.stop(at: lecture.start)
+                case "Break": self.timer.startManualBreak(minutes: 0, at: lecture.start)
+                case let label?: self.timer.relabelRunning(label, automatic: true)
+                }
+            }
+            return true
+
+        case .promptClassEntry(let lecture):
+            guard !isAway, !panel.isBusy else { return true }
+            say("In class on your calendar: \(lecture.title)")
+            suggestClass(lecture)
+            return true
+
+        case .fallThroughToScreenAI:
+            return false
+        }
+    }
+
+    private func dismissDistractionIfNeeded() {
+        if distractionCardShowing {
+            distractionCardShowing = false
+            panel.dismiss()
+        }
+    }
+
+    private func applyToastCorrection(picked: String, from previousCategory: String, since: Date, keys: Set<String>) {
+        timer.relabelRunning(picked)
+        if let r = FocusStreakStore.shared.reading, !r.bundle.isEmpty {
+            let windows = ScreenWatcher.shared.teach(
+                bundle: r.bundle, app: r.app, title: r.title,
+                readAs: (previousCategory, r.course), wholeBlock: true, since: since,
+                category: picked, course: nil
+            )
+            ScreenWatcher.learn(keys, as: picked)
+            FocusStreakStore.shared.corrected(category: picked, course: nil)
+            ScreenWatcher.logCorrection(.init(
+                at: Date(), app: r.app, bundle: r.bundle, title: r.title,
+                windows: windows.union(keys).sorted(), since: since,
+                wasCategory: previousCategory, wasCourse: r.course, wasSource: "autopilot",
+                toCategory: picked, toCourse: nil, block: previousCategory, renamedTo: picked,
+                via: "autopilot toast"
+            ))
+        } else {
+            ScreenWatcher.learn(keys, as: picked)
+        }
+        Self.bump(Self.declinedKey)
+        snoozed[previousCategory] = Date().addingTimeInterval(20 * 60)
+    }
 
     private static func loadClassKeys(_ key: String) -> Set<String> {
         Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
@@ -2566,33 +2928,27 @@ final class ScreenCoach {
         UserDefaults.standard.set(Array(recent), forKey: key)
     }
 
-    /// Title + start, not the event id: the same class on two calendars
-    /// (Google + Yale) showed the card twice.
-    private static func classKey(_ e: EKEvent) -> String {
-        "\(e.title ?? "")@\(Int(e.startDate.timeIntervalSince1970))"
-    }
-
     /// One card per calendar class: switch to Class from when it started.
-    private func suggestClass(_ lecture: EKEvent) {
-        let key = Self.classKey(lecture)
+    private func suggestClass(_ lecture: ClassAutopilotPolicy.ClassWindow) {
+        let key = lecture.key
         guard !classPrompted.contains(key), settings.tags.contains("Class") else { return }
         classPrompted.insert(key)
         let running: String? = timer.isActive ? (timer.isOnBreak ? "Break" : timer.currentLabel) : nil
         let clock = { (d: Date) in d.formatted(date: .omitted, time: .shortened) }
         let m = AwayPromptModel(
             icon: "graduationcap",
-            title: "In class: \(lecture.title ?? "Class")",
-            subtitle: "\(clock(lecture.startDate)) – \(clock(lecture.endDate)) · from your calendar",
-            question: "Track this as Class? It starts from \(clock(lecture.startDate)).",
+            title: "In class: \(lecture.title)",
+            subtitle: "\(clock(lecture.start)) – \(clock(lecture.end)) · from your calendar",
+            question: "Track this as Class? It starts from \(clock(lecture.start)).",
             keep: running.map { "Still \($0)" },
             options: ["Class"], tags: settings.tags
         )
-        let logID = PromptLog.screenPrompt(model: m, running: running, suggested: "Class", since: lecture.startDate,
-                                           samples: [], pages: [], reason: "calendar event: \(lecture.title ?? "")")
+        let logID = PromptLog.screenPrompt(model: m, running: running, suggested: "Class", since: lecture.start,
+                                           samples: [], pages: [], reason: "calendar event: \(lecture.title)")
         m.onPick = { [weak self] label in
             guard let self else { return }
             PromptLog.answer(logID, "switched to \(label ?? "Break")")
-            if let label { self.timer.switchTo(label, at: lecture.startDate) } else { self.timer.startManualBreak(minutes: 0, at: lecture.startDate) }
+            if let label { self.timer.switchTo(label, at: lecture.start) } else { self.timer.startManualBreak(minutes: 0, at: lecture.start) }
             self.panel.dismiss()
         }
         m.onKeep = { [weak self] in
@@ -2608,33 +2964,33 @@ final class ScreenCoach {
         }
     }
 
-    /// Once per calendar class, when Class is still running after it ended:
-    /// what since? Picking backdates the switch to the class end; closing or
-    /// "Still in Class" changes nothing.
-    private func suggestClassExit(_ lecture: EKEvent) {
-        let key = Self.classKey(lecture)
+    /// Once per calendar class (when autopilot is off), when Class is still running
+    /// after it ended: what since? Picking backdates to class end; "Still in Class"
+    /// sets an explicit override; closing (✕) lets screen tracking take over.
+    private func suggestClassExit(_ lecture: ClassAutopilotPolicy.ClassWindow, screenHint: String?) {
+        let key = lecture.key
         classExitAsked.insert(key)
-        let end: Date = lecture.endDate
+        let end = lecture.end
         let clock = { (d: Date) in d.formatted(date: .omitted, time: .shortened) }
         let classStart = timer.sessionStartTime ?? end
         let before = timer.sessionStore?.sessions
             .filter { !$0.type.isBreak && $0.label != "Class" && $0.startTime < classStart }
             .max { $0.startTime < $1.startTime }?.label
         var options: [String?] = []
-        for c in [before, "Leisure", "Meals"] {
+        for c in [screenHint, before, "Leisure", "Meals"] {
             if let c, settings.tags.contains(c), !options.contains(c) { options.append(c) }
         }
         options.append(nil)
         let m = AwayPromptModel(
             icon: "graduationcap",
             title: "Class ended at \(clock(end))",
-            subtitle: "\(lecture.title ?? "Class") · from your calendar",
+            subtitle: "\(lecture.title) · from your calendar",
             question: "What have you been doing since?",
             keep: "Still in Class",
             options: options, tags: settings.tags
         )
-        let logID = PromptLog.screenPrompt(model: m, running: "Class", suggested: before ?? "Leisure", since: end,
-                                           samples: [], pages: [], reason: "calendar class ended: \(lecture.title ?? "")")
+        let logID = PromptLog.screenPrompt(model: m, running: "Class", suggested: screenHint ?? before ?? "Leisure", since: end,
+                                           samples: [], pages: [], reason: "calendar class ended: \(lecture.title)")
         m.onPick = { [weak self] label in
             guard let self else { return }
             PromptLog.answer(logID, "switched to \(label ?? "Break")")
@@ -2649,8 +3005,13 @@ final class ScreenCoach {
             self.panel.dismiss()
         }
         m.onKeep = { [weak self] in
+            guard let self else { return }
             PromptLog.answer(logID, "kept Class")
-            self?.panel.dismiss()
+            self.manualClassOverrides.insert(ClassAutopilotPolicy.endedOverrideKey(key))
+            if let start = self.timer.sessionStartTime {
+                self.manualClassOverrides.insert(ClassAutopilotPolicy.blockOverrideKey(start))
+            }
+            self.panel.dismiss()
         }
         panel.show(m)
         let close = m.onClose

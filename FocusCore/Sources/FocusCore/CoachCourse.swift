@@ -351,9 +351,13 @@ public enum CoachCourse {
             return Attribution(course: code, basis: .title)
         }
         let category = studyCategory(r)
+        let subjectCategories = Set(context.courses.compactMap(\.category)).subtracting(["HW"])
         for c in context.classes where c.start <= r.source.at && c.end > r.source.at {
             guard let code = calendarCode(c.title, context: context) else { continue }
-            if category == "Class" || r.source.trackedCategory == "Class" || courseCategory(code, context: context) == category {
+            let own = courseCategory(code, context: context)
+            let conflictsWithOwnSubject = category != nil && own != nil && own != "HW"
+                && subjectCategories.contains(category!) && own != category!
+            if category == "Class" || (r.source.trackedCategory == "Class" && !conflictsWithOwnSubject) || own == category {
                 return Attribution(course: code, basis: .calendar)
             }
         }
