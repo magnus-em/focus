@@ -145,6 +145,12 @@ public struct LocalScreenClassifier: Sendable {
         // Deterministic safety invariants always have final veto.
         let checked = ScreenClassificationPolicy.evaluate(category: first.key, app: app, title: title, text: text, source: .learned)
         guard !checked.uncertain, let finalCat = checked.category else { return nil }
+        // A similarity vote is a guess, like the model's: it must also pass the model's evidence checks.
+        // 12/3: ChatGPT's "Anduril SWE Return Offers" matched 7 Anduril prep chats and read LeetCode.
+        if finalCat == first.key {
+            let evidence = ScreenClassificationPolicy.evaluate(category: finalCat, app: app, title: title, text: text, source: .model)
+            guard !evidence.uncertain, evidence.category == finalCat else { return nil }
+        }
         return Prediction(category: finalCat, confidence: topSim, margin: margin, votes: votes,
                           topMatchTitle: bestTitleByCat[first.key] ?? "")
     }

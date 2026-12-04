@@ -67,6 +67,13 @@ final class NextWaveCoreTests: XCTestCase {
         ])
         XCTAssertEqual(yours.predict(app: "Claude", title: "Weakest tower/sensor coverage", text: "binary search")?.category, "LeetCode")
 
+        // A vote still needs the model's evidence: LeetCode in a chat needs a coding problem on screen.
+        let prepChats = LocalScreenClassifier(examples: (1...7).map {
+            LocalScreenClassifier.Example(app: "ChatGPT", title: "Anduril SWE prep \($0)", category: "LeetCode", weight: 2.2, at: now)
+        })
+        XCTAssertNil(prepChats.predict(app: "ChatGPT", title: "Anduril SWE Return Offers",
+                                       text: "what are the odds of a return offer after the internship"))
+
         let report = ScreenClassificationReplay.evaluate(cases: [
             .init(app: "Preview", title: "cpsc4585_hmc_homework.pdf", text: "hamiltonian monte carlo", modelProposal: "Math", truth: "HW"),
             .init(app: "Cursor", title: "ScreenWatcher.swift — focus", text: "focus app", modelProposal: "SWE", truth: "Admin"),
