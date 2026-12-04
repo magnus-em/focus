@@ -18,8 +18,6 @@ struct CircleView: View {
     @State private var draftPodName = ""
     @State private var draftPodStyle: SocialPodStyle = .brotherPact
     @State private var draftInviteCode = ""
-    @State private var draftServerURL = ""
-    @State private var draftAuthToken = ""
     @State private var draftDisplayName = ""
     @State private var draftWagerOpponentId = ""
     @State private var draftWagerMetric: SocialWager.Metric = .points
@@ -90,21 +88,37 @@ struct CircleView: View {
                 ghostToggleButton
                 if let pod = social.selectedPod {
                     privacyMenu(for: pod)
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(social.shareInviteMessage(for: pod), forType: .string)
+                        AutopilotToast.shared.showNotice(
+                            title: "Copied invite link for \(pod.name)",
+                            detail: "Text it to your brother or friends — one click downloads Focus and joins.",
+                            accent: accent
+                        )
+                    } label: {
+                        Label("Share invite", systemImage: "square.and.arrow.up")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .frame(height: 36)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(accent))
+                    }
+                    .buttonStyle(.plainHit)
+                    .help("Copy a 1-click download and Pod invite link to share")
                 }
                 Button {
-                    draftServerURL = social.serverURL
-                    draftAuthToken = social.authToken
                     draftDisplayName = social.displayName
                     showServerSheet = true
                 } label: {
-                    Label("Server", systemImage: "network")
-                        .font(.system(size: 12, weight: .medium))
-                        .padding(.horizontal, 12)
-                        .frame(height: 36)
+                    Image(systemName: "person.circle")
+                        .font(.system(size: 15, weight: .medium))
+                        .frame(width: 36, height: 36)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
                 }
                 .buttonStyle(.plainHit)
-                .help("Configure Cloudflare Pod server and display name")
+                .help("Edit your Circle display name")
+                .accessibilityLabel("Edit display name")
             }
         }
     }
@@ -934,35 +948,26 @@ struct CircleView: View {
 
     private var serverConfigSheet: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Circle server & identity").font(.system(size: 18, weight: .bold))
-            Text("Point Focus at your deployed Cloudflare Pod Worker (`backend/social-worker`) for real-time cross-Mac sync. Leave blank to stay in Local Preview.")
+            Text("Your Circle profile").font(.system(size: 18, weight: .bold))
+            Text("Choose the name your brother and friends see next to your Focus and Deep rings.")
                 .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Display name").font(.system(size: 12, weight: .semibold))
                 TextField("Your name", text: $draftDisplayName).textFieldStyle(.roundedBorder)
             }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Worker URL").font(.system(size: 12, weight: .semibold))
-                TextField("https://focus-social.your-domain.workers.dev", text: $draftServerURL).textFieldStyle(.roundedBorder)
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Auth token (optional for local dev)").font(.system(size: 12, weight: .semibold))
-                SecureField("Bearer token", text: $draftAuthToken).textFieldStyle(.roundedBorder)
-            }
             HStack {
                 Spacer()
                 Button("Cancel") { showServerSheet = false }
                 Button("Save") {
                     social.updateDisplayName(draftDisplayName)
-                    social.configureServer(url: draftServerURL, token: draftAuthToken)
                     showServerSheet = false
                 }
                 .buttonStyle(.borderedProminent)
             }
         }
         .padding(22)
-        .frame(width: 440)
+        .frame(width: 380)
     }
 
     private var createWagerSheet: some View {

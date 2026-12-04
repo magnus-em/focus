@@ -18,6 +18,8 @@ cd "$(dirname "$0")/.."
 VERSION="${VERSION:-2.0.0}"
 BUILD_NUMBER="${BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 BUNDLE_ID="${BUNDLE_ID:-com.seismos.focus}"
+SOCIAL_URL="${FOCUS_SOCIAL_URL:-$(grep -v '^[[:space:]]*#' config/social-url.txt 2>/dev/null | tr -d '[:space:]' || true)}"
+DOWNLOAD_URL="${FOCUS_DOWNLOAD_URL:-https://github.com/magnus-em/focus/releases/latest/download/Focus.dmg}"
 SIGN_IDENTITY="${FOCUS_RELEASE_IDENTITY:-$(security find-identity -v -p codesigning | grep 'Developer ID Application' | head -1 | sed -E 's/.*"(.*)"/\1/')}"
 
 if [ -z "$SIGN_IDENTITY" ]; then
@@ -67,6 +69,10 @@ cat > "$APP/Contents/Info.plist" <<EOF
     <string>APPL</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
+    <key>FocusSocialServerURL</key>
+    <string>$SOCIAL_URL</string>
+    <key>FocusDownloadURL</key>
+    <string>$DOWNLOAD_URL</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -141,8 +147,11 @@ else
 fi
 
 SHA256=$(shasum -a 256 "$DMG" | awk '{print $1}')
+CANONICAL_DMG="$OUT_DIR/Focus.dmg"
+cp "$DMG" "$CANONICAL_DMG"
 echo "$SHA256  $(basename "$DMG")" > "$OUT_DIR/SHA256SUMS.txt"
+echo "$SHA256  Focus.dmg" >> "$OUT_DIR/SHA256SUMS.txt"
 
 echo "── Release ready ──"
-echo "DMG:    $DMG"
+echo "DMG:    $CANONICAL_DMG"
 echo "SHA256: $SHA256"

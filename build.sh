@@ -39,7 +39,9 @@ iconutil -c icns /tmp/AppIcon.iconset -o "$APP_DIR/Resources/AppIcon.icns"
 
 cp Focus.entitlements "$APP_DIR/Resources/"
 
-cat > "$APP_DIR/Info.plist" <<'EOF'
+SOCIAL_URL="${FOCUS_SOCIAL_URL:-$(grep -v '^[[:space:]]*#' config/social-url.txt 2>/dev/null | tr -d '[:space:]' || true)}"
+
+cat > "$APP_DIR/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -51,15 +53,19 @@ cat > "$APP_DIR/Info.plist" <<'EOF'
     <key>CFBundleIdentifier</key>
     <string>com.magnus.focus</string>
     <key>CFBundleVersion</key>
-    <string>1.0</string>
+    <string>200</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0</string>
+    <string>2.0.0</string>
     <key>CFBundleExecutable</key>
     <string>Focus</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
+    <key>FocusSocialServerURL</key>
+    <string>$SOCIAL_URL</string>
+    <key>FocusDownloadURL</key>
+    <string>https://github.com/magnus-em/focus/releases/latest/download/Focus.dmg</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

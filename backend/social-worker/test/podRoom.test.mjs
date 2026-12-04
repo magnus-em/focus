@@ -9,6 +9,7 @@ import {
   computeDailyPoints,
   sanitizeHeadline,
 } from "../src/protocol.ts";
+import { renderLandingHTML } from "../src/landing.ts";
 
 const basePresence = (overrides = {}) => ({
   userId: "u_magnus",
@@ -101,4 +102,16 @@ test("computeDailyPoints enforces 60m goal floor, 1.5x Co-Op bonus, and 300-pt c
   assert.equal(computeDailyPoints(120, 240, 45, 45, 0), 150);
   assert.equal(computeDailyPoints(120, 240, 45, 45, 120), 175);
   assert.equal(computeDailyPoints(999, 60, 200, 45, 500), 300);
+});
+
+test("renderLandingHTML renders 1-click download and escaped Pod invite deep link", () => {
+  const html = renderLandingHTML({
+    downloadURL: "https://github.com/magnus-em/focus/releases/latest/download/Focus.dmg",
+    inviteCode: "BROS-42K",
+    podName: "Brothers <HQ>",
+  });
+  assert.match(html, /Join Brothers &lt;HQ&gt; on Focus/);
+  assert.match(html, /Focus\.dmg/);
+  assert.match(html, /focus:\/\/pod\/join\?code=BROS-42K/);
+  assert.match(html, /BROS-42K/);
 });

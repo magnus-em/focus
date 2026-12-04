@@ -20,6 +20,11 @@ struct SettingsView: View {
     @ObservedObject private var reader = ReaderStore.shared
     @ObservedObject private var roster = CourseRosterStore.shared
     @ObservedObject private var profileStore = WorkspaceProfileStore.shared
+    @ObservedObject private var updater = AppUpdater.shared
+    @ObservedObject private var social = SocialStore.shared
+    @State private var showSocialAdvanced = false
+    @State private var customSocialURL = ""
+    @State private var customSocialToken = ""
     @AppStorage("settingsTab") private var selectedTab: SettingsTab = .general
     @State private var readerToken = ""
     @State private var showCourseRoster = false
@@ -504,6 +509,68 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var syncTab: some View {
+        SettingsCard("App updates") {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Focus \(updater.currentVersion)")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(updater.statusText ?? "Checks automatically for signed updates.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.secondaryText)
+                }
+                Spacer()
+                if let up = updater.availableUpdate {
+                    Button(updater.installing ? "Installing…" : "Install \(up.version)") {
+                        Task { await updater.installAvailableUpdate() }
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(updater.installing)
+                } else {
+                    Button(updater.checking ? "Checking…" : "Check now") {
+                        Task { await updater.checkForUpdates(userInitiated: true) }
+                    }
+                    .controlSize(.small)
+                    .disabled(updater.checking)
+                }
+            }
+        }
+
+        SettingsCard("Circle & sharing") {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(social.connectionState.label)
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text("Circle connects automatically — share an invite link from Circle so brothers or friends download Focus and join in one click.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+            }
+            DisclosureGroup("Advanced (custom server override)", isExpanded: $showSocialAdvanced) {
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("Worker URL (blank = baked-in default)", text: $customSocialURL)
+                        .textFieldStyle(.roundedBorder)
+                    SecureField("Optional bearer token", text: $customSocialToken)
+                        .textFieldStyle(.roundedBorder)
+                    HStack {
+                        Spacer()
+                        Button("Apply") {
+                            social.configureServer(url: customSocialURL, token: customSocialToken)
+                        }
+                        .controlSize(.small)
+                    }
+                }
+                .padding(.top, 6)
+            }
+            .font(.system(size: 11, weight: .medium))
+            .onAppear {
+                customSocialURL = social.serverURL
+                customSocialToken = social.authToken
+            }
+        }
+
         SettingsCard("iCloud sync") {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {

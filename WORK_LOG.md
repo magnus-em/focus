@@ -1,5 +1,12 @@
 # Focus implementation work log
 
+## Zero-Config Friend Download, Invite Page & Verified Auto-Updater — 2026-12-04
+
+- Baked `FocusSocialServerURL` (`config/social-url.txt`) and `FocusDownloadURL` into `Info.plist` across `build.sh` and `scripts/release.sh`; added `POST /v1/auth/register` + automatic client registration in `SocialStore` so friends never configure a server or token.
+- Built Apple-native `/download` and `/join/:code` web invite landing pages directly in `backend/social-worker/src/landing.ts` (6/6 Node TypeScript tests passing).
+- Replaced `CircleView`'s `Server` button with 1-click **Share invite** and moved custom server override into a collapsed `Advanced` disclosure in `Settings → Sync`.
+- Added Team-ID-verified (`MUR9TJXP6S`) in-app updater (`Sources/AppUpdater.swift`) and 1-command GitHub Releases publisher (`scripts/publish.sh`).
+
 ## Focus Social Pods, Workflow Generalization & Multi-Mac Distribution — 2026-12-03
 
 - Authenticated `LocalTimerBroadcast` over LAN using an iCloud-KVS-synced 256-bit `localSyncSecret.v1` (fingerprint discovery filter + HMAC-SHA256 invite context + signed message envelopes; 3 new `LocalTimerBroadcastAuthTests`).

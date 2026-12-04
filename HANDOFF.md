@@ -2,7 +2,21 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-12-03 (Autonomous calendar `Class` lifecycle fix: `ClassAutopilotPolicy`, wake/away expiry & gap splitting, `AwayPanel` close vs keep fix, `DayStory` outside-class fix detection, and `CoachCourse` cross-subject guard).
+Last touched: 2026-12-04 (Zero-config friend distribution: baked-in `FocusSocialServerURL`, silent `/v1/auth/register` auth, Worker-hosted `/download` & `/join/:code` landing page, 1-click **Share invite** in Circle, Team-ID-verified `AppUpdater`, and 1-command `scripts/publish.sh` via GitHub Releases).
+
+## Zero-Config Friend Download, Invite Landing Page & Auto-Updates — 12/04
+
+- **No Server URL / Token Friction** (`config/social-url.txt`, `build.sh`, `scripts/release.sh`, `Sources/SocialStore.swift`, `Sources/CircleView.swift`, `Sources/SettingsView.swift`, `backend/social-worker/src/index.ts`):
+  - Baked `FocusSocialServerURL` + `FocusDownloadURL` directly into `Info.plist`; added `POST /v1/auth/register` returning a signed 90-day HMAC Bearer token automatically on first launch.
+  - Replaced `CircleView`'s `Server` button with a primary **Share invite** button (`https://<worker>/join/<CODE>` or direct `Focus.dmg` link + code) and moved custom server override into a collapsed `Advanced` disclosure in `Settings → Sync`.
+- **1-Click Web Download & Invite Page** (`backend/social-worker/src/landing.ts`, `backend/social-worker/src/index.ts`):
+  - Worker serves Apple-native dark/light `/download` and `/join/:code` HTML pages linking straight to `https://github.com/magnus-em/focus/releases/latest/download/Focus.dmg` + `focus://pod/join?code=<CODE>` deep link + copyable code pill.
+- **Verified In-App Auto-Updater & 1-Command Publisher** (`Sources/AppUpdater.swift`, `Sources/DashboardView.swift`, `Sources/LockInApp.swift`, `scripts/publish.sh`):
+  - Checks GitHub Releases (`magnus-em/focus`) silently, verifies strict codesign + Team ID `MUR9TJXP6S` on mounted `Focus.app`, and swaps `/Applications/Focus.app` atomically (never interrupts active focus).
+  - `VERSION=2.0.0 ./scripts/publish.sh` builds, Developer-ID signs, optionally notarizes, and uploads canonical `Focus.dmg` via `gh release`.
+- **One-time setup to go live for brother & friends**:
+  1. Deploy Worker once (`cd backend/social-worker && npm install && npx wrangler login && npx wrangler d1 create focus-social && npx wrangler d1 execute focus-social --remote --file=schema.sql && npx wrangler secret put AUTH_SECRET && npx wrangler deploy`), then paste the `workers.dev` URL into `config/social-url.txt`.
+  2. Store Apple notarization credentials once (`xcrun notarytool store-credentials focus-notary ...`) and run `VERSION=2.0.0 NOTARY_PROFILE=focus-notary ./scripts/publish.sh`.
 
 ## Autonomous Calendar `Class` Lifecycle Fix — 12/03
 

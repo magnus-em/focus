@@ -1,0 +1,4 @@
+# Paste your deployed Cloudflare Worker URL below (one line, no trailing slash), e.g.:
+# https://focus-social-worker.your-subdomain.workers.dev
+# Both build.sh and scripts/release.sh bake this into Focus.app/Contents/Info.plist
+# so friends and family connect automatically with zero configuration.

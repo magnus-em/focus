@@ -314,6 +314,7 @@ struct DashboardView: View {
     @ObservedObject private var recruiting = RecruitingStore.shared
     @ObservedObject private var profileStore = WorkspaceProfileStore.shared
     @ObservedObject private var socialStore = SocialStore.shared
+    @ObservedObject private var updater = AppUpdater.shared
     let openZetamac: () -> Void
     let openReview: () -> Void
     let openOnboarding: (() -> Void)?
@@ -659,6 +660,27 @@ struct DashboardView: View {
             Divider().opacity(0.5)
 
             VStack(spacing: 4) {
+                if let update = updater.availableUpdate, !liveState.snapshot.isActive {
+                    Button {
+                        Task { await updater.installAvailableUpdate() }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Color.good)
+                                .frame(width: 18)
+                            Text(updater.installing ? "Updating…" : "Update to \(update.version)")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Color.primary)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 32)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.good.opacity(0.12)))
+                    }
+                    .buttonStyle(.plainHit)
+                    .disabled(updater.installing)
+                }
                 sidebarRow(.settings)
                 HStack(spacing: 6) {
                     Menu {

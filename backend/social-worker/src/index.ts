@@ -1,4 +1,5 @@
 import { PodRoom } from "./podRoom";
+import { renderLandingHTML } from "./landing";
 
 export { PodRoom };
 
@@ -7,7 +8,10 @@ export interface Env {
   DB?: D1Database;
   ALLOW_DEV_AUTH?: string;
   AUTH_SECRET?: string;
+  DOWNLOAD_URL?: string;
 }
+
+const DEFAULT_DOWNLOAD_URL = "https://github.com/magnus-em/focus/releases/latest/download/Focus.dmg";
 
 interface AuthIdentity {
   userId: string;
@@ -20,6 +24,67 @@ function generateInviteCode(): string {
   crypto.getRandomValues(bytes);
   const chars = Array.from(bytes, (b) => alphabet[b % alphabet.length]);
   return `${chars.slice(0, 4).join("")}-${chars.slice(4, 7).join("")}`;
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(input: string): Uint8Array {
+  const padded = input.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((input.length + 3) % 4);
+  return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
+}
+
+export async function signHmacSessionToken(identity: AuthIdentity, secret: string, ttlSeconds = 90 * 86400): Promise<string> {
+  const payload = {
+    sub: identity.userId,
+    name: identity.displayName,
+    exp: Math.floor(Date.now() / 1000) + ttlSeconds,
+  };
+  const payloadB64 = toBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payloadB64));
+  return `${payloadB64}.${toBase64Url(new Uint8Array(sig))}`;
+}
+
+export async function verifyHmacSessionToken(token: string, secret: string): Promise<AuthIdentity | null> {
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [payloadB64, sigB64] = parts;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["verify"]
+  );
+  let sigBytes: Uint8Array;
+  try {
+    sigBytes = fromBase64Url(sigB64);
+  } catch {
+    return null;
+  }
+  const ok = await crypto.subtle.verify("HMAC", key, sigBytes, new TextEncoder().encode(payloadB64));
+  if (!ok) return null;
+  try {
+    const json = JSON.parse(new TextDecoder().decode(fromBase64Url(payloadB64))) as {
+      sub?: string;
+      name?: string;
+      exp?: number;
+    };
+    if (!json.sub || (json.exp && Date.now() / 1000 > json.exp)) return null;
+    return { userId: json.sub, displayName: json.name ?? "Member" };
+  } catch {
+    return null;
+  }
 }
 
 async function authenticate(request: Request, env: Env): Promise<AuthIdentity | null> {
@@ -38,38 +103,59 @@ async function authenticate(request: Request, env: Env): Promise<AuthIdentity | 
   return null;
 }
 
-async function verifyHmacSessionToken(token: string, secret: string): Promise<AuthIdentity | null> {
-  const parts = token.split(".");
-  if (parts.length !== 2) return null;
-  const [payloadB64, sigB64] = parts;
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["verify"]
-  );
-  const sigBytes = Uint8Array.from(atob(sigB64.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-  const ok = await crypto.subtle.verify("HMAC", key, sigBytes, new TextEncoder().encode(payloadB64));
-  if (!ok) return null;
-  try {
-    const json = JSON.parse(atob(payloadB64.replace(/-/g, "+").replace(/_/g, "/"))) as {
-      sub?: string;
-      name?: string;
-      exp?: number;
-    };
-    if (!json.sub || (json.exp && Date.now() / 1000 > json.exp)) return null;
-    return { userId: json.sub, displayName: json.name ?? "Member" };
-  } catch {
-    return null;
-  }
-}
-
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    const downloadURL = env.DOWNLOAD_URL || DEFAULT_DOWNLOAD_URL;
+
     if (url.pathname === "/health") {
       return Response.json({ ok: true, service: "focus-social-worker", now: new Date().toISOString() });
+    }
+
+    // Public 1-click download & invite landing pages (no auth required)
+    if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/download")) {
+      return new Response(renderLandingHTML({ downloadURL }), {
+        headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" },
+      });
+    }
+
+    const joinPageMatch = url.pathname.match(/^\/join\/([A-Za-z0-9-]+)$/);
+    if (request.method === "GET" && joinPageMatch) {
+      const code = joinPageMatch[1].toUpperCase();
+      let podName: string | undefined;
+      if (env.DB) {
+        const row = await env.DB.prepare("SELECT name FROM pods WHERE invite_code = ?")
+          .bind(code)
+          .first<{ name: string }>();
+        podName = row?.name;
+      }
+      return new Response(renderLandingHTML({ downloadURL, inviteCode: code, podName }), {
+        headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+      });
+    }
+
+    // POST /v1/auth/register — Zero-config device onboarding issuing a signed 90-day session token
+    if (request.method === "POST" && url.pathname === "/v1/auth/register") {
+      const body = (await request.json().catch(() => ({}))) as { userId?: string; displayName?: string };
+      const userId = (body.userId ?? "").trim() || `u_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+      const displayName = ((body.displayName ?? "").trim() || "Member").slice(0, 40);
+      const monogram = displayName.slice(0, 2).toUpperCase();
+      const now = new Date().toISOString();
+
+      if (env.DB) {
+        await env.DB.prepare(
+          `INSERT INTO users (user_id, display_name, monogram, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(user_id) DO UPDATE SET display_name = excluded.display_name, monogram = excluded.monogram, updated_at = excluded.updated_at`
+        )
+          .bind(userId, displayName, monogram, now, now)
+          .run();
+      }
+
+      const token = env.AUTH_SECRET
+        ? await signHmacSessionToken({ userId, displayName }, env.AUTH_SECRET)
+        : "";
+      return Response.json({ userId, displayName, token });
     }
 
     const identity = await authenticate(request, env);

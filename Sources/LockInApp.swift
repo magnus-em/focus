@@ -239,6 +239,7 @@ struct FocusApp: App {
         }
         let profileStore = WorkspaceProfileStore.shared
         SocialStore.shared.start(timerManager: timer, sessionStore: store, settings: appSettings)
+        AppUpdater.shared.startBackgroundChecks()
         FocusModes.shared.start(timer: timer)
         CoachDayWorker.shared.start(store: store, days: days, settings: appSettings)
         DayBriefPublisher.shared.start(store: store, timer: timer, settings: appSettings)

@@ -173,7 +173,38 @@ final class SocialStore: ObservableObject {
 
         refreshMyRibbonAndPresence(forceEdge: true)
         if !normalizedServerBaseURL.isEmpty {
-            connectSocket()
+            Task { [weak self] in
+                await self?.ensureRegisteredIfNeeded()
+                self?.connectSocket()
+            }
+        }
+    }
+
+    private struct RegisterResponse: Codable {
+        let userId: String
+        let displayName: String
+        let token: String
+    }
+
+    /// Silently registers this Mac with the baked-in Focus Social backend and stores
+    /// the returned 90-day signed Bearer token — zero login wall or token pasting.
+    func ensureRegisteredIfNeeded() async {
+        let base = normalizedServerBaseURL
+        guard !base.isEmpty, authToken.isEmpty else { return }
+        guard let url = URL(string: "\(base)/v1/auth/register") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "userId": userId,
+            "displayName": displayName,
+        ])
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let decoded = Self.decoder.decodeOrNil(RegisterResponse.self, from: data) else { return }
+        if !decoded.token.isEmpty {
+            authToken = decoded.token
+            save()
         }
     }
 
@@ -236,8 +267,41 @@ final class SocialStore: ObservableObject {
         pods.contains(where: { $0.myPactOptIn && $0.myPrivacyTier >= .pact })
     }
 
+    /// Baked-in production URL from `Info.plist` (`FocusSocialServerURL`), so friends never configure a server manually.
+    static var bundledServerURL: String {
+        (Bundle.main.infoDictionary?["FocusSocialServerURL"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+
+    /// Permanent direct download URL for Focus.dmg baked into `Info.plist`.
+    static var bundledDownloadURL: String {
+        let raw = (Bundle.main.infoDictionary?["FocusDownloadURL"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? "https://github.com/magnus-em/focus/releases/latest/download/Focus.dmg" : raw
+    }
+
     var normalizedServerBaseURL: String {
-        serverURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let custom = serverURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return custom.isEmpty ? Self.bundledServerURL : custom
+    }
+
+    /// Clean single link to text to a brother or friend: opens the 1-page download + Pod join page.
+    func shareInviteURL(for pod: SocialPod) -> String {
+        let base = normalizedServerBaseURL
+        if !base.isEmpty {
+            return "\(base)/join/\(pod.inviteCode)"
+        }
+        return Self.bundledDownloadURL
+    }
+
+    /// Friendly 1-line invite text ready to paste straight into iMessage or a group chat.
+    func shareInviteMessage(for pod: SocialPod) -> String {
+        let base = normalizedServerBaseURL
+        if !base.isEmpty {
+            return "Join \(pod.name) on Focus: \(base)/join/\(pod.inviteCode)"
+        }
+        return "Download Focus for Mac (\(Self.bundledDownloadURL)) and join \(pod.name) with code \(pod.inviteCode)"
     }
 
     // MARK: - Profile & Settings Actions
@@ -318,16 +382,22 @@ final class SocialStore: ObservableObject {
             isLocalPreview: normalizedServerBaseURL.isEmpty
         )
 
-        if !normalizedServerBaseURL.isEmpty,
-           let created = await postCreatePod(name: trimmed, style: style) {
-            pod.id = created.podId
-            pod.inviteCode = created.inviteCode
-            pod.isLocalPreview = false
+        if !normalizedServerBaseURL.isEmpty {
+            await ensureRegisteredIfNeeded()
+            if let created = await postCreatePod(name: trimmed, style: style) {
+                pod.id = created.podId
+                pod.inviteCode = created.inviteCode
+                pod.isLocalPreview = false
+            }
         }
 
+        // Replace starter preview Pod once the user creates a real Pod.
+        if !pod.isLocalPreview {
+            pods.removeAll { $0.isLocalPreview }
+        }
         pods.insert(pod, at: 0)
         selectedPodId = pod.id
-        statusMessage = "Created pod \"\(pod.name)\" · invite code \(pod.inviteCode)"
+        statusMessage = "Created pod \"\(pod.name)\" · tap Share invite to text your link"
         save()
         if !normalizedServerBaseURL.isEmpty { connectSocket() }
     }
@@ -341,15 +411,19 @@ final class SocialStore: ObservableObject {
             return
         }
 
-        if !normalizedServerBaseURL.isEmpty, let joined = await postJoinPod(inviteCode: code) {
-            var pod = joined
-            pod.isLocalPreview = false
-            pods.insert(pod, at: 0)
-            selectedPodId = pod.id
-            statusMessage = "Joined \(pod.name)"
-            save()
-            connectSocket()
-            return
+        if !normalizedServerBaseURL.isEmpty {
+            await ensureRegisteredIfNeeded()
+            if let joined = await postJoinPod(inviteCode: code) {
+                var pod = joined
+                pod.isLocalPreview = false
+                pods.removeAll { $0.isLocalPreview }
+                pods.insert(pod, at: 0)
+                selectedPodId = pod.id
+                statusMessage = "Joined \(pod.name)"
+                save()
+                connectSocket()
+                return
+            }
         }
 
         // Local/offline fallback: create a pending Pod shell bound to that invite code so onboarding never errors.
