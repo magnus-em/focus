@@ -176,6 +176,33 @@ struct SettingsView: View {
             IntRow(label: "Daily goal", value: $settings.dailyGoal, range: 0...12, suffix: "h", zeroLabel: "Off")
         }
 
+        SettingsCard("Menu bar") {
+            HStack {
+                Text("Display")
+                    .font(.system(size: 12, weight: .medium))
+                Spacer()
+                Picker("", selection: $settings.menuBarStyle) {
+                    ForEach(MenuBarStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+            }
+            Text(settings.menuBarStyle.subtitle)
+                .font(.system(size: 11))
+                .foregroundStyle(Color.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            if settings.menuBarStyle != .iconOnly {
+                ToggleRow(label: "Show distraction-free streak", isOn: $settings.menuBarStreak)
+                if settings.menuBarStreak {
+                    ToggleRow(label: "Show live screen reading", isOn: $settings.menuBarReading)
+                }
+            }
+        }
+
         if profileStore.isEnabled(.courses) {
             SettingsCard("Courses & semester") {
                 HStack {
@@ -1187,10 +1214,6 @@ private struct ScreenSettings: View {
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                 ToggleRow(label: "Offer to go back when Messages or a feed interrupts study", isOn: $settings.distractionNudge)
-                ToggleRow(label: "Count time without a distraction in the menu bar", isOn: $settings.menuBarStreak)
-                if settings.menuBarStreak {
-                    ToggleRow(label: "Show what Focus thinks you're doing next to it", isOn: $settings.menuBarReading)
-                }
             }
             Divider()
             AIChatSettingsRows()

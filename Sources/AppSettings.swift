@@ -152,11 +152,15 @@ class AppSettings: ObservableObject {
     @Published var distractionNudge: Bool {
         didSet { sd.set(distractionNudge, forKey: "distractionNudge") }
     }
-    /// During focus, the menu bar also counts up the time without a distraction.
+    /// Menu bar display style: dot + time (default), short label + time, or icon only.
+    @Published var menuBarStyle: MenuBarStyle {
+        didSet { sd.set(menuBarStyle.rawValue, forKey: "menuBarStyle") }
+    }
+    /// During focus, optionally append time without a distraction in the menu bar.
     @Published var menuBarStreak: Bool {
         didSet { sd.set(menuBarStreak, forKey: "menuBarStreak") }
     }
-    /// Next to that count, what the screen makes of the window in front.
+    /// Next to that count, optionally show what the screen makes of the window in front.
     @Published var menuBarReading: Bool {
         didSet { sd.set(menuBarReading, forKey: "menuBarReading") }
     }
@@ -298,8 +302,9 @@ class AppSettings: ObservableObject {
             "screenAutoSwitch": true,
             "screenAutoAlways": true,
             "distractionNudge": true,
-            "menuBarStreak": true,
-            "menuBarReading": true,
+            "menuBarStyle": MenuBarStyle.minimal.rawValue,
+            "menuBarStreak": false,
+            "menuBarReading": false,
             "screenEverySwitch": false,
             "screenAutoAllUntil": 0.0,
             "awayPromptMinutes": 15,
@@ -359,6 +364,7 @@ class AppSettings: ObservableObject {
         screenAutoSwitch = d.bool(forKey: "screenAutoSwitch")
         screenAutoAlways = d.bool(forKey: "screenAutoAlways")
         distractionNudge = d.bool(forKey: "distractionNudge")
+        menuBarStyle = MenuBarStyle(rawValue: d.string(forKey: "menuBarStyle") ?? "") ?? .minimal
         menuBarStreak = d.bool(forKey: "menuBarStreak")
         menuBarReading = d.bool(forKey: "menuBarReading")
         screenEverySwitch = d.bool(forKey: "screenEverySwitch")
@@ -498,6 +504,7 @@ class AppSettings: ObservableObject {
         screenAutoSwitch = d.bool(forKey: "screenAutoSwitch")
         screenAutoAlways = d.bool(forKey: "screenAutoAlways")
         distractionNudge = d.bool(forKey: "distractionNudge")
+        menuBarStyle = MenuBarStyle(rawValue: d.string(forKey: "menuBarStyle") ?? "") ?? .minimal
         menuBarStreak = d.bool(forKey: "menuBarStreak")
         menuBarReading = d.bool(forKey: "menuBarReading")
         screenEverySwitch = d.bool(forKey: "screenEverySwitch")

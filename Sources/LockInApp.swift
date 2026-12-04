@@ -430,8 +430,12 @@ struct FocusApp: App {
             .modelContainer(focusContainer)
         } label: {
             if timerManager.isActive || prepStore.isRunning || prepStore.activeMock != nil {
-                TimerTicking(clock: timerManager.clock) {
+                if settings.menuBarStyle == .iconOnly {
                     MenuBarTitle(timer: timerManager, settings: settings, prep: prepStore)
+                } else {
+                    TimerTicking(clock: timerManager.clock) {
+                        MenuBarTitle(timer: timerManager, settings: settings, prep: prepStore)
+                    }
                 }
             } else {
                 Image(nsImage: MenuBarRing.mark)
@@ -441,92 +445,176 @@ struct FocusApp: App {
     }
 }
 
-/// "School  24:13" (the group) and, during focus, the stretch without a distraction
-/// counting up ("🔥 12:05"), or what ended it and for how long ("Messages 0:34").
+/// Compact menu bar display: category color dot + monospaced time by default,
+/// with optional label + time or icon-only styles in Settings → General.
 struct MenuBarTitle: View {
     @ObservedObject var timer: TimerManager
     @ObservedObject var settings: AppSettings
     @ObservedObject var prep: PrepStore
-    @ObservedObject private var streak = FocusStreakStore.shared
 
     var body: some View {
         if let m = prep.activeMock, m.finishedAt == nil {
             let elapsed = PrepClock.format(m.elapsedTotal(at: prep.now))
-            let cpText: String = {
-                if let alert = m.activeCheckpointAlert(at: prep.now) {
-                    return "  ·  \(alert.title)"
-                }
-                if let next = m.nextCheckpoint(at: prep.now) {
-                    return "  ·  @\(next.minute)m \(next.title)"
-                }
-                return " / \(m.preset.totalMinutes):00"
-            }()
-            let t = "Mock \(elapsed)\(cpText)"
-            Text(t).accessibilityLabel("Timed mock interview \(t)")
+            let alert = m.activeCheckpointAlert(at: prep.now)
+            let p = MenuBarDisplay.formatMock(
+                style: settings.menuBarStyle,
+                elapsedText: elapsed,
+                totalMinutes: m.preset.totalMinutes,
+                alertMinute: alert?.minute,
+                alertTitle: alert?.title
+            )
+            render(p, colorKey: "mock", color: CategoryGroup.career.color)
         } else if let r = prep.state.running {
-            let t = "\(r.track.rawValue)  \(PrepClock.format(r.elapsed(at: prep.now))) / \(r.targetMinutes):00"
-            Text(t).accessibilityLabel("Interview prep attempt \(t)")
+            let p = MenuBarDisplay.formatPrepStopwatch(
+                style: settings.menuBarStyle,
+                trackName: r.track.rawValue,
+                elapsedText: PrepClock.format(r.elapsed(at: prep.now)),
+                targetMinutes: r.targetMinutes
+            )
+            render(p, colorKey: "prep-\(r.track.rawValue)", color: r.track.color)
+        } else if settings.menuBarStreak && settings.menuBarStyle != .iconOnly && timer.isRunning && !timer.isOnBreak {
+            MenuBarTitleWithStreak(timer: timer, settings: settings)
         } else {
-            main
+            let (p, key, color) = Self.timerPresentation(timer: timer, settings: settings, streak: nil)
+            render(p, colorKey: key, color: color)
         }
     }
 
     @ViewBuilder
-    private var main: some View {
-        let name = timer.isOnBreak ? "Break" : timer.currentLabel.isEmpty ? "Focus" : CategoryGroup.of(timer.currentLabel).displayName
-        let coopSuffix = SocialStore.shared.activeCoop != nil ? "  2×" : ""
-        let title = "\(name)  \(timer.menuBarTimeText)\(coopSuffix)"
-        if let extra {
-            Image(nsImage: Self.image(title, symbol: extra.symbol, extra.text))
-                .accessibilityLabel("\(title), \(extra.symbol == nil ? "" : "without a distraction ")\(extra.text)")
-        } else {
-            Text(title)
-        }
+    fileprivate func render(_ p: MenuBarDisplay.Presentation, colorKey: String, color: Color) -> some View {
+        Self.renderedView(p, colorKey: colorKey, color: color)
     }
 
-    private var extra: (symbol: String?, text: String)? {
-        guard settings.menuBarStreak, timer.isRunning, !timer.isOnBreak else { return nil }
+    static func timerPresentation(
+        timer: TimerManager,
+        settings: AppSettings,
+        streak: FocusStreakStore?
+    ) -> (MenuBarDisplay.Presentation, String, Color) {
+        let group: CategoryGroup = timer.isOnBreak
+            ? .freeTime
+            : (timer.currentLabel.isEmpty ? .school : CategoryGroup.of(timer.currentLabel))
+        let colorKey = timer.isOnBreak ? "break" : "group-\(group.rawValue)"
+        let color = timer.isOnBreak ? CategoryGroup.freeTime.color : (timer.currentLabel.isEmpty ? CategoryGroup.school.color : categoryColor(timer.currentLabel))
+
         let now = Date()
-        var out: (symbol: String?, text: String)
-        if let since = streak.since {
-            out = ("flame.fill", Self.clock(now.timeIntervalSince(since)))
-        } else if let away = streak.away {
-            out = (nil, "\(Self.short(away.name)) \(Self.clock(now.timeIntervalSince(away.since)))")
+        let streakElapsed = streak?.since.map { now.timeIntervalSince($0) }
+        let awayInfo = streak?.away.map { MenuBarDisplay.AwayInfo(name: $0.name, elapsed: now.timeIntervalSince($0.since)) }
+        let readingInfo: MenuBarDisplay.ReadingInfo? = {
+            guard let r = streak?.reading, r.category != WindowTimeline.privateCategory else { return nil }
+            let head: String
+            switch r.state {
+            case .unread: head = "not read yet"
+            case .unsure: head = "unsure"
+            case .labeled: head = r.course ?? r.category ?? "no label"
+            }
+            return MenuBarDisplay.ReadingInfo(head: head, detail: r.detail)
+        }()
+
+        let p = MenuBarDisplay.formatTimer(
+            style: settings.menuBarStyle,
+            groupName: timer.isOnBreak ? "Break" : (timer.currentLabel.isEmpty ? "Focus" : group.displayName),
+            timeText: timer.timeString,
+            isRunning: timer.isRunning,
+            isOnBreak: timer.isOnBreak,
+            isCoop: SocialStore.shared.activeCoop != nil,
+            showStreak: settings.menuBarStreak,
+            showReading: settings.menuBarReading,
+            streakElapsed: streakElapsed,
+            away: awayInfo,
+            reading: readingInfo
+        )
+        return (p, colorKey, color)
+    }
+
+    @ViewBuilder
+    @MainActor
+    static func renderedView(_ p: MenuBarDisplay.Presentation, colorKey: String, color: Color) -> some View {
+        if let text = p.text {
+            if let streakText = p.streakText, let symbol = p.streakSymbol {
+                Image(nsImage: templateLine(text, symbol: symbol, streakText))
+                    .accessibilityLabel(p.accessibilityLabel)
+            } else {
+                let fullText = p.streakText.map { "\(text) · \($0)" } ?? text
+                HStack(spacing: 4) {
+                    Image(nsImage: indicatorImage(p.indicator, key: colorKey, color: color, standalone: false))
+                        .renderingMode(.original)
+                    Text(fullText)
+                        .monospacedDigit()
+                }
+                .accessibilityLabel(p.accessibilityLabel)
+            }
         } else {
-            return nil
+            Image(nsImage: indicatorImage(p.indicator, key: colorKey, color: color, standalone: true))
+                .renderingMode(.original)
+                .accessibilityLabel(p.accessibilityLabel)
         }
-        if settings.menuBarReading, let r = streak.reading, r.category != WindowTimeline.privateCategory {
-            out.text += "   ·   " + Self.describe(r)
-        }
-        return out
     }
 
-    /// "HW: hw2.ipynb — hw2", "unsure: Downloads", "not read yet: Walk through…".
-    static func describe(_ r: FocusStreakStore.Reading) -> String {
-        let head: String
-        switch r.state {
-        case .unread: head = "not read yet"
-        case .unsure: head = "unsure"
-        case .labeled: head = r.course ?? r.category ?? "no label"
-        }
-        let d = r.detail.count > 36 ? r.detail.prefix(35).trimmingCharacters(in: .whitespaces) + "…" : r.detail
-        return "\(head): \(d)"
-    }
-
+    @MainActor private static var indicatorCache: [String: NSImage] = [:]
     @MainActor private static var imageCacheKey = ""
     @MainActor private static var imageCacheValue: NSImage?
     @MainActor private static var symbolCache: [String: NSImage] = [:]
 
-    /// The menu bar drops symbols inside a Text, so this line is drawn as one template image.
+    @MainActor
+    static func indicatorImage(_ kind: MenuBarIndicator, key: String, color: Color, standalone: Bool) -> NSImage {
+        let cacheKey = "\(kind)|\(key)|\(standalone)"
+        if let cached = indicatorCache[cacheKey] { return cached }
+        let width: CGFloat = standalone ? 14 : 10
+        let img = NSImage(size: NSSize(width: width, height: 16), flipped: false) { rect in
+            let isDark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            let fill = NSColor(color)
+            let edge = isDark ? NSColor.white.withAlphaComponent(0.22) : NSColor.black.withAlphaComponent(0.15)
+            switch kind {
+            case .dot:
+                let d: CGFloat = standalone ? 9.5 : 8.0
+                let oval = NSBezierPath(ovalIn: NSRect(x: rect.midX - d / 2, y: rect.midY - d / 2, width: d, height: d))
+                fill.setFill()
+                oval.fill()
+                edge.setStroke()
+                oval.lineWidth = 0.5
+                oval.stroke()
+            case .ring:
+                let d: CGFloat = standalone ? 9.0 : 7.5
+                let oval = NSBezierPath(ovalIn: NSRect(x: rect.midX - d / 2, y: rect.midY - d / 2, width: d, height: d))
+                edge.setStroke()
+                oval.lineWidth = 2.4
+                oval.stroke()
+                fill.setStroke()
+                oval.lineWidth = 1.75
+                oval.stroke()
+            case .paused:
+                let w: CGFloat = standalone ? 2.6 : 2.3
+                let h: CGFloat = standalone ? 9.5 : 8.5
+                let gap: CGFloat = standalone ? 2.4 : 2.0
+                let leftX = rect.midX - gap / 2 - w
+                let rightX = rect.midX + gap / 2
+                let y = rect.midY - h / 2
+                for x in [leftX, rightX] {
+                    let bar = NSBezierPath(roundedRect: NSRect(x: x, y: y, width: w, height: h), xRadius: 1.0, yRadius: 1.0)
+                    fill.setFill()
+                    bar.fill()
+                    edge.setStroke()
+                    bar.lineWidth = 0.4
+                    bar.stroke()
+                }
+            }
+            return true
+        }
+        img.isTemplate = false
+        indicatorCache[cacheKey] = img
+        return img
+    }
+
+    /// The menu bar drops symbols inside a Text, so optional streak + flame lines render as one template image.
     /// Memoized on its exact string + symbol inputs so redundant SwiftUI passes skip CoreText allocation.
     @MainActor
-    static func image(_ title: String, symbol: String?, _ text: String) -> NSImage {
+    static func templateLine(_ title: String, symbol: String?, _ text: String) -> NSImage {
         let pointSize = NSFont.menuBarFont(ofSize: 0).pointSize
         let key = "\(title)|\(symbol ?? "")|\(text)|\(pointSize)"
         if key == imageCacheKey, let cached = imageCacheValue { return cached }
         let font = NSFont.monospacedDigitSystemFont(ofSize: pointSize, weight: .regular)
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.black]
-        let line = NSMutableAttributedString(string: title + "   ", attributes: attrs)
+        let line = NSMutableAttributedString(string: title + "  ", attributes: attrs)
         if let symbol {
             let symKey = "\(symbol)|\(pointSize)"
             let img: NSImage? = symbolCache[symKey] ?? {
@@ -554,19 +642,16 @@ struct MenuBarTitle: View {
         imageCacheValue = img
         return img
     }
+}
 
-    static func clock(_ t: TimeInterval) -> String {
-        let s = max(0, Int(t))
-        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
-            : String(format: "%d:%02d", s / 60, s % 60)
-    }
+private struct MenuBarTitleWithStreak: View {
+    @ObservedObject var timer: TimerManager
+    @ObservedObject var settings: AppSettings
+    @ObservedObject private var streak = FocusStreakStore.shared
 
-    /// "Leisure browsing" → "Leisure", "ChatGPT (Leisure)" → "ChatGPT".
-    static func short(_ name: String) -> String {
-        var n = name
-        if let i = n.range(of: " (") { n = String(n[..<i.lowerBound]) }
-        if n.hasSuffix(" browsing") { n = String(n.dropLast(" browsing".count)) }
-        return n
+    var body: some View {
+        let (p, key, color) = MenuBarTitle.timerPresentation(timer: timer, settings: settings, streak: streak)
+        MenuBarTitle.renderedView(p, colorKey: key, color: color)
     }
 }
 
