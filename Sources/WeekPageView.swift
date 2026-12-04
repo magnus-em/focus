@@ -109,6 +109,7 @@ struct WeekPage: View {
     @StateObject private var model = WeekStoryModel()
     private var storyCategories: Set<String> { Set(settings.tags + ["Break", "Sleep"]) }
     @ObservedObject private var calendar = ClassCalendar.shared
+    @ObservedObject private var profileStore = WorkspaceProfileStore.shared
     @State private var openLists: Set<String> = []
 
     private var cal: Calendar { Calendar.current }
@@ -193,9 +194,13 @@ struct WeekPage: View {
                         .frame(maxWidth: 720, alignment: .leading)
                 }
             }
-            coursesCard
-            if let prep { prepWeekCard(prep) }
-            examsCard
+            if profileStore.isEnabled(.courses) {
+                coursesCard
+            }
+            if profileStore.isEnabled(.interviewPrep), let prep { prepWeekCard(prep) }
+            if profileStore.isEnabled(.courses) {
+                examsCard
+            }
             fixesCard
         }
         .onAppear { model.refresh(endDay: endDay, sessions: sessions, live: live, focus: focus, categories: storyCategories) }
@@ -208,7 +213,7 @@ struct WeekPage: View {
     /// that's been quiet longest.
     private var headline: String? {
         var parts: [String] = []
-        let rows = courses
+        let rows = profileStore.isEnabled(.courses) ? courses : []
         if let (row, exam) = rows.lazy.compactMap({ r in nextExam(for: r).map { (r, $0) } })
             .min(by: { $0.1.date < $1.1.date }), daysUntil(exam.date) <= 30 {
             var line = "The \(exam.name) is \(examWhen(exam)). \(row.code) had \(durationText(minutes: row.minutes)) on your screen this week"
@@ -228,7 +233,7 @@ struct WeekPage: View {
         if let stale = quiet.compactMap({ q in q.last.map { (q.label, $0) } }).max(by: { $0.1 < $1.1 }) {
             parts.append("Nothing on \(stale.0) since \(stale.1.formatted(.dateTime.month(.abbreviated).day())).")
         }
-        if parts.count < 2, let last = lastLeetCode, leetCodeThisWeek == 0 {
+        if profileStore.isEnabled(.interviewPrep), parts.count < 2, let last = lastLeetCode, leetCodeThisWeek == 0 {
             parts.append("No interview prep logged since \(last.formatted(.dateTime.month(.abbreviated).day())).")
         }
         return parts.isEmpty ? nil : parts.joined(separator: " ")

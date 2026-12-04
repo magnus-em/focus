@@ -70,8 +70,41 @@ export interface WireEnvelope {
   targetUserId?: string;
   proposedEndsAtMs?: number;
   emoji?: string;
+  privacyTier?: number;
+  pactOptIn?: boolean;
   event?: RewardEvent;
   error?: string;
+}
+
+export interface WeeklyPodGoal {
+  weekLabel: string;
+  targetMinutes: number;
+  completedMinutes: number;
+  minutesByUser: Record<string, number>;
+}
+
+export function computeWeeklyPodGoal(
+  weekLabel: string,
+  weeklyVerifiedByUser: Record<string, number>,
+  dailyGoalByUser: Record<string, number>
+): WeeklyPodGoal {
+  const userIds = new Set([...Object.keys(weeklyVerifiedByUser), ...Object.keys(dailyGoalByUser)]);
+  let targetMinutes = 0;
+  let completedMinutes = 0;
+  const minutesByUser: Record<string, number> = {};
+  for (const uid of userIds) {
+    const daily = Math.max(60, dailyGoalByUser[uid] ?? 240);
+    targetMinutes += daily * 5; // 5 goal-days per member = realistic cooperative weekly target
+    const done = Math.max(0, Math.round(weeklyVerifiedByUser[uid] ?? 0));
+    minutesByUser[uid] = done;
+    completedMinutes += done;
+  }
+  return {
+    weekLabel,
+    targetMinutes: Math.max(300, targetMinutes),
+    completedMinutes,
+    minutesByUser,
+  };
 }
 
 export const LEASE_TTL_MS = 150_000;

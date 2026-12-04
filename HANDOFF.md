@@ -2,7 +2,18 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-12-04 (Zero-config friend distribution: baked-in `FocusSocialServerURL`, silent `/v1/auth/register` auth, Worker-hosted `/download` & `/join/:code` landing page, 1-click **Share invite** in Circle, Team-ID-verified `AppUpdater`, and 1-command `scripts/publish.sh` via GitHub Releases).
+Last touched: 2026-12-04 (End-to-end Circle sync, Weekly Pod Goal replacing Boss Fight, true screen-verified overlap, multi-Pod sockets, zero-friction onboarding/popover polish, and sealed generalization leaks across Today/Week/Dashboard/Settings).
+
+## Circle Sync Completion, Weekly Pod Goal & Generalization Cleanup — 12/04
+
+- **Real End-to-End Pod State & Multi-Pod Sync** (`backend/social-worker/src/protocol.ts`, `podRoom.ts`, `index.ts`, `FocusCore/SocialCore.swift`, `Sources/SocialStore.swift`, `Sources/TimerManager.swift`):
+  - Added `GET /v1/pods/:podId/state` (redacted peer `todayRibbons`, live-scored `wagers`, cooperative `weeklyGoal`), `GET/POST /v1/pods/:podId/wagers`, and live `PATCH /v1/pods/:podId/member` + WebSocket `PRIVACY_UPDATE` so changing privacy tier or Brother Pact opt-in re-redacts immediately.
+  - Upgraded `SocialStore` to maintain simultaneous WebSockets across up to 6 joined Pods, compute true `(timer ∩ ScreenWatcher(focus)) \ PresenceMonitor(away)` verified overlap (`SocialProjector.verifiedOverlapMinutes`), sync Co-Op countdowns onto `TimerManager.startFocus(until:)`, and skip synthetic preview pods whenever a live server URL is baked in.
+- **Product Cohesion & Generalization Cleanup** (`Sources/CircleView.swift`, `Sources/DayCalendarView.swift`, `Sources/WeekPageView.swift`, `Sources/DashboardView.swift`, `Sources/SettingsView.swift`, `Sources/LockInApp.swift`):
+  - Replaced RPG `Circle Boss Fight` HP with an Apple-Fitness-style `Weekly pod goal` card (`SocialWeeklyPodGoal`).
+  - Sealed remaining student/interview-prep leaks on `DayCalendarPage` (`Top course`, course cards, prep card, dynamic `g.displayName` time bars), `WeekPage` (`coursesCard`, `examsCard`, `prepWeekCard`, headline), `DashboardView` (`More tools`), and `SettingsView` (`Tools` tab).
+  - Skipped the forced `"The page is still blank"` morning gate in `PopoverContent` when `!settings.commitmentEnabled && !needsYesterdayRecall`, dropped the redundant `Stats` tab from the 360px popover remote, and added an ambient live-friend counter (`IdleMenuBarLabel`) to the idle menu bar.
+- **Verified**: 473/473 `FocusCore` tests (`testVerifiedOverlapSubtractsAwayAndUnverifiedSpans`), 7/7 Worker tests (`computeWeeklyPodGoal`), clean release build & hidden visual verification.
 
 ## Zero-Config Friend Download, Invite Landing Page & Auto-Updates — 12/04
 

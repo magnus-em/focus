@@ -682,31 +682,41 @@ struct DashboardView: View {
                     .disabled(updater.installing)
                 }
                 sidebarRow(.settings)
-                HStack(spacing: 6) {
-                    Menu {
-                        Button { openZetamac() } label: { Label("Math Sprint", systemImage: "plus.forwardslash.minus") }
-                        Divider()
-                        Button { openReview() } label: { Label("End of Day Review", systemImage: "moon") }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "ellipsis.circle")
-                                .font(.system(size: 13, weight: .medium))
-                                .frame(width: 18)
-                            Text("More tools")
-                                .font(.system(size: 13, weight: .medium))
-                            Spacer()
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.tertiary)
+                let showMathSprint = profileStore.isEnabled(.interviewPrep)
+                let showEodReview = settings.commitmentEnabled || profileStore.isLegacyPersonalInstall
+                if showMathSprint || showEodReview {
+                    HStack(spacing: 6) {
+                        Menu {
+                            if showMathSprint {
+                                Button { openZetamac() } label: { Label("Math Sprint", systemImage: "plus.forwardslash.minus") }
+                            }
+                            if showMathSprint && showEodReview {
+                                Divider()
+                            }
+                            if showEodReview {
+                                Button { openReview() } label: { Label("End of Day Review", systemImage: "moon") }
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "ellipsis.circle")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .frame(width: 18)
+                                Text("More tools")
+                                    .font(.system(size: 13, weight: .medium))
+                                Spacer()
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .foregroundStyle(Color.secondaryText)
+                            .padding(.horizontal, 10)
+                            .frame(height: 32)
+                            .contentShape(Rectangle())
                         }
-                        .foregroundStyle(Color.secondaryText)
-                        .padding(.horizontal, 10)
-                        .frame(height: 32)
-                        .contentShape(Rectangle())
+                        .menuStyle(.button)
+                        .buttonStyle(.plainHit)
+                        .menuIndicator(.hidden)
                     }
-                    .menuStyle(.button)
-                    .buttonStyle(.plainHit)
-                    .menuIndicator(.hidden)
                 }
             }
             .padding(.horizontal, 10)

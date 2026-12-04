@@ -1,5 +1,6 @@
 import { PodRoom } from "./podRoom";
 import { renderLandingHTML } from "./landing";
+import { computeDailyPoints, computeWeeklyPodGoal } from "./protocol";
 
 export { PodRoom };
 
@@ -227,6 +228,171 @@ export default {
         isLocalPreview: false,
         createdAt: pod.created_at,
       });
+    }
+
+    // PATCH /v1/pods/:podId/member — Persist per-Pod privacy tier & Accountability Pact opt-in
+    const memberPatchMatch = url.pathname.match(/^\/v1\/pods\/([^/]+)\/member$/);
+    if (memberPatchMatch && request.method === "PATCH") {
+      const podId = memberPatchMatch[1];
+      if (!env.DB) return Response.json({ error: "Database binding not configured" }, { status: 503 });
+      const body = (await request.json().catch(() => ({}))) as { privacyTier?: number; pactOptIn?: boolean };
+      const tier = Math.max(0, Math.min(3, Math.round(Number(body.privacyTier ?? 2))));
+      const pact = body.pactOptIn && tier >= 3 ? 1 : 0;
+      await env.DB.prepare(
+        "UPDATE pod_members SET privacy_tier = ?, pact_opt_in = ? WHERE pod_id = ? AND user_id = ?"
+      )
+        .bind(tier, pact, podId, identity.userId)
+        .run();
+      return Response.json({ ok: true, privacyTier: tier, pactOptIn: pact === 1 });
+    }
+
+    // GET/POST /v1/pods/:podId/wagers — Synced 7-day locked-goal 1v1 wagers
+    const wagerMatch = url.pathname.match(/^\/v1\/pods\/([^/]+)\/wagers$/);
+    if (wagerMatch) {
+      const podId = wagerMatch[1];
+      if (!env.DB) return Response.json({ error: "Database binding not configured" }, { status: 503 });
+      const membership = await env.DB.prepare("SELECT 1 FROM pod_members WHERE pod_id = ? AND user_id = ?")
+        .bind(podId, identity.userId)
+        .first();
+      if (!membership) return Response.json({ error: "Not a member of this Pod" }, { status: 403 });
+
+      if (request.method === "POST") {
+        const raw = await request.text();
+        if (raw.length > 16_384) return Response.json({ error: "Payload too large" }, { status: 413 });
+        const w = JSON.parse(raw) as {
+          id?: string;
+          title?: string;
+          metric?: string;
+          stakeText?: string;
+          startsAt?: string;
+          endsAt?: string;
+        };
+        const wagerId = w.id || crypto.randomUUID();
+        const nowIso = new Date().toISOString();
+        await env.DB.prepare(
+          `INSERT INTO wagers (wager_id, pod_id, title, metric, stake_text, starts_at, ends_at, payload_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(wager_id) DO UPDATE SET payload_json = excluded.payload_json`
+        )
+          .bind(
+            wagerId,
+            podId,
+            w.title ?? "Weekly Wager",
+            w.metric ?? "Weekly Points",
+            w.stakeText ?? "Bragging rights",
+            w.startsAt ?? nowIso,
+            w.endsAt ?? nowIso,
+            raw
+          )
+          .run();
+        return Response.json({ ok: true, id: wagerId }, { status: 201 });
+      }
+      if (request.method === "GET") {
+        const rows = await env.DB.prepare(
+          "SELECT payload_json FROM wagers WHERE pod_id = ? ORDER BY starts_at DESC LIMIT 10"
+        )
+          .bind(podId)
+          .all<{ payload_json: string }>();
+        return Response.json({ wagers: rows.results.map((r) => JSON.parse(r.payload_json)) });
+      }
+    }
+
+    // GET /v1/pods/:podId/state?day=YYYY-MM-DD — Aggregated Pod ribbons, live-scored wagers & cooperative weekly goal
+    const stateMatch = url.pathname.match(/^\/v1\/pods\/([^/]+)\/state$/);
+    if (stateMatch && request.method === "GET") {
+      const podId = stateMatch[1];
+      if (!env.DB) return Response.json({ error: "Database binding not configured" }, { status: 503 });
+      const membership = await env.DB.prepare("SELECT 1 FROM pod_members WHERE pod_id = ? AND user_id = ?")
+        .bind(podId, identity.userId)
+        .first();
+      if (!membership) return Response.json({ error: "Not a member of this Pod" }, { status: 403 });
+
+      const dayKey = url.searchParams.get("day") || new Date().toISOString().slice(0, 10);
+      const weekStartDate = new Date(Date.parse(dayKey + "T00:00:00Z") - 6 * 86400 * 1000);
+      const weekStartKey = Number.isNaN(weekStartDate.getTime()) ? dayKey : weekStartDate.toISOString().slice(0, 10);
+
+      const [memberRows, todayRibbonRows, weekRibbonRows, wagerRows] = await Promise.all([
+        env.DB.prepare("SELECT user_id, privacy_tier FROM pod_members WHERE pod_id = ?")
+          .bind(podId)
+          .all<{ user_id: string; privacy_tier: number }>(),
+        env.DB.prepare("SELECT user_id, payload_json FROM day_ribbons WHERE pod_id = ? AND local_day_key = ?")
+          .bind(podId, dayKey)
+          .all<{ user_id: string; payload_json: string }>(),
+        env.DB.prepare(
+          "SELECT user_id, local_day_key, payload_json, verified_focus_minutes, longest_unbroken_minutes FROM day_ribbons WHERE pod_id = ? AND local_day_key >= ? AND local_day_key <= ?"
+        )
+          .bind(podId, weekStartKey, dayKey)
+          .all<{ user_id: string; local_day_key: string; payload_json: string; verified_focus_minutes: number; longest_unbroken_minutes: number }>(),
+        env.DB.prepare("SELECT payload_json FROM wagers WHERE pod_id = ? ORDER BY starts_at DESC LIMIT 6")
+          .bind(podId)
+          .all<{ payload_json: string }>(),
+      ]);
+
+      const tierByUser = new Map(memberRows.results.map((m) => [m.user_id, m.privacy_tier]));
+      const todayRibbons = todayRibbonRows.results.map((r) => {
+        const parsed = JSON.parse(r.payload_json) as Record<string, unknown>;
+        if ((tierByUser.get(r.user_id) ?? 2) < 2) {
+          parsed.segments = [];
+          parsed.headline = null;
+        }
+        return parsed;
+      });
+
+      const weeklyVerifiedByUser: Record<string, number> = {};
+      const dailyGoalByUser: Record<string, number> = {};
+      for (const m of memberRows.results) {
+        weeklyVerifiedByUser[m.user_id] = 0;
+        dailyGoalByUser[m.user_id] = 240;
+      }
+      for (const row of weekRibbonRows.results) {
+        weeklyVerifiedByUser[row.user_id] = (weeklyVerifiedByUser[row.user_id] ?? 0) + (row.verified_focus_minutes ?? 0);
+        try {
+          const p = JSON.parse(row.payload_json) as { dailyGoalMinutes?: number };
+          if (p.dailyGoalMinutes && p.dailyGoalMinutes >= 60) dailyGoalByUser[row.user_id] = p.dailyGoalMinutes;
+        } catch {
+          // ignore malformed goal
+        }
+      }
+
+      const wagers = wagerRows.results.map((wr) => {
+        const w = JSON.parse(wr.payload_json) as {
+          participantIds?: string[];
+          lockedGoalMinutesByUser?: Record<string, number>;
+          scoresByUser?: Record<string, number>;
+          startsAt?: string;
+          endsAt?: string;
+        };
+        const startDay = (w.startsAt ?? weekStartKey).slice(0, 10);
+        const endDay = (w.endsAt ?? dayKey).slice(0, 10);
+        const computedScores: Record<string, number> = {};
+        for (const uid of w.participantIds ?? []) computedScores[uid] = 0;
+        for (const row of weekRibbonRows.results) {
+          if (row.local_day_key < startDay || row.local_day_key > endDay) continue;
+          if (!(row.user_id in computedScores)) continue;
+          const lockedGoal = w.lockedGoalMinutesByUser?.[row.user_id] ?? dailyGoalByUser[row.user_id] ?? 240;
+          let deepTarget = 45;
+          let coopMins = 0;
+          try {
+            const p = JSON.parse(row.payload_json) as { deepTargetMinutes?: number; coopVerifiedMinutes?: number };
+            if (p.deepTargetMinutes) deepTarget = p.deepTargetMinutes;
+            if (p.coopVerifiedMinutes) coopMins = p.coopVerifiedMinutes;
+          } catch {
+            // ignore
+          }
+          computedScores[row.user_id] += computeDailyPoints(
+            row.verified_focus_minutes ?? 0,
+            lockedGoal,
+            row.longest_unbroken_minutes ?? 0,
+            deepTarget,
+            coopMins
+          );
+        }
+        w.scoresByUser = computedScores;
+        return w;
+      });
+
+      const weeklyGoal = computeWeeklyPodGoal("Last 7 days", weeklyVerifiedByUser, dailyGoalByUser);
+      return Response.json({ ribbons: todayRibbons, wagers, weeklyGoal });
     }
 
     // PUT/GET /v1/pods/:podId/ribbons/:dayKey — Compressed 24h Day Ribbon sync

@@ -153,6 +153,7 @@ fileprivate final class CalendarLayoutCache {
 /// calendar disagree; a light day says why next to its numbers.
 struct DayCalendarPage: View {
     @ObservedObject private var presence = PresenceMonitor.shared
+    @ObservedObject private var profileStore = WorkspaceProfileStore.shared
     @ObservedObject var model: DayStoryModel
     let day: Date
     let focusMinutes: Double
@@ -278,7 +279,7 @@ struct DayCalendarPage: View {
             }
             .frame(minWidth: 150, maxWidth: 200, alignment: .leading)
 
-            if let c = model.story?.courses.first {
+            if profileStore.isEnabled(.courses), let c = model.story?.courses.first {
                 fact("Top course", c.code, studiedLine(c), color: .primary)
             }
 
@@ -1366,10 +1367,12 @@ struct DayCalendarPage: View {
                 }
             }
             timeBars
-            if let prep { prepSideCard(prep) }
+            if profileStore.isEnabled(.interviewPrep), let prep { prepSideCard(prep) }
             if let story = model.story {
-                ForEach(Array(story.courses.prefix(2).enumerated()), id: \.element.id) { i, c in
-                    courseCard(c, first: i == 0, questions: i == 0 && isToday ? story.questions : 0)
+                if profileStore.isEnabled(.courses) {
+                    ForEach(Array(story.courses.prefix(2).enumerated()), id: \.element.id) { i, c in
+                        courseCard(c, first: i == 0, questions: i == 0 && isToday ? story.questions : 0)
+                    }
                 }
                 if !story.noticed.isEmpty {
                     card {
@@ -1401,10 +1404,11 @@ struct DayCalendarPage: View {
         var rows: [(name: String, minutes: Double, color: Color, inside: String?)] = CategoryGroup.allCases.compactMap { g in
             guard let parts = totals[g] else { return nil }
             let sorted = parts.sorted { $0.value > $1.value }
+            let displayName = g.displayName
             // One category: just its name, the total is already on the row.
-            let inside: String? = sorted.count == 1 ? (sorted[0].key == g.rawValue ? nil : sorted[0].key)
+            let inside: String? = sorted.count == 1 ? (sorted[0].key == displayName ? nil : sorted[0].key)
                 : sorted.map { "\($0.key) \($0.value < 1 ? "<1m" : durationText(minutes: $0.value))" }.joined(separator: " · ")
-            return (g.rawValue, sorted.reduce(0) { $0 + $1.value }, g.color, inside)
+            return (displayName, sorted.reduce(0) { $0 + $1.value }, g.color, inside)
         }
         let unlogged = gaps.reduce(0.0) { $0 + $1.end.timeIntervalSince($1.start) / 60 }
         if unlogged >= 1 { rows.append(("Not logged", unlogged, Color.primary.opacity(0.2), nil)) }

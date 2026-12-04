@@ -124,6 +124,26 @@ export class PodRoom {
         break;
       }
 
+      case "PRIVACY_UPDATE": {
+        if (typeof env.privacyTier === "number") {
+          att.privacyTier = Math.max(0, Math.min(3, Math.round(env.privacyTier)));
+        }
+        if (typeof env.pactOptIn === "boolean") {
+          att.pactOptIn = env.pactOptIn && att.privacyTier >= 3;
+        }
+        ws.serializeAttachment(att);
+        const existing = this.members.get(att.userId);
+        if (existing) {
+          existing.privacyTier = att.privacyTier;
+          existing.pactOptIn = att.pactOptIn;
+          existing.presence = redactPresence(existing.presence, att.privacyTier, att.pactOptIn);
+          this.members.set(att.userId, existing);
+          await this.persist();
+          this.broadcast({ type: "MEMBER_UPDATED", podId: att.podId, presence: existing.presence });
+        }
+        break;
+      }
+
       case "COOP_JOIN": {
         await this.handleCoopJoin(att, env, nowMs);
         break;

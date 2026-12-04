@@ -438,10 +438,27 @@ struct FocusApp: App {
                     }
                 }
             } else {
-                Image(nsImage: MenuBarRing.mark)
+                IdleMenuBarLabel()
             }
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+private struct IdleMenuBarLabel: View {
+    @ObservedObject private var social = SocialStore.shared
+
+    var body: some View {
+        if social.menuBarPodIndicator && social.liveFocusingFriendsCount > 0 {
+            HStack(spacing: 4) {
+                Image(nsImage: MenuBarRing.mark)
+                Text("\(social.liveFocusingFriendsCount)")
+                    .monospacedDigit()
+            }
+            .accessibilityLabel("Focus · \(social.liveFocusingFriendsCount) focusing in Circle")
+        } else {
+            Image(nsImage: MenuBarRing.mark)
+        }
     }
 }
 
@@ -717,6 +734,11 @@ struct PopoverContent: View {
                 sessionStore.touchForToday()
                 dayStore.touchForToday()
 
+                if !dayStore.isDayStarted && !dayStore.isDayEnded
+                    && !settings.commitmentEnabled && !needsYesterdayRecall {
+                    dayStore.startDay()
+                }
+
                 // Backfill today's DayRecord with settings.todayCommitment
                 // for installs that committed before commitment history was
                 // tracked per-day. Idempotent: only runs if the record has
@@ -810,6 +832,7 @@ struct PopoverContent: View {
     private var dayState: DayGateState {
         if dayStore.isDayEnded { return .closed }
         if dayStore.isDayStarted { return .open }
+        if !settings.commitmentEnabled && !needsYesterdayRecall { return .open }
         return .unopened
     }
 
@@ -1004,7 +1027,7 @@ struct PopoverContent: View {
 }
 
 /// The popover's tab bar (iOS style: icon over a caption), keeping the menu-bar
-/// remote focused on Now, Prep, Stats, Notes, and a compact More menu.
+/// remote focused on Now, optional Prep/Notes, and a compact More menu.
 struct PageBar: View {
     @Binding var selected: Int
     let more: [TimerView.MoreItem]
@@ -1018,7 +1041,6 @@ struct PageBar: View {
         if profileStore.isEnabled(.interviewPrep) {
             list.append((2, "Prep", "chevron.left.forwardslash.chevron.right"))
         }
-        list.append((1, "Stats", "chart.bar"))
         if profileStore.isEnabled(.notes) {
             list.append((3, "Notes", "square.and.pencil"))
         }

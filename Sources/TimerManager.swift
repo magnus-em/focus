@@ -167,6 +167,21 @@ class TimerManager: ObservableObject {
         start()
     }
 
+    /// Starts (or aligns) a focus countdown ending at `targetEnd` for Focus Together Co-Op sprints.
+    func startFocus(until targetEnd: Date) {
+        if !labelPickedByHand || currentLabel.isEmpty || FocusCategories.isLife(currentLabel) {
+            currentLabel = autoLabel()
+        }
+        labelPickedByHand = false
+        let seconds = max(60, min(4 * 3600, targetEnd.timeIntervalSinceNow.rounded()))
+        totalTime = seconds
+        lastStopWasAutoAway = false
+        cancelPauseGrace()
+        perform("coop-start") { core, now in
+            core.begin(isBreak: false, label: currentLabel, kinds: [], plannedSeconds: seconds, at: now, now: now)
+        }
+    }
+
     func autoLabel() -> String {
         let tags = settings?.tags ?? []
         let focus = Set(tags.filter { !FocusCategories.isLife($0) })

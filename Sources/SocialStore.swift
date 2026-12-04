@@ -3,9 +3,9 @@ import Combine
 import SwiftUI
 import FocusCore
 
-/// Manages Focus Social Pods, strict local edge-projection, the Reward Mailbox,
-/// live Co-Op sprints, and the WebSocket/REST transport to the Cloudflare Pod
-/// Durable Object backend (with an optional Local Preview Pod for offline/solo exploration).
+/// Manages Focus Social Pods, strict local edge-projection, true screen-verified
+/// focus overlap, the Reward Mailbox, synchronized Focus Together co-op sprints,
+/// and multi-pod WebSocket + REST sync to the Cloudflare Pod Durable Object backend.
 @MainActor
 final class SocialStore: ObservableObject {
     static let shared = SocialStore()
@@ -77,11 +77,12 @@ final class SocialStore: ObservableObject {
     private var tickTimer: Timer?
     private var subs: Set<AnyCancellable> = []
 
-    // WebSocket transport state
-    private var webSocketTask: URLSessionWebSocketTask?
-    private var wsReceiveTask: Task<Void, Never>?
-    private var reconnectAttempts = 0
-    private var reconnectTask: Task<Void, Never>?
+    // Multi-Pod simultaneous WebSocket pool (up to 6 hibernatable PodRoom actors).
+    private var sockets: [String: URLSessionWebSocketTask] = [:]
+    private var receiveTasks: [String: Task<Void, Never>] = [:]
+    private var reconnectTasks: [String: Task<Void, Never>] = [:]
+    private var reconnectAttemptsByPod: [String: Int] = [:]
+    private var connectedPods: Set<String> = []
 
     private static var fileURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -89,6 +90,7 @@ final class SocialStore: ObservableObject {
     }
 
     private init() {
+        let hasLiveServer = !Self.bundledServerURL.isEmpty
         if let data = try? Data(contentsOf: Self.fileURL),
            let decoded = Self.decoder.decodeOrNil(PersistedState.self, from: data) {
             self.userId = decoded.userId
@@ -98,12 +100,20 @@ final class SocialStore: ObservableObject {
             self.ghostUntil = decoded.ghostUntil
             self.menuBarPodIndicator = decoded.menuBarPodIndicator
             self.selectedPodId = decoded.selectedPodId
-            self.pods = decoded.pods
             self.mailbox = decoded.mailbox
             self.lastTapByUser = decoded.lastTapByUser
             self.lastEyesBackByUser = decoded.lastEyesBackByUser
             self.lastOvertakeByUser = decoded.lastOvertakeByUser
             self.lastLeadByUser = decoded.lastLeadByUser
+
+            // Strip preview-only pods when a live production server is baked in; otherwise refresh preview timestamps so clocks never look stale.
+            if hasLiveServer || !decoded.serverURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                self.pods = decoded.pods.filter { !$0.isLocalPreview }
+            } else {
+                self.pods = decoded.pods.map { pod in
+                    pod.isLocalPreview ? Self.refreshedPreviewPod(pod, myUserId: decoded.userId, myName: decoded.displayName) : pod
+                }
+            }
         } else {
             let uid = "u_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased()
             let firstName = NSFullUserName().split(separator: " ").first.map(String.init) ?? "You"
@@ -113,9 +123,15 @@ final class SocialStore: ObservableObject {
             self.authToken = ""
             self.ghostUntil = nil
             self.menuBarPodIndicator = true
-            let previewPod = Self.makeStarterPreviewPod(myUserId: uid, myName: firstName)
-            self.pods = [previewPod]
-            self.selectedPodId = previewPod.id
+            if hasLiveServer {
+                // Clean empty state on real shipped friend builds: no fake preview pod.
+                self.pods = []
+                self.selectedPodId = nil
+            } else {
+                let previewPod = Self.makeStarterPreviewPod(myUserId: uid, myName: firstName)
+                self.pods = [previewPod]
+                self.selectedPodId = previewPod.id
+            }
         }
     }
 
@@ -159,8 +175,8 @@ final class SocialStore: ObservableObject {
 
         heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.sendLeaseHeartbeat()
                 self?.refreshMyRibbonAndPresence(forceEdge: false)
+                self?.sendLeaseHeartbeatsAndSyncState()
             }
         }
 
@@ -175,36 +191,8 @@ final class SocialStore: ObservableObject {
         if !normalizedServerBaseURL.isEmpty {
             Task { [weak self] in
                 await self?.ensureRegisteredIfNeeded()
-                self?.connectSocket()
+                self?.connectAllSockets()
             }
-        }
-    }
-
-    private struct RegisterResponse: Codable {
-        let userId: String
-        let displayName: String
-        let token: String
-    }
-
-    /// Silently registers this Mac with the baked-in Focus Social backend and stores
-    /// the returned 90-day signed Bearer token — zero login wall or token pasting.
-    func ensureRegisteredIfNeeded() async {
-        let base = normalizedServerBaseURL
-        guard !base.isEmpty, authToken.isEmpty else { return }
-        guard let url = URL(string: "\(base)/v1/auth/register") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "userId": userId,
-            "displayName": displayName,
-        ])
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              let decoded = Self.decoder.decodeOrNil(RegisterResponse.self, from: data) else { return }
-        if !decoded.token.isEmpty {
-            authToken = decoded.token
-            save()
         }
     }
 
@@ -226,7 +214,6 @@ final class SocialStore: ObservableObject {
         return pods.first
     }
 
-    /// Count of other members in any Pod currently in an active focus block.
     var liveFocusingFriendsCount: Int {
         var seen: Set<String> = []
         for pod in pods {
@@ -237,7 +224,6 @@ final class SocialStore: ObservableObject {
         return seen.count
     }
 
-    /// First live focusing friend for the ambient popover/menu-bar line.
     var primaryLiveFriend: SocialPresence? {
         for pod in pods {
             if let m = pod.members.first(where: { $0.userId != userId && $0.isLiveFocusing }) {
@@ -247,7 +233,6 @@ final class SocialStore: ObservableObject {
         return nil
     }
 
-    /// Best peer today focus minutes for the Today Ghost progress marker.
     var todayGhostLeader: (name: String, minutes: Int, progress: Double)? {
         guard let pod = selectedPod else { return nil }
         let peers = pod.members.filter { $0.userId != userId && $0.todayVerifiedMinutes > 0 }
@@ -267,14 +252,12 @@ final class SocialStore: ObservableObject {
         pods.contains(where: { $0.myPactOptIn && $0.myPrivacyTier >= .pact })
     }
 
-    /// Baked-in production URL from `Info.plist` (`FocusSocialServerURL`), so friends never configure a server manually.
     static var bundledServerURL: String {
         (Bundle.main.infoDictionary?["FocusSocialServerURL"] as? String ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 
-    /// Permanent direct download URL for Focus.dmg baked into `Info.plist`.
     static var bundledDownloadURL: String {
         let raw = (Bundle.main.infoDictionary?["FocusDownloadURL"] as? String ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -286,16 +269,12 @@ final class SocialStore: ObservableObject {
         return custom.isEmpty ? Self.bundledServerURL : custom
     }
 
-    /// Clean single link to text to a brother or friend: opens the 1-page download + Pod join page.
     func shareInviteURL(for pod: SocialPod) -> String {
         let base = normalizedServerBaseURL
-        if !base.isEmpty {
-            return "\(base)/join/\(pod.inviteCode)"
-        }
+        if !base.isEmpty { return "\(base)/join/\(pod.inviteCode)" }
         return Self.bundledDownloadURL
     }
 
-    /// Friendly 1-line invite text ready to paste straight into iMessage or a group chat.
     func shareInviteMessage(for pod: SocialPod) -> String {
         let base = normalizedServerBaseURL
         if !base.isEmpty {
@@ -312,14 +291,13 @@ final class SocialStore: ObservableObject {
         displayName = trimmed
         refreshMyRibbonAndPresence(forceEdge: true)
         save()
+        if !normalizedServerBaseURL.isEmpty {
+            Task { [weak self] in await self?.registerProfile() }
+        }
     }
 
     func setGhostMode(hours: Double?) {
-        if let hours, hours > 0 {
-            ghostUntil = Date().addingTimeInterval(hours * 3600)
-        } else {
-            ghostUntil = nil
-        }
+        ghostUntil = (hours ?? 0) > 0 ? Date().addingTimeInterval((hours ?? 2) * 3600) : nil
         evaluateLocalEdge(force: true)
         save()
     }
@@ -327,19 +305,28 @@ final class SocialStore: ObservableObject {
     func configureServer(url: String, token: String) {
         serverURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
         authToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        save()
-        disconnectSocket()
-        if normalizedServerBaseURL.isEmpty {
-            connectionState = .localPreview
+        disconnectAllSockets()
+        if !normalizedServerBaseURL.isEmpty {
+            pods.removeAll { $0.isLocalPreview }
+            if selectedPodId != nil && !pods.contains(where: { $0.id == selectedPodId }) {
+                selectedPodId = pods.first?.id
+            }
+            Task { [weak self] in
+                await self?.ensureRegisteredIfNeeded()
+                self?.connectAllSockets()
+            }
         } else {
-            connectSocket()
+            connectionState = .localPreview
         }
+        save()
     }
 
     func setPodPrivacy(_ tier: SocialPrivacyTier, for podId: String) {
         guard let idx = pods.firstIndex(where: { $0.id == podId }) else { return }
         pods[idx].myPrivacyTier = tier
         if tier < .pact { pods[idx].myPactOptIn = false }
+        let optIn = pods[idx].myPactOptIn
+        pushPrivacyUpdate(podId: podId, tier: tier, pactOptIn: optIn)
         evaluateLocalEdge(force: true)
         save()
     }
@@ -350,8 +337,21 @@ final class SocialStore: ObservableObject {
         if optIn && pods[idx].myPrivacyTier < .pact {
             pods[idx].myPrivacyTier = .pact
         }
+        let tier = pods[idx].myPrivacyTier
+        pushPrivacyUpdate(podId: podId, tier: tier, pactOptIn: optIn)
         evaluateLocalEdge(force: true)
         save()
+    }
+
+    private func pushPrivacyUpdate(podId: String, tier: SocialPrivacyTier, pactOptIn: Bool) {
+        guard !normalizedServerBaseURL.isEmpty else { return }
+        sendEnvelope(
+            SocialWireEnvelope(type: "PRIVACY_UPDATE", podId: podId, privacyTier: tier.rawValue, pactOptIn: pactOptIn),
+            toPod: podId
+        )
+        Task { [weak self] in
+            await self?.patchMemberPrivacy(podId: podId, tier: tier.rawValue, pactOptIn: pactOptIn)
+        }
     }
 
     // MARK: - Pod Management
@@ -369,15 +369,11 @@ final class SocialStore: ObservableObject {
             myPactOptIn: style == .brotherPact,
             members: [myMember],
             todayRibbons: myTodayRibbon.map { [$0] } ?? [],
-            bossFight: SocialBossFight(
+            weeklyGoal: SocialWeeklyPodGoal(
                 weekLabel: Self.currentWeekLabel(),
-                bossName: "Sunday Citadel",
-                totalHP: max(600, (settings?.dailyGoal ?? 4) * 60 * 5),
-                damageDealt: SocialScoring.bossDamage(
-                    verifiedMinutes: myMember.todayVerifiedMinutes,
-                    longestStretchMinutes: myMember.longestStretchMinutes
-                ),
-                damageByUser: [userId: myMember.todayVerifiedMinutes]
+                targetMinutes: max(300, (settings?.dailyGoal ?? 4) * 60 * 5),
+                completedMinutes: myMember.todayVerifiedMinutes,
+                minutesByUser: [userId: myMember.todayVerifiedMinutes]
             ),
             isLocalPreview: normalizedServerBaseURL.isEmpty
         )
@@ -391,7 +387,6 @@ final class SocialStore: ObservableObject {
             }
         }
 
-        // Replace starter preview Pod once the user creates a real Pod.
         if !pod.isLocalPreview {
             pods.removeAll { $0.isLocalPreview }
         }
@@ -399,7 +394,12 @@ final class SocialStore: ObservableObject {
         selectedPodId = pod.id
         statusMessage = "Created pod \"\(pod.name)\" · tap Share invite to text your link"
         save()
-        if !normalizedServerBaseURL.isEmpty { connectSocket() }
+        if !normalizedServerBaseURL.isEmpty {
+            connectSocket(for: pod.id)
+            if let ribbon = myTodayRibbon {
+                await postRibbon(ribbon, podId: pod.id)
+            }
+        }
     }
 
     func joinPod(inviteCode: String) async {
@@ -421,12 +421,15 @@ final class SocialStore: ObservableObject {
                 selectedPodId = pod.id
                 statusMessage = "Joined \(pod.name)"
                 save()
-                connectSocket()
+                connectSocket(for: pod.id)
+                if let ribbon = myTodayRibbon {
+                    await postRibbon(ribbon, podId: pod.id)
+                }
+                await fetchPodState(podId: pod.id)
                 return
             }
         }
 
-        // Local/offline fallback: create a pending Pod shell bound to that invite code so onboarding never errors.
         let myMember = myLivePresence ?? SocialPresence(userId: userId, displayName: displayName)
         let pod = SocialPod(
             name: "Pod \(code)",
@@ -441,12 +444,13 @@ final class SocialStore: ObservableObject {
         pods.insert(pod, at: 0)
         selectedPodId = pod.id
         statusMessage = normalizedServerBaseURL.isEmpty
-            ? "Saved invite \(code) — connect your Focus Social server URL to sync live."
-            : "Could not reach server for \(code); saved locally."
+            ? "Saved invite \(code) — deploy your Cloudflare Worker to sync live."
+            : "Could not find code \(code); check the code and try again."
         save()
     }
 
     func removePod(_ podId: String) {
+        disconnectSocket(for: podId)
         pods.removeAll { $0.id == podId }
         if selectedPodId == podId { selectedPodId = pods.first?.id }
         save()
@@ -482,25 +486,28 @@ final class SocialStore: ObservableObject {
         coopDriftStartedAt = nil
         warnedCoopDrift = false
 
-        // Launch or keep local focus timer synchronized.
+        // Align local countdown directly to `coop.endsAt` so both Macs finish together.
         if let timer = timerManager, !timer.isFocusRunning {
-            timer.startFocus()
+            timer.startFocus(until: coop.endsAt)
         }
 
         if !normalizedServerBaseURL.isEmpty {
-            sendEnvelope(SocialWireEnvelope(
-                type: "COOP_JOIN",
-                podId: podId,
-                targetUserId: member.userId,
-                proposedEndsAtMs: Int64(targetEnd.timeIntervalSince1970 * 1000)
-            ))
+            sendEnvelope(
+                SocialWireEnvelope(
+                    type: "COOP_JOIN",
+                    podId: podId,
+                    targetUserId: member.userId,
+                    proposedEndsAtMs: Int64(coop.endsAt.timeIntervalSince1970 * 1000)
+                ),
+                toPod: podId
+            )
         }
         evaluateLocalEdge(force: true)
         save()
 
         AutopilotToast.shared.showNotice(
             title: "Locked in with \(member.displayName)",
-            detail: "Shared unbroken flame active · \(max(1, Int(targetEnd.timeIntervalSince(now) / 60)))m together",
+            detail: "Shared countdown aligned · \(max(1, Int(coop.endsAt.timeIntervalSince(now) / 60)))m together",
             accent: CategoryGroup.school.color
         )
     }
@@ -518,14 +525,14 @@ final class SocialStore: ObservableObject {
         coopDriftStartedAt = nil
         warnedCoopDrift = false
         if !normalizedServerBaseURL.isEmpty {
-            sendEnvelope(SocialWireEnvelope(type: "COOP_LEAVE", podId: podId))
+            sendEnvelope(SocialWireEnvelope(type: "COOP_LEAVE", podId: podId), toPod: podId)
         }
         save()
     }
 
     func sendCheer(emoji: String, to member: SocialPresence, in podId: String) {
         if !normalizedServerBaseURL.isEmpty {
-            sendEnvelope(SocialWireEnvelope(type: "SEND_CHEER", podId: podId, targetUserId: member.userId, emoji: emoji))
+            sendEnvelope(SocialWireEnvelope(type: "SEND_CHEER", podId: podId, targetUserId: member.userId, emoji: emoji), toPod: podId)
         }
         AutopilotToast.shared.showNotice(
             title: "Sent \(emoji) to \(member.displayName)",
@@ -543,7 +550,7 @@ final class SocialStore: ObservableObject {
         }
         lastTapByUser[member.userId] = now
         if !normalizedServerBaseURL.isEmpty {
-            sendEnvelope(SocialWireEnvelope(type: "DESK_TAP", podId: podId, targetUserId: member.userId))
+            sendEnvelope(SocialWireEnvelope(type: "DESK_TAP", podId: podId, targetUserId: member.userId), toPod: podId)
         }
         AutopilotToast.shared.showNotice(
             title: "Tapped \(member.displayName)'s desk",
@@ -567,7 +574,7 @@ final class SocialStore: ObservableObject {
         }
         lastEyesBackByUser[member.userId] = now
         if !normalizedServerBaseURL.isEmpty {
-            sendEnvelope(SocialWireEnvelope(type: "EYES_BACK", podId: podId, targetUserId: member.userId))
+            sendEnvelope(SocialWireEnvelope(type: "EYES_BACK", podId: podId, targetUserId: member.userId), toPod: podId)
         }
         AutopilotToast.shared.showNotice(
             title: "Sent 👀 to \(member.displayName)",
@@ -610,6 +617,12 @@ final class SocialStore: ObservableObject {
         )
         pods[idx].wagers.insert(wager, at: 0)
         save()
+        if !normalizedServerBaseURL.isEmpty && !pods[idx].isLocalPreview {
+            Task { [weak self] in
+                await self?.postWager(wager, podId: podId)
+                await self?.fetchPodState(podId: podId)
+            }
+        }
     }
 
     func markMailboxRead() {
@@ -617,7 +630,7 @@ final class SocialStore: ObservableObject {
         save()
     }
 
-    // MARK: - Local Edge Projection & Mailbox Unlock
+    // MARK: - Local Edge Projection & True Screen-Verified Overlap
 
     func refreshMyRibbonAndPresence(forceEdge: Bool) {
         guard let store = sessionStore, let settings else { return }
@@ -625,30 +638,65 @@ final class SocialStore: ObservableObject {
         let rollover = currentRolloverStart(for: now)
         let end = rollover.addingTimeInterval(24 * 3600)
         let lifeSet = Set(settings.lifeTags)
-        var blocks: [SocialProjector.RibbonBlockInput] = []
+        let focusSet = Set(settings.tags).subtracting(lifeSet)
 
+        // True screen-verified intervals: active ScreenWatcher spans labeled as focus work or AI chats, minus PresenceMonitor away spans.
+        let todaySpans = settings.screenWatch ? ScreenWatcher.shared.spans(from: rollover, to: now) : []
+        let screenFocusIntervals: [DateInterval] = todaySpans.compactMap { span in
+            guard span.active ?? true, span.end > span.start else { return nil }
+            if let cat = span.category, focusSet.contains(cat) {
+                return DateInterval(start: span.start, end: span.end)
+            }
+            if ScreenClassificationPolicy.isAssistantApp(span.app),
+               span.category.map({ !lifeSet.contains($0) }) ?? true {
+                return DateInterval(start: span.start, end: span.end)
+            }
+            return nil
+        }
+        let awayIntervals: [DateInterval] = PresenceMonitor.shared
+            .spans(from: rollover, to: now)
+            .filter { $0.end > $0.start }
+            .map { DateInterval(start: $0.start, end: $0.end) }
+
+        var blocks: [SocialProjector.RibbonBlockInput] = []
         for s in store.sessions where s.startTime < end && TimeIntegrity.end(of: s) > rollover {
             let isBreak = s.type != .work
             let isFocus = !isBreak && !lifeSet.contains(s.label ?? "")
+            let bStart = max(s.startTime, rollover)
+            let bEnd = min(TimeIntegrity.end(of: s), now)
+            let hasWatcherCoverage = settings.screenWatch && todaySpans.contains { $0.end > bStart && $0.start < bEnd }
+            let overlap: Int? = (isFocus && hasWatcherCoverage)
+                ? SocialProjector.verifiedOverlapMinutes(blockStart: bStart, blockEnd: bEnd, screenFocusIntervals: screenFocusIntervals, awayIntervals: awayIntervals)
+                : nil
             blocks.append(.init(
                 start: s.startTime,
                 end: TimeIntegrity.end(of: s),
                 label: s.label,
                 isBreak: isBreak,
                 isFocus: isFocus,
-                verified: settings.screenWatch || !isFocus,
+                verified: settings.screenWatch && (overlap.map { $0 > 0 } ?? true),
+                verifiedMinutesOverride: overlap,
                 edited: false
             ))
         }
         if let live = timerManager?.currentInProgressSession, live.startTime < end {
             let isFocus = !lifeSet.contains(live.label ?? "")
+            let bStart = max(live.startTime, rollover)
+            let rawMins = max(0, Int(now.timeIntervalSince(bStart) / 60.0))
+            let overlap: Int? = {
+                guard isFocus, settings.screenWatch, !screenFocusIntervals.isEmpty else { return nil }
+                let ov = SocialProjector.verifiedOverlapMinutes(blockStart: bStart, blockEnd: now, screenFocusIntervals: screenFocusIntervals, awayIntervals: awayIntervals)
+                // Allow a 2-min warm-up grace for the live running block before OCR catches up.
+                return rawMins <= 2 ? max(ov, rawMins) : ov
+            }()
             blocks.append(.init(
                 start: live.startTime,
                 end: now,
                 label: live.label,
                 isBreak: false,
                 isFocus: isFocus,
-                verified: settings.screenWatch,
+                verified: settings.screenWatch && !PresenceMonitor.shared.isAway,
+                verifiedMinutesOverride: overlap,
                 edited: false
             ))
         }
@@ -684,7 +732,7 @@ final class SocialStore: ObservableObject {
         )
         if calendarTodayFocusMins > ribbon.totalFocusMinutes {
             ribbon.totalFocusMinutes = calendarTodayFocusMins
-            if settings.screenWatch {
+            if settings.screenWatch && screenFocusIntervals.isEmpty {
                 ribbon.verifiedFocusMinutes = max(ribbon.verifiedFocusMinutes, calendarTodayFocusMins)
             }
         }
@@ -698,7 +746,6 @@ final class SocialStore: ObservableObject {
         let now = Date()
         let currentlyFocusing = timer.isFocusRunning
 
-        // Reward Mailbox unlock: transitioning out of a focus block releases queued rewards in one calm burst.
         if wasFocusRunning && !currentlyFocusing {
             let unlocked = mailbox.unlockOnBlockEnd()
             if !unlocked.isEmpty {
@@ -777,7 +824,14 @@ final class SocialStore: ObservableObject {
             seq += 1
             lastEdgeSignature = signature
             if !normalizedServerBaseURL.isEmpty {
-                sendEnvelope(SocialWireEnvelope(type: "PRESENCE_EDGE", podId: selectedPod?.id, presence: projected))
+                for pod in pods where !pod.isLocalPreview {
+                    let perPod = SocialProjector.projectPresence(
+                        input,
+                        tier: pod.myPrivacyTier,
+                        ghostMode: isGhostMode
+                    )
+                    sendEnvelope(SocialWireEnvelope(type: "PRESENCE_EDGE", podId: pod.id, presence: perPod), toPod: pod.id)
+                }
             }
         }
     }
@@ -820,7 +874,7 @@ final class SocialStore: ObservableObject {
                     pods[idx].activeCoop = coop
                     warnedCoopDrift = false
                     if !normalizedServerBaseURL.isEmpty {
-                        sendEnvelope(SocialWireEnvelope(type: "COOP_DRIFT_BREACH", podId: pods[idx].id))
+                        sendEnvelope(SocialWireEnvelope(type: "COOP_DRIFT_BREACH", podId: pods[idx].id), toPod: pods[idx].id)
                     }
                     save()
                 }
@@ -874,46 +928,78 @@ final class SocialStore: ObservableObject {
             } else {
                 pods[i].todayRibbons.insert(ribbon, at: 0)
             }
-            if var boss = pods[i].bossFight {
-                let myDmg = SocialScoring.bossDamage(
-                    verifiedMinutes: ribbon.verifiedFocusMinutes,
-                    longestStretchMinutes: ribbon.longestUnbrokenMinutes
-                )
-                boss.damageByUser[userId] = myDmg
-                boss.damageDealt = boss.damageByUser.values.reduce(0, +)
-                pods[i].bossFight = boss
+            if pods[i].isLocalPreview, var goal = pods[i].weeklyGoal {
+                goal.minutesByUser[userId] = max(goal.minutesByUser[userId] ?? 0, ribbon.verifiedFocusMinutes)
+                goal.completedMinutes = goal.minutesByUser.values.reduce(0, +)
+                pods[i].weeklyGoal = goal
             }
         }
     }
 
-    // MARK: - WebSocket & REST Transport (Cloudflare Workers + Durable Objects)
+    // MARK: - Multi-Pod WebSocket & REST Transport
 
-    private func connectSocket() {
+    private struct RegisterResponse: Codable {
+        let userId: String
+        let displayName: String
+        let token: String
+    }
+
+    func ensureRegisteredIfNeeded() async {
+        guard !normalizedServerBaseURL.isEmpty, authToken.isEmpty else { return }
+        await registerProfile()
+    }
+
+    private func registerProfile() async {
         let base = normalizedServerBaseURL
-        guard !base.isEmpty, let podId = selectedPod?.id else {
+        guard !base.isEmpty, let url = URL(string: "\(base)/v1/auth/register") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["userId": userId, "displayName": displayName])
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let decoded = Self.decoder.decodeOrNil(RegisterResponse.self, from: data) else { return }
+        if !decoded.token.isEmpty {
+            authToken = decoded.token
+            save()
+        }
+    }
+
+    private func connectAllSockets() {
+        let livePods = pods.filter { !$0.isLocalPreview }.prefix(6)
+        guard !normalizedServerBaseURL.isEmpty else {
             connectionState = .localPreview
             return
         }
+        guard !livePods.isEmpty else {
+            connectionState = .connected
+            return
+        }
+        for pod in livePods {
+            connectSocket(for: pod.id)
+        }
+    }
+
+    private func connectSocket(for podId: String) {
+        let base = normalizedServerBaseURL
+        guard !base.isEmpty else { return }
         let wsBase = base
             .replacingOccurrences(of: "https://", with: "wss://")
             .replacingOccurrences(of: "http://", with: "ws://")
-        guard let url = URL(string: "\(wsBase)/v1/pods/\(podId)/ws") else {
-            connectionState = .offline("Invalid server URL")
-            return
-        }
+        guard let url = URL(string: "\(wsBase)/v1/pods/\(podId)/ws") else { return }
 
-        disconnectSocket()
-        connectionState = reconnectAttempts == 0 ? .connecting : .reconnecting
+        disconnectSocket(for: podId)
+        if connectedPods.isEmpty {
+            connectionState = (reconnectAttemptsByPod[podId] ?? 0) == 0 ? .connecting : .reconnecting
+        }
 
         var req = URLRequest(url: url)
-        if !authToken.isEmpty {
-            req.setValue("Bearer \(authToken)", forHTTPHeaderField: "Authorization")
-        }
+        if !authToken.isEmpty { req.setValue("Bearer \(authToken)", forHTTPHeaderField: "Authorization") }
         req.setValue(userId, forHTTPHeaderField: "X-Focus-User-Id")
         req.setValue(displayName, forHTTPHeaderField: "X-Focus-Display-Name")
 
         let task = URLSession.shared.webSocketTask(with: req)
-        webSocketTask = task
+        sockets[podId] = task
         task.resume()
 
         let hello = SocialWireEnvelope(
@@ -922,27 +1008,38 @@ final class SocialStore: ObservableObject {
             clientNowMs: Int64(Date().timeIntervalSince1970 * 1000),
             presence: myLivePresence
         )
-        sendEnvelope(hello)
+        sendEnvelope(hello, toPod: podId)
 
-        wsReceiveTask = Task { [weak self] in
+        receiveTasks[podId] = Task { [weak self] in
             await self?.receiveLoop(task: task, podId: podId)
         }
     }
 
-    private func disconnectSocket() {
-        reconnectTask?.cancel()
-        reconnectTask = nil
-        wsReceiveTask?.cancel()
-        wsReceiveTask = nil
-        webSocketTask?.cancel(with: .goingAway, reason: nil)
-        webSocketTask = nil
+    private func disconnectSocket(for podId: String) {
+        reconnectTasks[podId]?.cancel()
+        reconnectTasks.removeValue(forKey: podId)
+        receiveTasks[podId]?.cancel()
+        receiveTasks.removeValue(forKey: podId)
+        sockets[podId]?.cancel(with: .goingAway, reason: nil)
+        sockets.removeValue(forKey: podId)
+        connectedPods.remove(podId)
+    }
+
+    private func disconnectAllSockets() {
+        for podId in Array(sockets.keys) { disconnectSocket(for: podId) }
+        for podId in Array(reconnectTasks.keys) {
+            reconnectTasks[podId]?.cancel()
+            reconnectTasks.removeValue(forKey: podId)
+        }
+        connectedPods.removeAll()
     }
 
     private func receiveLoop(task: URLSessionWebSocketTask, podId: String) async {
         while !Task.isCancelled {
             do {
                 let message = try await task.receive()
-                reconnectAttempts = 0
+                reconnectAttemptsByPod[podId] = 0
+                connectedPods.insert(podId)
                 if connectionState != .connected { connectionState = .connected }
                 let data: Data
                 switch message {
@@ -955,39 +1052,46 @@ final class SocialStore: ObservableObject {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                scheduleReconnect()
+                connectedPods.remove(podId)
+                scheduleReconnect(for: podId)
                 return
             }
         }
     }
 
-    private func scheduleReconnect() {
-        guard !normalizedServerBaseURL.isEmpty else {
-            connectionState = .localPreview
-            return
-        }
-        connectionState = .reconnecting
-        reconnectAttempts += 1
-        let baseDelay = min(60.0, pow(2.0, Double(min(reconnectAttempts, 6))))
+    private func scheduleReconnect(for podId: String) {
+        guard !normalizedServerBaseURL.isEmpty, pods.contains(where: { $0.id == podId && !$0.isLocalPreview }) else { return }
+        if connectedPods.isEmpty { connectionState = .reconnecting }
+        let attempts = (reconnectAttemptsByPod[podId] ?? 0) + 1
+        reconnectAttemptsByPod[podId] = attempts
+        let baseDelay = min(60.0, pow(2.0, Double(min(attempts, 6))))
         let jitter = Double.random(in: 0.2...1.5)
-        reconnectTask?.cancel()
-        reconnectTask = Task { [weak self] in
+        reconnectTasks[podId]?.cancel()
+        reconnectTasks[podId] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(baseDelay + jitter))
             guard !Task.isCancelled else { return }
-            self?.connectSocket()
+            self?.connectSocket(for: podId)
         }
     }
 
-    private func sendLeaseHeartbeat() {
-        guard !normalizedServerBaseURL.isEmpty, connectionState == .connected else { return }
-        sendEnvelope(SocialWireEnvelope(type: "HEARTBEAT", podId: selectedPod?.id, presence: myLivePresence))
-        if let ribbon = myTodayRibbon, let podId = selectedPod?.id {
-            Task { await postRibbon(ribbon, podId: podId) }
+    private func sendLeaseHeartbeatsAndSyncState() {
+        guard !normalizedServerBaseURL.isEmpty else { return }
+        for pod in pods where !pod.isLocalPreview {
+            if connectedPods.contains(pod.id) {
+                sendEnvelope(SocialWireEnvelope(type: "HEARTBEAT", podId: pod.id, presence: myLivePresence), toPod: pod.id)
+            }
+            Task { [weak self] in
+                guard let self else { return }
+                if let ribbon = self.myTodayRibbon {
+                    await self.postRibbon(ribbon, podId: pod.id)
+                }
+                await self.fetchPodState(podId: pod.id)
+            }
         }
     }
 
-    private func sendEnvelope(_ env: SocialWireEnvelope) {
-        guard let task = webSocketTask,
+    private func sendEnvelope(_ env: SocialWireEnvelope, toPod podId: String) {
+        guard let task = sockets[podId],
               let data = try? Self.encoder.encode(env),
               let text = String(data: data, encoding: .utf8) else { return }
         task.send(.string(text)) { _ in }
@@ -999,8 +1103,7 @@ final class SocialStore: ObservableObject {
         switch env.type {
         case "WELCOME":
             if let serverMs = env.serverNowMs {
-                let clientMs = Int64(now.timeIntervalSince1970 * 1000)
-                clockOffsetMs = serverMs - clientMs
+                clockOffsetMs = serverMs - Int64(now.timeIntervalSince1970 * 1000)
             }
             if let idx = pods.firstIndex(where: { $0.id == podId }) {
                 if let members = env.members, !members.isEmpty {
@@ -1010,6 +1113,13 @@ final class SocialStore: ObservableObject {
                     pods[idx].activeCoop = coop
                 }
                 pods[idx].isLocalPreview = false
+            }
+            Task { [weak self] in
+                guard let self else { return }
+                if let ribbon = self.myTodayRibbon {
+                    await self.postRibbon(ribbon, podId: podId)
+                }
+                await self.fetchPodState(podId: podId)
             }
 
         case "MEMBER_UPDATED":
@@ -1076,46 +1186,84 @@ final class SocialStore: ObservableObject {
         let inviteCode: String
     }
 
-    private func postCreatePod(name: String, style: SocialPodStyle) async -> CreatePodResponse? {
-        guard let url = URL(string: "\(normalizedServerBaseURL)/v1/pods") else { return nil }
+    private struct PodStateResponse: Codable {
+        let ribbons: [SocialDayRibbon]
+        let wagers: [SocialWager]
+        let weeklyGoal: SocialWeeklyPodGoal?
+    }
+
+    private func authorizedRequest(url: URL, method: String) -> URLRequest {
         var req = URLRequest(url: url)
-        req.httpMethod = "POST"
+        req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !authToken.isEmpty { req.setValue("Bearer \(authToken)", forHTTPHeaderField: "Authorization") }
         req.setValue(userId, forHTTPHeaderField: "X-Focus-User-Id")
         req.setValue(displayName, forHTTPHeaderField: "X-Focus-Display-Name")
+        return req
+    }
+
+    private func postCreatePod(name: String, style: SocialPodStyle) async -> CreatePodResponse? {
+        guard let url = URL(string: "\(normalizedServerBaseURL)/v1/pods") else { return nil }
+        var req = authorizedRequest(url: url, method: "POST")
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["name": name, "style": style.rawValue])
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200 || (resp as? HTTPURLResponse)?.statusCode == 201 else { return nil }
+              let code = (resp as? HTTPURLResponse)?.statusCode, code == 200 || code == 201 else { return nil }
         return Self.decoder.decodeOrNil(CreatePodResponse.self, from: data)
     }
 
     private func postJoinPod(inviteCode: String) async -> SocialPod? {
         guard let url = URL(string: "\(normalizedServerBaseURL)/v1/pods/join") else { return nil }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !authToken.isEmpty { req.setValue("Bearer \(authToken)", forHTTPHeaderField: "Authorization") }
-        req.setValue(userId, forHTTPHeaderField: "X-Focus-User-Id")
-        req.setValue(displayName, forHTTPHeaderField: "X-Focus-Display-Name")
+        var req = authorizedRequest(url: url, method: "POST")
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["inviteCode": inviteCode])
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return Self.decoder.decodeOrNil(SocialPod.self, from: data)
     }
 
+    private func patchMemberPrivacy(podId: String, tier: Int, pactOptIn: Bool) async {
+        guard let url = URL(string: "\(normalizedServerBaseURL)/v1/pods/\(podId)/member") else { return }
+        var req = authorizedRequest(url: url, method: "PATCH")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["privacyTier": tier, "pactOptIn": pactOptIn])
+        _ = try? await URLSession.shared.data(for: req)
+    }
+
     private func postRibbon(_ ribbon: SocialDayRibbon, podId: String) async {
         guard let url = URL(string: "\(normalizedServerBaseURL)/v1/pods/\(podId)/ribbons/\(ribbon.localDayKey)") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "PUT"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !authToken.isEmpty { req.setValue("Bearer \(authToken)", forHTTPHeaderField: "Authorization") }
-        req.setValue(userId, forHTTPHeaderField: "X-Focus-User-Id")
+        var req = authorizedRequest(url: url, method: "PUT")
         req.httpBody = try? Self.encoder.encode(ribbon)
         _ = try? await URLSession.shared.data(for: req)
     }
 
-    // MARK: - Persistence & Preview Fixtures
+    private func postWager(_ wager: SocialWager, podId: String) async {
+        guard let url = URL(string: "\(normalizedServerBaseURL)/v1/pods/\(podId)/wagers") else { return }
+        var req = authorizedRequest(url: url, method: "POST")
+        req.httpBody = try? Self.encoder.encode(wager)
+        _ = try? await URLSession.shared.data(for: req)
+    }
+
+    func fetchPodState(podId: String) async {
+        let base = normalizedServerBaseURL
+        guard !base.isEmpty else { return }
+        let dayKey = myTodayRibbon?.localDayKey ?? ISO8601DateFormatter.dayOnly.string(from: currentRolloverStart(for: Date()))
+        guard let url = URL(string: "\(base)/v1/pods/\(podId)/state?day=\(dayKey)") else { return }
+        let req = authorizedRequest(url: url, method: "GET")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let state = Self.decoder.decodeOrNil(PodStateResponse.self, from: data),
+              let idx = pods.firstIndex(where: { $0.id == podId }) else { return }
+
+        var mergedRibbons = state.ribbons
+        if let mine = myTodayRibbon, !mergedRibbons.contains(where: { $0.userId == userId }) {
+            mergedRibbons.insert(mine, at: 0)
+        }
+        mergedRibbons.sort { ($0.userId == userId ? 0 : 1) < ($1.userId == userId ? 0 : 1) }
+        pods[idx].todayRibbons = mergedRibbons
+        if !state.wagers.isEmpty { pods[idx].wagers = state.wagers }
+        if let goal = state.weeklyGoal { pods[idx].weeklyGoal = goal }
+        save()
+    }
+
+    // MARK: - Persistence & Dev Preview Helpers
 
     private func save() {
         let state = PersistedState(
@@ -1161,7 +1309,19 @@ final class SocialStore: ObservableObject {
         return best
     }
 
-    /// Clean starter preview Pod so Circle is immediately tangible & interactive before deploying the Worker.
+    private static func refreshedPreviewPod(_ pod: SocialPod, myUserId: String, myName: String) -> SocialPod {
+        let fresh = makeStarterPreviewPod(myUserId: myUserId, myName: myName)
+        var copy = pod
+        if let freshBro = fresh.members.first(where: { $0.userId == "preview_brother" }),
+           let bIdx = copy.members.firstIndex(where: { $0.userId == "preview_brother" }) {
+            copy.members[bIdx] = freshBro
+        }
+        if copy.weeklyGoal == nil {
+            copy.weeklyGoal = fresh.weeklyGoal
+        }
+        return copy
+    }
+
     private static func makeStarterPreviewPod(myUserId: String, myName: String) -> SocialPod {
         let now = Date()
         let dayKey = ISO8601DateFormatter.dayOnly.string(from: now)
@@ -1214,7 +1374,7 @@ final class SocialStore: ObservableObject {
             longestUnbrokenMinutes: 58,
             deepTargetMinutes: 45,
             distractionsPerFocusHour: 1.4,
-            firstVerifiedFocusMin: 270, // 8:30 AM
+            firstVerifiedFocusMin: 270,
             coopVerifiedMinutes: 45,
             cleanDuoCount: 1,
             headline: "Deep morning stretch + afternoon block",
@@ -1237,12 +1397,11 @@ final class SocialStore: ObservableObject {
             myPactOptIn: true,
             members: [me, brother],
             todayRibbons: [brotherRibbon],
-            bossFight: SocialBossFight(
+            weeklyGoal: SocialWeeklyPodGoal(
                 weekLabel: currentWeekLabel(now: now),
-                bossName: "Sunday Citadel",
-                totalHP: 2400,
-                damageDealt: 1180,
-                damageByUser: [brotherId: 720, myUserId: 460]
+                targetMinutes: 2400,
+                completedMinutes: 1410,
+                minutesByUser: [brotherId: 840, myUserId: 570]
             ),
             wagers: [
                 SocialWager(

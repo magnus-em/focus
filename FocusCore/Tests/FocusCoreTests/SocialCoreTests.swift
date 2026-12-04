@@ -145,4 +145,23 @@ final class SocialCoreTests: XCTestCase {
         XCTAssertEqual(r3.days, 11)
         XCTAssertEqual(r3.freezesRemaining, 1)
     }
+
+    func testVerifiedOverlapSubtractsAwayAndUnverifiedSpans() {
+        let t0 = Date(timeIntervalSince1970: 1_796_050_000)
+        // 60m timer block; screen verified 0..45m, Mac away 30..40m -> 35m verified.
+        let screen = [
+            DateInterval(start: t0, end: t0.addingTimeInterval(25 * 60)),
+            DateInterval(start: t0.addingTimeInterval(25 * 60 + 15), end: t0.addingTimeInterval(45 * 60)),
+        ]
+        let away = [
+            DateInterval(start: t0.addingTimeInterval(30 * 60), end: t0.addingTimeInterval(40 * 60)),
+        ]
+        let verified = SocialProjector.verifiedOverlapMinutes(
+            blockStart: t0,
+            blockEnd: t0.addingTimeInterval(60 * 60),
+            screenFocusIntervals: screen,
+            awayIntervals: away
+        )
+        XCTAssertEqual(verified, 35)
+    }
 }

@@ -7,6 +7,7 @@ import {
   canSendEyesBack,
   shouldFireOvertake,
   computeDailyPoints,
+  computeWeeklyPodGoal,
   sanitizeHeadline,
 } from "../src/protocol.ts";
 import { renderLandingHTML } from "../src/landing.ts";
@@ -114,4 +115,15 @@ test("renderLandingHTML renders 1-click download and escaped Pod invite deep lin
   assert.match(html, /Focus\.dmg/);
   assert.match(html, /focus:\/\/pod\/join\?code=BROS-42K/);
   assert.match(html, /BROS-42K/);
+});
+
+test("computeWeeklyPodGoal aggregates cooperative verified minutes fairly", () => {
+  const goal = computeWeeklyPodGoal(
+    "This week",
+    { u1: 900, u2: 780 },
+    { u1: 240, u2: 180 }
+  );
+  assert.equal(goal.targetMinutes, 240 * 5 + 180 * 5);
+  assert.equal(goal.completedMinutes, 1680);
+  assert.equal(goal.minutesByUser.u1, 900);
 });

@@ -1,5 +1,11 @@
 # Focus implementation work log
 
+## End-to-End Circle Sync, Weekly Pod Goal & Generalization Cleanup — 2026-12-04
+
+- Added `GET /v1/pods/:podId/state`, `GET/POST /v1/pods/:podId/wagers`, and `PATCH /v1/pods/:podId/member` + WebSocket `PRIVACY_UPDATE` to `backend/social-worker/` (`7/7` tests passing including `computeWeeklyPodGoal`).
+- Replaced `SocialBossFight` with `SocialWeeklyPodGoal` (`Weekly pod goal` card in `CircleView.swift`), added `SocialProjector.verifiedOverlapMinutes` (`(timer ∩ ScreenWatcher(focus)) \ PresenceMonitor(away)`), multi-Pod WebSockets, synchronized Co-Op countdowns (`TimerManager.startFocus(until:)`), and zero-preview-pod live mode in `SocialStore.swift` (`473/473` `FocusCore` tests passing).
+- Sealed remaining legacy module leaks in `DayCalendarView.swift`, `WeekPageView.swift`, `DashboardView.swift`, and `SettingsView.swift`; skipped the forced `DayOpenCoverView` gate when optional rituals are off, slimmed popover `PageBar` by removing redundant `Stats`, and added an ambient idle menu-bar friend count (`IdleMenuBarLabel`) in `LockInApp.swift`.
+
 ## Zero-Config Friend Download, Invite Page & Verified Auto-Updater — 2026-12-04
 
 - Baked `FocusSocialServerURL` (`config/social-url.txt`) and `FocusDownloadURL` into `Info.plist` across `build.sh` and `scripts/release.sh`; added `POST /v1/auth/register` + automatic client registration in `SocialStore` so friends never configure a server or token.

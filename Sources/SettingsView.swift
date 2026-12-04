@@ -309,7 +309,8 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var toolsTab: some View {
-        SettingsCard("Interview prep") {
+        if profileStore.isEnabled(.interviewPrep) {
+            SettingsCard("Interview prep") {
             Stepper("Daily floor: \(prep.state.config.dailyMinMinutes) min", value: Binding(
                 get: { prep.state.config.dailyMinMinutes },
                 set: { v in prep.updateConfig { $0.dailyMinMinutes = v; $0.dailyTargetMinutes = max($0.dailyTargetMinutes, v) } }
@@ -350,9 +351,11 @@ struct SettingsView: View {
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            }
         }
 
-        SettingsCard("Site blocking") {
+        if profileStore.isEnabled(.siteBlocker) {
+            SettingsCard("Site blocking") {
             ToggleRow(label: "Block distracting sites", isOn: $settings.siteBlockingEnabled)
 
             if settings.siteBlockingEnabled {
@@ -384,6 +387,7 @@ struct SettingsView: View {
                 ToggleRow(label: "Block during breaks too", isOn: $settings.blockDuringBreaks)
                 BlockedSitesView(settings: settings)
                     .padding(.top, 2)
+            }
             }
         }
 
@@ -429,7 +433,8 @@ struct SettingsView: View {
             }
         }
 
-        SettingsCard("Read later") {
+        if profileStore.isEnabled(.reader) {
+            SettingsCard("Read later") {
             HStack {
                 Text("\(reader.items.count) saved · \(reader.inboxCount) in the Inbox")
                     .font(.system(size: 11))
@@ -475,10 +480,18 @@ struct SettingsView: View {
                 .font(.system(size: 11))
                 .foregroundStyle(Color.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
+            }
         }
 
         SettingsCard("YouTube feed compiler") {
             YouTubeCompilerSettings()
+        }
+
+        if !profileStore.isEnabled(.interviewPrep) || !profileStore.isEnabled(.siteBlocker) || !profileStore.isEnabled(.reader) {
+            Text("Enable Interview prep, Site blocking, or Reading list anytime in General → Workspace & workflow.")
+                .font(.system(size: 11))
+                .foregroundStyle(Color.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
         }
 
         DisclosureGroup("Optional modules (Commitment, Morning review, Claude key)", isExpanded: $showOptionalModules) {

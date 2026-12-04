@@ -3,7 +3,7 @@ import FocusCore
 
 /// Standalone Circle page: ambient co-presence Pods, Apple-Fitness-style Focus & Deep rings,
 /// 1-click Focus Together co-op sprints with shared unbroken flames, 2-up 24-hour Day Ribbons,
-/// Reward Mailbox, rotating daily crowns, cooperative Boss Fight, and 1v1 Weekly Wagers.
+/// Reward Mailbox, rotating daily crowns, Weekly Pod Goal, and 1v1 Weekly Wagers.
 struct CircleView: View {
     @ObservedObject private var social = SocialStore.shared
     @ObservedObject var timer: TimerManager
@@ -758,51 +758,63 @@ struct CircleView: View {
             }
 
             HStack(alignment: .top, spacing: 14) {
-                if let boss = pod.bossFight {
-                    bossFightCard(boss: boss, pod: pod)
+                if let goal = pod.weeklyGoal {
+                    weeklyPodGoalCard(goal: goal, pod: pod)
                 }
                 wagersCard(pod: pod)
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func bossFightCard(boss: SocialBossFight, pod: SocialPod) -> some View {
+    private func weeklyPodGoalCard(goal: SocialWeeklyPodGoal, pod: SocialPod) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Circle boss fight · \(boss.bossName)")
+                    Text("Weekly pod goal")
                         .font(.system(size: 14, weight: .semibold))
-                    Text("\(boss.weekLabel) · Verified minutes deal damage; stretches past 45m crit 2×")
+                    Text("\(goal.weekLabel) · Combined verified focus across everyone in \(pod.name)")
                         .font(.system(size: 11))
                         .foregroundStyle(Color.secondaryText)
                 }
                 Spacer()
-                Text(boss.isDefeated ? "Defeated!" : "\(boss.remainingHP) HP left")
+                Text(goal.isMet ? "Goal met" : "\(durationText(minutes: Double(goal.remainingMinutes))) to go")
                     .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(boss.isDefeated ? Color.good : CategoryGroup.career.color)
+                    .foregroundStyle(goal.isMet ? Color.good : accent)
             }
 
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.primary.opacity(0.08))
                     Capsule()
-                        .fill(boss.isDefeated ? Color.good : CategoryGroup.career.color)
-                        .frame(width: max(8, geo.size.width * boss.progress))
+                        .fill(goal.isMet ? Color.good : accent)
+                        .frame(width: max(8, geo.size.width * goal.progress))
                 }
             }
             .frame(height: 10)
 
-            HStack(spacing: 12) {
+            HStack {
+                Text("\(durationText(minutes: Double(goal.completedMinutes))) of \(durationText(minutes: Double(goal.targetMinutes)))")
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Color.primary)
+                Spacer()
+                Text("\(Int((goal.progress * 100).rounded()))%")
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(goal.isMet ? Color.good : Color.secondaryText)
+            }
+
+            FlowLayout(spacing: 10) {
                 ForEach(pod.members) { m in
-                    let dmg = boss.damageByUser[m.userId] ?? 0
-                    Text("\(m.displayName): \(dmg) dmg")
+                    let mins = goal.minutesByUser[m.userId] ?? 0
+                    Text("\(m.displayName): \(durationText(minutes: Double(mins)))")
                         .font(.system(size: 11, weight: .medium).monospacedDigit())
                         .foregroundStyle(Color.secondaryText)
                 }
             }
+            Spacer(minLength: 0)
         }
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
     }
 
@@ -867,9 +879,10 @@ struct CircleView: View {
                     .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
                 }
             }
+            Spacer(minLength: 0)
         }
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
     }
 

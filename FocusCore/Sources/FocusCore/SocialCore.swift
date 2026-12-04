@@ -449,24 +449,22 @@ public struct SocialWager: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-public struct SocialBossFight: Codable, Equatable, Sendable {
+public struct SocialWeeklyPodGoal: Codable, Equatable, Sendable {
     public var weekLabel: String
-    public var bossName: String
-    public var totalHP: Int
-    public var damageDealt: Int
-    public var damageByUser: [String: Int]
+    public var targetMinutes: Int
+    public var completedMinutes: Int
+    public var minutesByUser: [String: Int]
 
-    public init(weekLabel: String, bossName: String, totalHP: Int, damageDealt: Int, damageByUser: [String: Int] = [:]) {
+    public init(weekLabel: String, targetMinutes: Int, completedMinutes: Int, minutesByUser: [String: Int] = [:]) {
         self.weekLabel = weekLabel
-        self.bossName = bossName
-        self.totalHP = max(60, totalHP)
-        self.damageDealt = max(0, damageDealt)
-        self.damageByUser = damageByUser
+        self.targetMinutes = max(60, targetMinutes)
+        self.completedMinutes = max(0, completedMinutes)
+        self.minutesByUser = minutesByUser
     }
 
-    public var remainingHP: Int { max(0, totalHP - damageDealt) }
-    public var progress: Double { min(1.0, Double(damageDealt) / Double(max(1, totalHP))) }
-    public var isDefeated: Bool { damageDealt >= totalHP }
+    public var remainingMinutes: Int { max(0, targetMinutes - completedMinutes) }
+    public var progress: Double { min(1.0, Double(completedMinutes) / Double(max(1, targetMinutes))) }
+    public var isMet: Bool { completedMinutes >= targetMinutes }
 }
 
 public struct SocialCrown: Equatable, Identifiable, Sendable {
@@ -503,7 +501,7 @@ public struct SocialPod: Codable, Equatable, Identifiable, Sendable {
     public var members: [SocialPresence]
     public var todayRibbons: [SocialDayRibbon]
     public var activeCoop: SocialCoopSession?
-    public var bossFight: SocialBossFight?
+    public var weeklyGoal: SocialWeeklyPodGoal?
     public var wagers: [SocialWager]
     public var isLocalPreview: Bool
     public var createdAt: Date
@@ -518,7 +516,7 @@ public struct SocialPod: Codable, Equatable, Identifiable, Sendable {
         members: [SocialPresence] = [],
         todayRibbons: [SocialDayRibbon] = [],
         activeCoop: SocialCoopSession? = nil,
-        bossFight: SocialBossFight? = nil,
+        weeklyGoal: SocialWeeklyPodGoal? = nil,
         wagers: [SocialWager] = [],
         isLocalPreview: Bool = false,
         createdAt: Date = Date()
@@ -532,7 +530,7 @@ public struct SocialPod: Codable, Equatable, Identifiable, Sendable {
         self.members = members
         self.todayRibbons = todayRibbons
         self.activeCoop = activeCoop
-        self.bossFight = bossFight
+        self.weeklyGoal = weeklyGoal
         self.wagers = wagers
         self.isLocalPreview = isLocalPreview
         self.createdAt = createdAt
@@ -694,12 +692,58 @@ public enum SocialProjector {
         public var isBreak: Bool
         public var isFocus: Bool
         public var verified: Bool
+        /// Optional exact verified minutes within `[start, end]` from `(timer ∩ screenFocus) \ away`.
+        public var verifiedMinutesOverride: Int?
         public var edited: Bool
 
-        public init(start: Date, end: Date, label: String?, isBreak: Bool, isFocus: Bool, verified: Bool, edited: Bool = false) {
+        public init(start: Date, end: Date, label: String?, isBreak: Bool, isFocus: Bool, verified: Bool, verifiedMinutesOverride: Int? = nil, edited: Bool = false) {
             self.start = start; self.end = end; self.label = label; self.isBreak = isBreak
-            self.isFocus = isFocus; self.verified = verified; self.edited = edited
+            self.isFocus = isFocus; self.verified = verified; self.verifiedMinutesOverride = verifiedMinutesOverride; self.edited = edited
         }
+    }
+
+    /// Computes exact minutes inside `[blockStart, blockEnd]` covered by `screenFocusIntervals`
+    /// and NOT overlapping `awayIntervals` — Focus's core anti-gaming verification signal.
+    public static func verifiedOverlapMinutes(
+        blockStart: Date,
+        blockEnd: Date,
+        screenFocusIntervals: [DateInterval],
+        awayIntervals: [DateInterval]
+    ) -> Int {
+        guard blockEnd > blockStart else { return 0 }
+        // 1. Intersect screen focus intervals with [blockStart, blockEnd] and merge overlaps.
+        var clipped: [(Date, Date)] = []
+        for iv in screenFocusIntervals {
+            let s = max(blockStart, iv.start)
+            let e = min(blockEnd, iv.end)
+            if e > s { clipped.append((s, e)) }
+        }
+        guard !clipped.isEmpty else { return 0 }
+        clipped.sort { $0.0 < $1.0 }
+        var merged: [(Date, Date)] = []
+        for (s, e) in clipped {
+            if let last = merged.last, s <= last.1.addingTimeInterval(30) {
+                merged[merged.count - 1].1 = max(last.1, e)
+            } else {
+                merged.append((s, e))
+            }
+        }
+        // 2. Subtract away intervals from merged verified focus intervals.
+        var active = merged
+        for away in awayIntervals where away.end > blockStart && away.start < blockEnd {
+            var next: [(Date, Date)] = []
+            for (s, e) in active {
+                if away.end <= s || away.start >= e {
+                    next.append((s, e))
+                } else {
+                    if away.start > s { next.append((s, away.start)) }
+                    if away.end < e { next.append((away.end, e)) }
+                }
+            }
+            active = next
+        }
+        let seconds = active.reduce(0.0) { $0 + $1.1.timeIntervalSince($1.0) }
+        return Int((seconds / 60.0).rounded())
     }
 
     /// Builds a compressed, 4 AM-anchored 24h ribbon safe to upload at Tier 2+.
@@ -740,9 +784,10 @@ public enum SocialProjector {
             } else if b.isFocus {
                 kind = "deepWork"
                 totalFocus += mins
-                if b.verified {
-                    verifiedFocus += mins
-                    if mins >= 15 && firstVerifiedStart == nil {
+                let blockVerified = b.verifiedMinutesOverride.map { min(mins, max(0, $0)) } ?? (b.verified ? mins : 0)
+                if blockVerified > 0 {
+                    verifiedFocus += blockVerified
+                    if blockVerified >= 15 && firstVerifiedStart == nil {
                         firstVerifiedStart = startMin
                     }
                 }
@@ -805,13 +850,6 @@ public enum SocialScoring {
         let focusPts = min(200.0, (100.0 * effectiveVerified) / goal)
         let deepPts = min(100.0, (100.0 * Double(max(0, longestStretchMinutes))) / deepTarget)
         return Int((focusPts + deepPts).rounded())
-    }
-
-    /// Cooperative weekly Boss Fight damage: 1 dmg/verified min + 1 crit bonus dmg per min past 45m in a deep stretch.
-    public static func bossDamage(verifiedMinutes: Int, longestStretchMinutes: Int) -> Int {
-        let base = max(0, verifiedMinutes)
-        let crit = max(0, longestStretchMinutes - 45)
-        return base + crit
     }
 
     /// Evaluates the 4 fair daily crowns across a Pod's ribbons.
@@ -926,6 +964,8 @@ public struct SocialWireEnvelope: Codable, Equatable, Sendable {
     public var targetUserId: String?
     public var proposedEndsAtMs: Int64?
     public var emoji: String?
+    public var privacyTier: Int?
+    public var pactOptIn: Bool?
     public var event: SocialRewardEvent?
     public var error: String?
 
@@ -940,6 +980,8 @@ public struct SocialWireEnvelope: Codable, Equatable, Sendable {
         targetUserId: String? = nil,
         proposedEndsAtMs: Int64? = nil,
         emoji: String? = nil,
+        privacyTier: Int? = nil,
+        pactOptIn: Bool? = nil,
         event: SocialRewardEvent? = nil,
         error: String? = nil
     ) {
@@ -953,6 +995,8 @@ public struct SocialWireEnvelope: Codable, Equatable, Sendable {
         self.targetUserId = targetUserId
         self.proposedEndsAtMs = proposedEndsAtMs
         self.emoji = emoji
+        self.privacyTier = privacyTier
+        self.pactOptIn = pactOptIn
         self.event = event
         self.error = error
     }
