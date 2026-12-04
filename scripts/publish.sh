@@ -3,22 +3,31 @@
 #
 # After running this, anyone can download the newest Focus from one permanent link:
 #   https://github.com/magnus-em/focus/releases/latest/download/Focus.dmg
-# And every existing Mac running Focus automatically sees the in-app update.
+# And every existing release Mac running Focus silently auto-updates when idle.
 #
 # Usage:
-#   VERSION=2.0.0 ./scripts/publish.sh
-#   VERSION=2.0.1 NOTARY_PROFILE=focus-notary ./scripts/publish.sh
+#   ./scripts/publish.sh                             # auto-bumps patch version from latest GitHub tag
+#   VERSION=2.0.0 ./scripts/publish.sh               # explicit version
+#   NOTARY_PROFILE=focus-notary ./scripts/publish.sh # notarized release
 set -euo pipefail
 cd "$(dirname "$0")/.."
-
-VERSION="${VERSION:-2.0.0}"
-TAG="v$VERSION"
-NOTES="${NOTES:-Focus $VERSION — standalone macOS focus workspace with Circle social Pods, automatic screen verification, and workflow presets.}"
 
 if ! command -v gh >/dev/null 2>&1; then
     echo "error: GitHub CLI (gh) not found. Install with: brew install gh" >&2
     exit 1
 fi
+
+if [ -z "${VERSION:-}" ]; then
+    LATEST_TAG="$(gh release list --limit 1 --json tagName --jq '.[0].tagName // empty' 2>/dev/null || true)"
+    if [[ "$LATEST_TAG" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+        VERSION="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
+    else
+        VERSION="2.0.0"
+    fi
+fi
+
+TAG="v$VERSION"
+NOTES="${NOTES:-Focus $VERSION — standalone macOS focus workspace with Circle social Pods, automatic screen verification, and zero-click beta updates.}"
 
 VERSION="$VERSION" ./scripts/release.sh
 

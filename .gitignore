@@ -11,3 +11,5 @@ build/
 DerivedData/
 .shots/
 agent-bus-state/
+node_modules/
+.wrangler/

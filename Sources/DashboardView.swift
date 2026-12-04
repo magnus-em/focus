@@ -660,7 +660,7 @@ struct DashboardView: View {
             Divider().opacity(0.5)
 
             VStack(spacing: 4) {
-                if let update = updater.availableUpdate, !liveState.snapshot.isActive {
+                if let update = updater.availableUpdate, !liveState.snapshot.isActive, !updater.canAutoInstall {
                     Button {
                         Task { await updater.installAvailableUpdate() }
                     } label: {

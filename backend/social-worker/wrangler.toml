@@ -3,8 +3,7 @@ main = "src/index.ts"
 compatibility_date = "2025-11-01"
 
 [vars]
-# Flip to "false" in production once Sign in with Apple JWT auth is enabled.
-ALLOW_DEV_AUTH = "true"
+ALLOW_DEV_AUTH = "false"
 
 [[durable_objects.bindings]]
 name = "POD_ROOM"
@@ -14,10 +13,7 @@ class_name = "PodRoom"
 tag = "v1"
 new_sqlite_classes = ["PodRoom"]
 
-# Create with: npx wrangler d1 create focus-social
-# Then paste database_id below and apply schema.sql via:
-#   npx wrangler d1 execute focus-social --file=schema.sql
 [[d1_databases]]
 binding = "DB"
 database_name = "focus-social"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "0c6aa735-bf5f-46f2-9f39-d8a8f999fe4d"

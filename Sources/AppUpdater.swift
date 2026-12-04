@@ -1,10 +1,12 @@
 import AppKit
 import Foundation
 
-/// Lightweight, codesign-verified in-app updater backed by GitHub Releases (`Focus.dmg`).
-/// Checks quietly in the background, verifies strict Apple Developer ID signature and
-/// TeamIdentifier (`MUR9TJXP6S`) before replacing `/Applications/Focus.app`, and never
-/// interrupts an active focus session.
+/// Codesign-verified silent beta updater backed by GitHub Releases (`Focus.dmg`).
+/// Polls every 30 minutes (using ETag `304` to stay off GitHub rate limits) and on wake,
+/// pre-downloads and verifies strict Developer ID signature + TeamIdentifier (`MUR9TJXP6S`)
+/// + bundle ID (`com.seismos.focus`) into Application Support, and atomically swaps +
+/// quietly relaunches (`--args --quiet`) when idle/away or on quit without user clicks.
+/// Never auto-overwrites local development builds (`com.magnus.focus`).
 @MainActor
 final class AppUpdater: ObservableObject {
     static let shared = AppUpdater()
@@ -16,27 +18,103 @@ final class AppUpdater: ObservableObject {
     }
 
     @Published private(set) var availableUpdate: AvailableUpdate?
+    @Published private(set) var stagedVersion: String?
     @Published private(set) var checking = false
+    @Published private(set) var staging = false
     @Published private(set) var installing = false
     @Published private(set) var statusText: String?
+    @Published var autoInstallEnabled: Bool {
+        didSet { UserDefaults.standard.set(autoInstallEnabled, forKey: Self.autoInstallKey) }
+    }
 
     private static let latestAPI = URL(string: "https://api.github.com/repos/magnus-em/focus/releases/latest")!
+    private static let autoInstallKey = "focus.autoInstallUpdates.v1"
     nonisolated private static let expectedTeamID = "MUR9TJXP6S"
-    private var periodicTimer: Timer?
+    nonisolated private static let releaseBundleID = "com.seismos.focus"
+
+    private var checkTimer: Timer?
+    private var idleTimer: Timer?
+    private var wakeObserver: NSObjectProtocol?
+    private var terminateObserver: NSObjectProtocol?
+    private var lastETag: String?
+    private var stagedAppPath: String?
+    private var stagedAt: Date?
+    private var swapLaunched = false
+    private var isBusyProvider: () -> Bool = { false }
+
+    private init() {
+        UserDefaults.standard.register(defaults: [Self.autoInstallKey: true])
+        autoInstallEnabled = UserDefaults.standard.bool(forKey: Self.autoInstallKey)
+    }
 
     var currentVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.0.0"
     }
 
-    func startBackgroundChecks() {
-        guard periodicTimer == nil else { return }
+    /// True only for distributed release builds (so local dev builds on `com.magnus.focus` are never overwritten).
+    var isReleaseInstall: Bool {
+        Bundle.main.bundleIdentifier == Self.releaseBundleID
+    }
+
+    /// Returns the running `.app` path if it's in a real writable location (not a read-only DMG or App Translocation).
+    var writableBundlePath: String? {
+        let path = Bundle.main.bundlePath
+        guard path.hasSuffix(".app"),
+              !path.hasPrefix("/Volumes/"),
+              !path.contains("/AppTranslocation/"),
+              !path.hasPrefix("/private/var/folders/") else {
+            return nil
+        }
+        let parent = (path as NSString).deletingLastPathComponent
+        return FileManager.default.isWritableFile(atPath: parent) ? path : nil
+    }
+
+    var canAutoInstall: Bool {
+        isReleaseInstall && autoInstallEnabled && writableBundlePath != nil
+    }
+
+    func startBackgroundChecks(isBusy: @escaping () -> Bool = { false }) {
+        self.isBusyProvider = isBusy
+        guard checkTimer == nil else { return }
+        cleanupStaleStagingFolders()
+
         Task {
             try? await Task.sleep(for: .seconds(12))
             await checkForUpdates(userInitiated: false)
         }
-        periodicTimer = Timer.scheduledTimer(withTimeInterval: 12 * 3600, repeats: true) { [weak self] _ in
+
+        // Poll every 30 minutes (ETag makes unchanged polls free against GitHub's rate limit).
+        checkTimer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 await self?.checkForUpdates(userInitiated: false)
+            }
+        }
+
+        // Check every 60s whether a verified staged update can silently swap while idle.
+        idleTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.tryAutoInstallIfIdle()
+            }
+        }
+
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(8))
+                await self?.checkForUpdates(userInitiated: false)
+            }
+        }
+
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.applyStagedOnQuitIfNeeded()
             }
         }
     }
@@ -50,19 +128,40 @@ final class AppUpdater: ObservableObject {
         var req = URLRequest(url: Self.latestAPI)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("Focus/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        if !userInitiated, let etag = lastETag {
+            req.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        }
         req.timeoutInterval = 15
 
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let http = resp as? HTTPURLResponse else {
+            if userInitiated { statusText = "Couldn't reach GitHub Releases" }
+            return
+        }
+
+        if http.statusCode == 304 {
+            if userInitiated { statusText = "Focus \(currentVersion) is up to date" }
+            if stagedAppPath != nil { tryAutoInstallIfIdle() }
+            return
+        }
+
+        guard http.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rawTag = json["tag_name"] as? String else {
             if userInitiated { statusText = "Up to date (\(currentVersion))" }
             return
         }
 
+        if let etag = http.value(forHTTPHeaderField: "ETag") {
+            lastETag = etag
+        }
+
         let remoteVersion = rawTag.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
         guard Self.isVersion(remoteVersion, newerThan: currentVersion) else {
             availableUpdate = nil
+            stagedVersion = nil
+            stagedAppPath = nil
+            stagedAt = nil
             if userInitiated { statusText = "Focus \(currentVersion) is up to date" }
             return
         }
@@ -77,16 +176,184 @@ final class AppUpdater: ObservableObject {
         }
 
         let notes = (json["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        availableUpdate = AvailableUpdate(version: remoteVersion, downloadURL: dmgURL, releaseNotes: notes)
-        statusText = "Focus \(remoteVersion) is ready to install"
+        let update = AvailableUpdate(version: remoteVersion, downloadURL: dmgURL, releaseNotes: notes)
+        availableUpdate = update
+
+        // Silently download + verify in the background so installation is instant & zero-click when idle.
+        if canAutoInstall, stagedVersion != update.version {
+            await stageUpdateInBackground(update)
+        } else if stagedVersion == update.version {
+            statusText = canAutoInstall
+                ? "Focus \(update.version) ready — installs automatically when idle"
+                : "Focus \(update.version) is ready to install"
+            tryAutoInstallIfIdle()
+        } else {
+            statusText = "Focus \(update.version) is ready to install"
+        }
     }
 
+    private func stageUpdateInBackground(_ update: AvailableUpdate) async {
+        guard !staging, !installing else { return }
+        staging = true
+        statusText = "Downloading Focus \(update.version) in background…"
+        defer { staging = false }
+
+        let result = await Self.downloadVerifyAndStage(update: update)
+        switch result {
+        case .success(let appPath):
+            stagedAppPath = appPath
+            stagedVersion = update.version
+            stagedAt = Date()
+            statusText = canAutoInstall
+                ? "Focus \(update.version) ready — installs automatically when idle"
+                : "Focus \(update.version) is ready to install"
+            tryAutoInstallIfIdle()
+        case .failure(let err):
+            statusText = "Update check ready (\(err.localizedDescription))"
+        }
+    }
+
+    /// Manual 1-click install (instant if already staged in the background).
     func installAvailableUpdate() async {
         guard let update = availableUpdate, !installing else { return }
+        guard let targetApp = writableBundlePath ?? (FileManager.default.fileExists(atPath: "/Applications/Focus.app") ? "/Applications/Focus.app" : nil) else {
+            statusText = "Move Focus.app to Applications to install updates"
+            return
+        }
         installing = true
-        statusText = "Downloading Focus \(update.version)…"
 
-        let result: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
+        let appPath: String
+        if let existing = stagedAppPath, stagedVersion == update.version, FileManager.default.fileExists(atPath: existing) {
+            appPath = existing
+        } else {
+            statusText = "Downloading Focus \(update.version)…"
+            switch await Self.downloadVerifyAndStage(update: update) {
+            case .success(let path):
+                stagedAppPath = path
+                stagedVersion = update.version
+                stagedAt = Date()
+                appPath = path
+            case .failure(let err):
+                installing = false
+                statusText = "Update failed: \(err.localizedDescription)"
+                return
+            }
+        }
+
+        statusText = "Installing Focus \(update.version) and relaunching…"
+        if launchAtomicSwap(stagedApp: appPath, targetApp: targetApp, relaunch: true, quietRelaunch: false) {
+            NSApplication.shared.terminate(nil)
+        } else {
+            installing = false
+            statusText = "Could not launch update installer"
+        }
+    }
+
+    private func tryAutoInstallIfIdle() {
+        guard canAutoInstall,
+              !installing,
+              !staging,
+              !swapLaunched,
+              let stagedApp = stagedAppPath,
+              let version = stagedVersion,
+              let targetApp = writableBundlePath,
+              FileManager.default.fileExists(atPath: stagedApp) else { return }
+
+        // Never interrupt an active focus/break timer or timed prep session.
+        if isBusyProvider() { return }
+
+        let idleLongEnough = PresenceMonitor.shared.isAway || PresenceMonitor.idleSeconds >= 90
+        let backgroundReady = !NSApplication.shared.isActive
+            && stagedAt.map({ Date().timeIntervalSince($0) >= 10 * 60 }) == true
+        guard idleLongEnough || backgroundReady else { return }
+
+        installing = true
+        statusText = "Auto-updating to Focus \(version)…"
+        if launchAtomicSwap(stagedApp: stagedApp, targetApp: targetApp, relaunch: true, quietRelaunch: true) {
+            NSApplication.shared.terminate(nil)
+        } else {
+            installing = false
+        }
+    }
+
+    private func applyStagedOnQuitIfNeeded() {
+        guard canAutoInstall,
+              !swapLaunched,
+              let stagedApp = stagedAppPath,
+              let targetApp = writableBundlePath,
+              FileManager.default.fileExists(atPath: stagedApp) else { return }
+        _ = launchAtomicSwap(stagedApp: stagedApp, targetApp: targetApp, relaunch: false, quietRelaunch: true)
+    }
+
+    /// Spawns a detached POSIX shell script that waits for our PID to exit, swaps `targetApp`
+    /// atomically (with automatic rollback if move fails), and optionally relaunches quietly.
+    private func launchAtomicSwap(stagedApp: String, targetApp: String, relaunch: Bool, quietRelaunch: Bool) -> Bool {
+        guard !swapLaunched else { return false }
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let backupApp = "\(targetApp).previous"
+        let stageParent = (stagedApp as NSString).deletingLastPathComponent
+
+        let q = { (s: String) -> String in "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let relaunchCmd: String
+        if relaunch {
+            relaunchCmd = quietRelaunch
+                ? "open -g \(q(targetApp)) --args --quiet"
+                : "open \(q(targetApp))"
+        } else {
+            relaunchCmd = "true"
+        }
+
+        let swapScript = """
+        while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done
+        rm -rf \(q(backupApp))
+        if mv \(q(targetApp)) \(q(backupApp)); then
+            if mv \(q(stagedApp)) \(q(targetApp)); then
+                rm -rf \(q(backupApp)) \(q(stageParent))
+                \(relaunchCmd)
+            else
+                mv \(q(backupApp)) \(q(targetApp)) 2>/dev/null || true
+            fi
+        fi
+        """
+
+        let handoff = Process()
+        handoff.executableURL = URL(fileURLWithPath: "/bin/sh")
+        handoff.arguments = ["-c", swapScript]
+        do {
+            try handoff.run()
+            swapLaunched = true
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated private static var pendingRootDir: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Focus/pending-update", isDirectory: true)
+    }
+
+    private func cleanupStaleStagingFolders() {
+        let fm = FileManager.default
+        let root = Self.pendingRootDir
+        guard let entries = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
+        for url in entries {
+            let name = url.lastPathComponent
+            if !Self.isVersion(name, newerThan: currentVersion) {
+                try? fm.removeItem(at: url)
+            } else {
+                let candidate = url.appendingPathComponent("Focus.app").path
+                if fm.fileExists(atPath: candidate) {
+                    stagedAppPath = candidate
+                    stagedVersion = name
+                    stagedAt = Date()
+                }
+            }
+        }
+    }
+
+    nonisolated private static func downloadVerifyAndStage(update: AvailableUpdate) async -> Result<String, Error> {
+        await Task.detached(priority: .utility) {
             do {
                 let (tempURL, resp) = try await URLSession.shared.download(from: update.downloadURL)
                 guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
@@ -94,9 +361,6 @@ final class AppUpdater: ObservableObject {
                 }
                 let dmgPath = "/tmp/Focus-Update-\(UUID().uuidString).dmg"
                 let mountPoint = "/tmp/FocusUpdateMount-\(UUID().uuidString)"
-                let stagingApp = "/Applications/Focus.app.updating"
-                let targetApp = "/Applications/Focus.app"
-
                 let fm = FileManager.default
                 try? fm.removeItem(atPath: dmgPath)
                 try fm.moveItem(at: tempURL, to: URL(fileURLWithPath: dmgPath))
@@ -117,42 +381,35 @@ final class AppUpdater: ObservableObject {
                     throw NSError(domain: "AppUpdater", code: 3, userInfo: [NSLocalizedDescriptionKey: "Focus.app missing in DMG"])
                 }
 
-                // Verify strict signature AND exact Developer Team ID before touching /Applications.
+                // Verify strict signature, Developer Team ID, and release bundle ID before staging.
                 let verify = Self.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", mountedApp])
                 let info = Self.run("/usr/bin/codesign", ["-dvv", mountedApp])
-                guard verify.status == 0, info.output.contains("TeamIdentifier=\(Self.expectedTeamID)") else {
+                guard verify.status == 0,
+                      info.output.contains("TeamIdentifier=\(Self.expectedTeamID)"),
+                      info.output.contains("Identifier=\(Self.releaseBundleID)") else {
                     throw NSError(domain: "AppUpdater", code: 4, userInfo: [NSLocalizedDescriptionKey: "Signature verification failed"])
                 }
 
-                try? fm.removeItem(atPath: stagingApp)
-                let copy = Self.run("/usr/bin/ditto", [mountedApp, stagingApp])
+                let versionDir = Self.pendingRootDir.appendingPathComponent(update.version, isDirectory: true)
+                let tmpDir = Self.pendingRootDir.appendingPathComponent(".tmp-\(UUID().uuidString)", isDirectory: true)
+                try fm.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+                let tmpApp = tmpDir.appendingPathComponent("Focus.app").path
+                let copy = Self.run("/usr/bin/ditto", [mountedApp, tmpApp])
                 guard copy.status == 0 else {
-                    throw NSError(domain: "AppUpdater", code: 5, userInfo: [NSLocalizedDescriptionKey: "Could not stage update in /Applications"])
+                    try? fm.removeItem(at: tmpDir)
+                    throw NSError(domain: "AppUpdater", code: 5, userInfo: [NSLocalizedDescriptionKey: "Could not stage update"])
                 }
 
-                let pid = ProcessInfo.processInfo.processIdentifier
-                let swapScript = """
-                while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done
-                rm -rf "\(targetApp)" && mv "\(stagingApp)" "\(targetApp)" && open "\(targetApp)"
-                """
-                let handoff = Process()
-                handoff.executableURL = URL(fileURLWithPath: "/bin/sh")
-                handoff.arguments = ["-c", swapScript]
-                try handoff.run()
-                return .success(())
+                // Strip quarantine from the already-verified copy so silent relaunch never prompts.
+                _ = Self.run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", tmpApp])
+
+                try? fm.removeItem(at: versionDir)
+                try fm.moveItem(at: tmpDir, to: versionDir)
+                return .success(versionDir.appendingPathComponent("Focus.app").path)
             } catch {
                 return .failure(error)
             }
         }.value
-
-        switch result {
-        case .success:
-            statusText = "Installing Focus \(update.version) and relaunching…"
-            NSApplication.shared.terminate(nil)
-        case .failure(let err):
-            installing = false
-            statusText = "Update failed: \(err.localizedDescription)"
-        }
     }
 
     nonisolated static func isVersion(_ a: String, newerThan b: String) -> Bool {

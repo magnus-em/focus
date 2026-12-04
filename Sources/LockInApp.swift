@@ -239,7 +239,9 @@ struct FocusApp: App {
         }
         let profileStore = WorkspaceProfileStore.shared
         SocialStore.shared.start(timerManager: timer, sessionStore: store, settings: appSettings)
-        AppUpdater.shared.startBackgroundChecks()
+        AppUpdater.shared.startBackgroundChecks { [weak timer, weak prep] in
+            (timer?.isActive ?? false) || (prep?.isRunning ?? false) || (prep?.activeMock != nil)
+        }
         FocusModes.shared.start(timer: timer)
         CoachDayWorker.shared.start(store: store, days: days, settings: appSettings)
         DayBriefPublisher.shared.start(store: store, timer: timer, settings: appSettings)
