@@ -64,7 +64,8 @@ public enum ScreenClassificationPolicy {
                 ? Decision(category: "Leisure", reason: "The YouTube home feed", uncertain: false) : nil
         },
         Rule(id: "visible-ml-study", stage: .hardInvariant) { i in
-            guard !isSocialFeed(title: i.title) else { return nil }
+            // 12/4: the Yale Mail Spam folder was AI for 3 snapshots from ML newsletter subject lines.
+            guard !isSocialFeed(title: i.title), !isMailThread(app: i.app, title: i.title) else { return nil }
             let body = (isVideo(title: i.title) || isGenericAssistantWindow(app: i.app, title: i.title)) ? "" : i.text
             return supportsMLStudy(title: i.title, text: body)
                 ? Decision(category: "AI", reason: "Visible ML/deep-learning study or research material", uncertain: false) : nil
@@ -129,6 +130,15 @@ public enum ScreenClassificationPolicy {
             guard i.source == .model, i.category == "Admin" || i.category == "SWE",
                   showsJobApplication(title: i.title, text: i.category == "Admin" ? i.text : "") else { return nil }
             return Decision(category: "Recruiting", reason: "A job or internship application", uncertain: false)
+        },
+        // 12/4: an Apple Note "SWE Internship" (behavioral round, Anduril) switched Recruiting → SWE, and
+        // a "SWE Tier List: Tech Company Rankings" page plus the user's own LinkedIn profile switched Leisure → SWE.
+        Rule(id: "model-swe-career-page", stage: .modelGuard) { i in
+            guard i.source == .model, i.category == "SWE", !isCodeEditor(app: i.app),
+                  showsCareerPage(title: i.title, text: i.text), !showsCodingProblem(title: i.title, text: i.text) else { return nil }
+            return supportsRecruiting(title: i.title, text: i.text)
+                ? Decision(category: "Recruiting", reason: "A page about jobs or internships, not coding", uncertain: false)
+                : Decision(category: nil, reason: "A page about software jobs or companies is not coding", uncertain: true)
         },
         Rule(id: "model-interview-mail", stage: .modelGuard) { i in
             guard i.source == .model, i.category == nil || i.category == "Admin" || i.category == "SWE",
@@ -346,6 +356,15 @@ public enum ScreenClassificationPolicy {
                          "upload resume", "uploading resume", "upload your resume", "cover letter", "apply now",
                          "submit application", "applied to", "recruiter", "careers page"]
         return bodyMarks.filter(body.contains).count >= 2
+    }
+
+    public static func showsCareerPage(title: String, text: String) -> Bool {
+        let title = normalized(String(title.prefix(240)))
+        if title.hasSuffix("| linkedin") || title.hasSuffix("- linkedin") { return true }
+        let titleMarks = ["tier list", "company ranking", "companies ranked", "best companies", "careers", "internship", "new grad"]
+        if titleMarks.contains(where: title.contains) { return true }
+        let page = title + "\n" + normalized(String(text.prefix(2400)))
+        return page.contains("internship") || showsCareerTalk(page)
     }
 
     public static func showsInterviewInvite(title: String, text: String) -> Bool {

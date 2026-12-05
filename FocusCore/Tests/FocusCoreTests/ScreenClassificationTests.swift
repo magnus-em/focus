@@ -814,5 +814,20 @@ final class SocialFeedPolicyTests: XCTestCase {
         XCTAssertTrue(CoachEpisode.containsSecret("Your sandbox API keys\nsk_test_51AbCdEfGhIjK"))
         XCTAssertFalse(CoachEpisode.containsSecret("A well-known proof of the master theorem"))
     }
-}
 
+    func testDecember4CareerPagesAreNotSWE() {
+        let note = "Notes\n351 notes\nDecember 4, 2026 at 12:33 PM\nSWE Internship\nPinned\nBehavioral\nThings to talk abo...\nBehavioral round\nAnduril"
+        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "SWE", app: "Notes", title: "Notes", text: note).category, "Recruiting")
+        let tiers = "SWE Tier List\nSectors\nStages\nValuation\nAnthropic\nLate stage\n$852B\nHudson River Trading\nPrivate\nJane Street"
+        XCTAssertNil(ScreenClassificationPolicy.evaluate(category: "SWE", app: "Google Chrome",
+                                                         title: "SWE Tier List: Tech Company Rankings for Software Engineers", text: tiers).category)
+        XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "SWE", app: "Google Chrome", title: "(20) Magnus Melbourne | LinkedIn",
+                                                           text: "Magnus Melbourne\nYale University\nComputer Science and Mathematics\nConnections").category, "Recruiting")
+        let code = ScreenClassificationPolicy.evaluate(category: "SWE", app: "Google Chrome", title: "Two Sum - LeetCode",
+                                                       text: "class Solution:\n def twoSum(self, nums: list[int])\nAnduril internship prep")
+        XCTAssertNotEqual(code.category, "Recruiting")
+        let spam = ScreenClassificationPolicy.evaluate(category: "Admin", app: "Google Chrome", title: "Spam (20) - magnus.melbourne@yale.edu - Yale University Mail",
+                                                       text: "The Batch: deep learning and transformer architecture this week\nlarge language model newsletter")
+        XCTAssertNotEqual(spam.category, "AI")
+    }
+}
