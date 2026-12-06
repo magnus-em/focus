@@ -2,7 +2,18 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-12-06 (Persistent Working Context Graph + 12/06 screen-tracking root-cause fixes across `WorkContext`, `ScreenClassificationPolicy`, `ScreenLabeler`, `CoachEpisode`, `ScreenWatcher`, `ScreenActivityView`, `AgentHarness`, and today's timeline repair).
+Last touched: 2026-12-06 (Personal-media `Leisure` invariant + `SessionContinuity`/`WorkContext` feedback-loop fix for Apple Photos counted as School/SWE; Persistent Working Context Graph + hands-free auto-switch).
+
+## Personal-Media `Leisure` Rule & Feedback-Loop Fix (Photos Counted as School) — 12/06
+
+- **Root-Cause Autopsy (`screen.json`, `journal/2026-12-06.jsonl`, `working-context.json`, `sync.log` 17:41–17:54 EST)**:
+  1. `Photos` (`com.apple.Photos`) had no deterministic personal-media rule in `ScreenClassificationPolicy` or `Tier0ScreenClassifier`, so fullscreen empty-title frames fell through to `uncertain` and `Photos|Search` hit the 3B model anchored on `runningCategory = "SWE"`.
+  2. The 3B model repeatedly hallucinated `SWE` on `Photos|Search` (`"Recent tasks involve computer systems..."`, `"Photos app is used for coding..."`), breaking the 3m `autoLeaveFocusSeconds` `Leisure` run (`Library` → `Search` → `Library`) for ~10 min while sticky `windowLabel`/`recentWindowLabel` cached `"Search"` (not in `isGeneric`).
+  3. Those hallucinated `SWE` snapshots poisoned both `SessionContinuity` (feeding `albums, argentini, comparison` into the active `SWE` thread, which then self-reinforced via `source="thread"`) and `working-context.json` (minting 3 durable 10-day `SWE` threads for November/December 2023 photos).
+- **Fix** (`ScreenClassificationPolicy.swift`, `WorkspaceProfile.swift`, `ScreenAutoSwitchPolicy.swift`, `SessionContinuity.swift`, `WorkContext.swift`, `ScreenLabeler.swift`, `CoachEpisode.swift`, `ScreenWatcher.swift`):
+  - Added `ScreenClassificationPolicy.isPersonalMediaApp` (`Photos`, `Photo Booth`, `Music`, `TV`, `Podcasts`, `Spotify`, `Chess`, `Steam`) as Stage-1 `hardInvariant` (`Leisure`), short-circuited in `ScreenWatcher.classifyOnDevice` (`source = "app-rule"` so it bypasses the 3B model, resists `cloudLabel`/`WorkContext` overrides, and still waits the patient 3m `leavesFocusForLife` window before breaking focus).
+  - Hardened `ScreenAutoSwitchPolicy.runRequirement` (`allHardRule && !leavesFocusForLife`), guarded `SessionContinuity.observeConfirmed`/`infer` (plus `source != "thread"`), blocked personal-media apps and unanchored generic-title `.liveScreen` guesses in `WorkContext`, expanded `ScreenWatcher.isGeneric` (`search`, `library`, `recents`, `favorites`), and added `photos`/`photo booth`/`spotify` to `Tier0ScreenClassifier`.
+- **Verified**: 493/493 `FocusCore` tests pass (`ScreenClassificationTests`, `WorkContextTests`, `ScreenAutoSwitchTests`), clean build, deployed, and cleaned poisoned `working-context.json` threads.
 
 ## Persistent Working Context Graph & Screen-Tracking Root-Cause Fixes — 12/06
 

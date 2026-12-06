@@ -845,4 +845,33 @@ final class SocialFeedPolicyTests: XCTestCase {
                                                        text: "The Batch: deep learning and transformer architecture this week\nlarge language model newsletter")
         XCTAssertNotEqual(spam.category, "AI")
     }
+
+    func testDecember6PhotosAndPersonalMediaAppsAreAlwaysLeisure() {
+        let photosOCR = "Search\nResults for: november 2023\nLibrary\nCollections\nPinned\nFavorites\nScreenshots\nPeople & Pets\nAlbums\nComparison"
+        for (title, proposed) in [("Search", "SWE" as String?), ("", "SWE" as String?), ("", nil), ("Library", "SWE" as String?)] {
+            let decision = ScreenClassificationPolicy.evaluate(category: proposed, app: "Photos", title: title, text: photosOCR)
+            XCTAssertEqual(decision.category, "Leisure", "Photos|\(title) must resolve to Leisure")
+            XCTAssertFalse(decision.uncertain)
+        }
+        XCTAssertTrue(ScreenClassificationPolicy.isPersonalMediaApp(app: "Photos", bundle: "com.apple.Photos"))
+        XCTAssertTrue(ScreenClassificationPolicy.isPersonalMediaApp(app: "Spotify", bundle: "com.spotify.client"))
+        XCTAssertFalse(ScreenClassificationPolicy.cloudLabelFits(category: "SWE", app: "Photos", title: "Search", text: photosOCR))
+        XCTAssertTrue(ScreenClassificationPolicy.cloudLabelFits(category: "Leisure", app: "Photos", title: "Search", text: photosOCR))
+
+        let tier0Photos = Tier0ScreenClassifier.classify(app: "Photos", title: "", availableCategories: ["SWE", "Admin", "Leisure"])
+        XCTAssertEqual(tier0Photos?.category, "Leisure")
+        let tier0Spotify = Tier0ScreenClassifier.classify(app: "Spotify", title: "Marcel Dettmann - Dawning", availableCategories: ["SWE", "Admin", "Leisure"])
+        XCTAssertEqual(tier0Spotify?.category, "Leisure")
+
+        var continuity = SessionContinuity()
+        let now = Date()
+        continuity.observeConfirmed(category: "SWE", course: "CPSC 3231", app: "Code",
+                                    title: "example1.c — 08_PSet_Shell", text: "fork exec comparison albums", at: now)
+        continuity.observeConfirmed(category: "SWE", course: nil, app: "Photos",
+                                    title: "Search", text: "albums argentini bostown comparison", at: now.addingTimeInterval(15))
+        XCTAssertFalse(continuity.activeThread?.terms.contains("argentini") == true)
+        XCTAssertNil(continuity.infer(app: "Photos", title: "Search",
+                                      text: "Search\nResults for: spring 2025\nalbums comparison",
+                                      runningCategory: "SWE", at: now.addingTimeInterval(30)))
+    }
 }

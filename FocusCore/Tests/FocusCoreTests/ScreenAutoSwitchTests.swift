@@ -110,6 +110,14 @@ final class ScreenAutoSwitchTests: XCTestCase {
         )
         XCTAssertEqual(leaveFocus, .init(seconds: 180, minHits: 4))
 
+        // Even a deterministic life-category hard rule waits 180s before breaking focus (only Focus-project Admin is 45s)
+        let leaveFocusHardRule = ScreenAutoSwitchPolicy.runRequirement(
+            running: "SWE", candidate: "Leisure",
+            allProjectAdmin: false, allHardRule: true, allLearned: true, allHighConfidence: true,
+            screenEverySwitch: false, screenAutoAll: true, suggestMinutes: 2
+        )
+        XCTAssertEqual(leaveFocusHardRule, .init(seconds: 180, minHits: 4))
+
         // Focus-project Admin rule overrides even during focus: 45s / 3 hits
         let projectAdmin = ScreenAutoSwitchPolicy.runRequirement(
             running: "SWE", candidate: "Admin",

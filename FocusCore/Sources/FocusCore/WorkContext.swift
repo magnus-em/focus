@@ -303,6 +303,7 @@ public enum WorkContext {
             guard !allowed.isEmpty else { return [] }
             let combinedForGuard = signal.title + "\n" + signal.topic + "\n" + signal.summary
             guard !ScreenClassificationPolicy.showsNoTask(app: signal.app, title: signal.title),
+                  !ScreenClassificationPolicy.isPersonalMediaApp(app: signal.app),
                   !ScreenClassificationPolicy.isFocusProjectWork(title: signal.title, text: signal.text + "\n" + combinedForGuard),
                   !ScreenClassificationPolicy.isSocialFeed(title: signal.title),
                   !ScreenClassificationPolicy.isYouTubeHome(title: signal.title),
@@ -400,6 +401,13 @@ public enum WorkContext {
 
             let primaryAssignment = assignments.first
             let primaryArtifact = artifacts.first
+            // Unanchored raw 3B local guesses on empty/generic view titles ("Search", "Library")
+            // must not mint durable 10-day workstreams in Focus Memory.
+            if signal.source == .liveScreen, effectiveCourse == nil, primaryAssignment == nil, primaryArtifact == nil {
+                let normTitle = signal.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let genericViewTitles: Set<String> = ["", "search", "library", "home", "recents", "favorites", "untitled", signal.app.lowercased()]
+                if genericViewTitles.contains(normTitle) { return [] }
+            }
             let topicClean = Self.cleanTopicTitle(signal.topic.isEmpty ? signal.title : signal.topic)
             let threadTitle = Self.buildThreadTitle(course: effectiveCourse, assignment: primaryAssignment, artifact: primaryArtifact, topic: topicClean, category: cat)
             guard !threadTitle.isEmpty else { return [] }
@@ -574,6 +582,7 @@ public enum WorkContext {
 
             // Hard safety invariants always win.
             guard !ScreenClassificationPolicy.showsNoTask(app: app, title: title),
+                  !ScreenClassificationPolicy.isPersonalMediaApp(app: app),
                   !ScreenClassificationPolicy.isFocusProjectWork(title: title, text: text),
                   !ScreenClassificationPolicy.isSocialFeed(title: title),
                   !ScreenClassificationPolicy.isYouTubeHome(title: title),

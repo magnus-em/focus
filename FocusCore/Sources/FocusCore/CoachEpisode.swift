@@ -242,6 +242,7 @@ public enum CoachEpisode {
         let cloudStudy = understanding.confidence != .low
             && understanding.category.map(studyCats.contains) == true
             && !ScreenClassificationPolicy.isFocusProjectWork(title: row.title, text: understanding.topic + "\n" + understanding.summary)
+            && !ScreenClassificationPolicy.isPersonalMediaApp(app: row.app, bundle: row.bundle)
         guard !studyCats.contains(localCat), !cloudStudy else { return understanding }
         return understanding.with(askedByUser: understanding.askedByUser, onScreenPrompts: understanding.onScreenPrompts,
                                   course: .some(nil), activity: localCat == "Admin" ? "admin" : understanding.activity, concepts: [])

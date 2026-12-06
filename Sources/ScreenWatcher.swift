@@ -652,6 +652,7 @@ final class ScreenWatcher: ObservableObject {
         }
         let source: String? = labelSource.hasPrefix("your earlier answer") ? "you"
             : labelSource == "your Focus project rule" ? "rule"
+            : labelSource == "personal media app" ? "app-rule"
             : ["LeetCode practice site", "coding practice site", "journal app", "visible ML study rule"].contains(labelSource) ? "hard-rule"
             : labelSource.hasPrefix("working context") ? "context"
             : labelSource.hasPrefix("active work thread") ? "thread"
@@ -675,8 +676,8 @@ final class ScreenWatcher: ObservableObject {
                                    category: labelUncertain ? nil : category, at: now)
         let resolvedCourse = course?.course ?? continuityCourseHint
         let resolvedCourseBasis = course?.basis.rawValue ?? (continuityCourseHint != nil ? "window" : nil)
-        if let category, !labelUncertain, activelyEngaged {
-            sessionContinuity.observeConfirmed(category: category, course: resolvedCourse, title: title, text: text, at: now)
+        if let category, !labelUncertain, activelyEngaged, source != "thread" {
+            sessionContinuity.observeConfirmed(category: category, course: resolvedCourse, app: appName, title: title, text: text, at: now)
         }
         if activelyEngaged, privacy != .incognito {
             WorkContextStore.shared.ingestLocalSample(
@@ -1228,7 +1229,8 @@ final class ScreenWatcher: ObservableObject {
     nonisolated static func isGeneric(title: String, app: String) -> Bool {
         let t = title.trimmingCharacters(in: .whitespaces).lowercased()
         return t.isEmpty || t == app.lowercased() || app.lowercased().hasPrefix(t)
-            || ["new chat", "new conversation", "untitled", "untitled chat", "google gemini", "gemini", "chatgpt", "claude"].contains(t)
+            || ["new chat", "new conversation", "untitled", "untitled chat", "google gemini", "gemini", "chatgpt", "claude",
+                "search", "library", "recents", "favorites"].contains(t)
     }
 
     nonisolated static func memoryKey(bundle: String, title: String) -> String {
@@ -1344,7 +1346,7 @@ final class ScreenWatcher: ObservableObject {
                     app: anchor.app, title: anchor.title, category: to, course: anchor.course, at: now
                 )
                 sessionContinuity.observeConfirmed(
-                    category: to, course: anchor.course, title: anchor.title, text: anchor.summary, at: now
+                    category: to, course: anchor.course, app: anchor.app, title: anchor.title, text: anchor.summary, at: now
                 )
             }
         }
@@ -1354,7 +1356,7 @@ final class ScreenWatcher: ObservableObject {
 
     func observeManualFocusIntent(category: String, app: String, title: String, course: String?, summary: String, at now: Date = Date()) {
         guard !FocusCategories.isLife(category) else { return }
-        sessionContinuity.observeConfirmed(category: category, course: course, title: title, text: summary, at: now)
+        sessionContinuity.observeConfirmed(category: category, course: course, app: app, title: title, text: summary, at: now)
     }
 
     func relabelRecentSample(memoryKey: String, to category: String, since: Date) {
@@ -1711,6 +1713,7 @@ final class ScreenWatcher: ObservableObject {
         let now = Date()
         let onDevicePolicySource: ScreenClassificationPolicy.Source =
             (labelSource.hasPrefix("your earlier answer") || labelSource == "your Focus project rule"
+             || labelSource == "personal media app"
              || ["LeetCode practice site", "coding practice site", "journal app", "visible ML study rule"].contains(labelSource)
              || labelSource.hasPrefix("learned classifier"))
             ? .learned
@@ -1814,7 +1817,7 @@ final class ScreenWatcher: ObservableObject {
             }
         }
 
-        sessionContinuity.observeConfirmed(category: cat, course: resolvedCourse, title: title, text: judgment.what + " " + ocr, at: Date())
+        sessionContinuity.observeConfirmed(category: cat, course: resolvedCourse, app: app, title: title, text: judgment.what + " " + ocr, at: Date())
         var filled = false
         for i in samples.indices where samples[i].bundleID == bundle && samples[i].title == title
             && samples[i].date >= now.addingTimeInterval(-1) {
@@ -1888,6 +1891,11 @@ final class ScreenWatcher: ObservableObject {
             labelSource = "journal app"
             labelReason = "A journal app"
             return ("Journaling", fallbackSummary)
+        }
+        if candidates.contains("Leisure"), ScreenClassificationPolicy.isPersonalMediaApp(app: app, bundle: bundle) {
+            labelSource = "personal media app"
+            labelReason = "Personal media or entertainment app"
+            return ("Leisure", fallbackSummary)
         }
         if candidates.contains("AI"), !ScreenClassificationPolicy.isSocialFeed(title: title),
            ScreenClassificationPolicy.supportsMLStudy(title: title,

@@ -44,8 +44,15 @@ public struct SessionContinuity: Sendable {
     }
 
     /// Records a confident, non-uncertain study snapshot to anchor the active work thread.
-    public mutating func observeConfirmed(category: String, course: String?, title: String, text: String, at now: Date) {
+    public mutating func observeConfirmed(category: String, course: String?, app: String = "", title: String, text: String, at now: Date) {
         guard !FocusCategories.isLife(category) && category != "Break" && category != "Class" else { return }
+        guard !ScreenClassificationPolicy.isPersonalMediaApp(app: app),
+              !ScreenClassificationPolicy.showsNoTask(app: app, title: title),
+              !ScreenClassificationPolicy.isSocialFeed(title: title),
+              !ScreenClassificationPolicy.isYouTubeHome(title: title),
+              !ScreenClassificationPolicy.isShopping(title: title, text: text),
+              !ScreenClassificationPolicy.isMailThread(app: app, title: title),
+              !ScreenClassificationPolicy.isNewspaper(title: title) else { return }
         let extracted = Self.extractTerms(title: title, text: text)
         if var cur = current, cur.category == category, now.timeIntervalSince(cur.updatedAt) <= threadTTL {
             cur.updatedAt = now
@@ -65,6 +72,7 @@ public struct SessionContinuity: Sendable {
     public func infer(app: String, title: String, text: String, runningCategory: String?, at now: Date) -> Inheritance? {
         guard let cur = current, now.timeIntervalSince(cur.updatedAt) <= threadTTL else { return nil }
         guard !ScreenClassificationPolicy.showsNoTask(app: app, title: title),
+              !ScreenClassificationPolicy.isPersonalMediaApp(app: app),
               !ScreenClassificationPolicy.isSocialFeed(title: title),
               !ScreenClassificationPolicy.isYouTubeHome(title: title),
               !ScreenClassificationPolicy.isFocusProjectWork(title: title, text: text),

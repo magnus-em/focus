@@ -616,7 +616,7 @@ public enum Tier0ScreenClassifier {
 
     private static let distractionApps: Set<String> = [
         "messages", "whatsapp", "telegram", "signal", "discord", "facetime",
-        "tv", "music", "podcasts", "chess", "steam"
+        "photos", "photo booth", "spotify", "tv", "music", "podcasts", "chess", "steam"
     ]
 
     private static let distractionDomains: [String] = [

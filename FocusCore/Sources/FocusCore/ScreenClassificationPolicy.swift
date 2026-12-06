@@ -63,6 +63,12 @@ public enum ScreenClassificationPolicy {
             isYouTubeHome(title: i.title)
                 ? Decision(category: "Leisure", reason: "The YouTube home feed", uncertain: false) : nil
         },
+        // 12/6: Apple Photos ("Search" / empty fullscreen title) was hallucinated as SWE by the 3B model
+        // anchored on runningCategory="SWE", poisoning SessionContinuity and WorkContext for 10 min.
+        Rule(id: "personal-media-app", stage: .hardInvariant) { i in
+            isPersonalMediaApp(app: i.app)
+                ? Decision(category: "Leisure", reason: "Personal media or entertainment app", uncertain: false) : nil
+        },
         Rule(id: "visible-ml-study", stage: .hardInvariant) { i in
             // 12/4: the Yale Mail Spam folder was AI for 3 snapshots from ML newsletter subject lines.
             guard !isSocialFeed(title: i.title), !isMailThread(app: i.app, title: i.title) else { return nil }
@@ -432,6 +438,16 @@ public enum ScreenClassificationPolicy {
             || ["journal", "day one"].contains(normalized(app))
     }
 
+    public static func isPersonalMediaApp(app: String, bundle: String = "") -> Bool {
+        let b = bundle.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if ["com.apple.photos", "com.apple.photobooth", "com.apple.music", "com.apple.tv",
+            "com.apple.podcasts", "com.apple.chess", "com.spotify.client", "com.valvesoftware.steam"].contains(b) {
+            return true
+        }
+        return ["photos", "photo booth", "music", "apple music", "tv", "apple tv",
+                "podcasts", "spotify", "chess", "steam"].contains(normalized(app))
+    }
+
     public static func isSocialFeed(title: String) -> Bool {
         let title = normalized(String(title.prefix(240)))
         return ["• threads", "• instagram", "instagram photos", "tiktok", "facebook"].contains { title.contains($0) }
@@ -535,6 +551,7 @@ public enum ScreenClassificationPolicy {
 
     /// Grok fills only blank or unsure labels; it doesn't get to call a search page reading or journaling.
     public static func cloudLabelFits(category: String, app: String, title: String, text: String = "") -> Bool {
+        if isPersonalMediaApp(app: app), category != "Leisure" { return false }
         if ["Reading", "Journaling"].contains(category), isSearchResults(title: title) { return false }
         if category == "Reading", isVideo(title: title) { return false }
         if category == "Admin", showsProblemStatement(text) { return false }

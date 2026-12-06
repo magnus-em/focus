@@ -220,4 +220,59 @@ final class WorkContextTests: XCTestCase {
         graph.setState(id, state: .completed, at: baseTime.addingTimeInterval(3600))
         XCTAssertTrue(graph.rankedActiveThreads(at: baseTime.addingTimeInterval(3600)).isEmpty)
     }
+
+    func testPersonalMediaAppsAndGenericLiveScreenGuessesNeverPoisonWorkContext() {
+        var graph = WorkContext.Graph()
+        graph.ingestCommitment(action: "Finish CPSC 3231 PSet 8 comparison harness", category: "SWE", allowedCategories: categories, at: baseTime)
+
+        // Photos hallucinated as SWE must never be ingested into working-context.json
+        let photosAdded = graph.ingest(
+            WorkContext.Signal(
+                app: "Photos",
+                title: "Search",
+                text: "Search\nResults for: november 2023\nLibrary\nCollections\nAlbums\nComparison",
+                summary: "Search for November 2023 photos in the Photos app.",
+                topic: "Search for November 2023 photos in the Photos app.",
+                course: nil,
+                category: "SWE",
+                concepts: [],
+                activity: nil,
+                at: baseTime.addingTimeInterval(60),
+                source: .liveScreen
+            ),
+            allowedCategories: categories
+        )
+        XCTAssertTrue(photosAdded.isEmpty)
+
+        // Generic unanchored liveScreen view titles ("Search") must not mint durable threads either
+        let genericAdded = graph.ingest(
+            WorkContext.Signal(
+                app: "SomeUnknownViewer",
+                title: "Search",
+                text: "random search results november 2023",
+                summary: "Searching items",
+                topic: "Searching items",
+                course: nil,
+                category: "SWE",
+                concepts: [],
+                activity: nil,
+                at: baseTime.addingTimeInterval(90),
+                source: .liveScreen
+            ),
+            allowedCategories: categories
+        )
+        XCTAssertTrue(genericAdded.isEmpty)
+
+        // Photos must never match or be rescued into an active SWE workstream
+        let match = graph.match(
+            app: "Photos",
+            title: "Search",
+            text: "CPSC 3231 PSet 8 comparison harness albums",
+            proposedCategory: nil,
+            proposedUncertain: true,
+            allowedCategories: categories,
+            at: baseTime.addingTimeInterval(120)
+        )
+        XCTAssertNil(match)
+    }
 }

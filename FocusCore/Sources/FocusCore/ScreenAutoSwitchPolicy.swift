@@ -142,7 +142,7 @@ public enum ScreenAutoSwitchPolicy {
         let leavesFocusForLife = runningIsFocus && candidateIsLife
         let enteringFocus = !candidateIsLife && candidate != "Class" && !runningIsFocus
 
-        if allProjectAdmin || allHardRule {
+        if allProjectAdmin || (allHardRule && !leavesFocusForLife) {
             return RunRequirement(seconds: fastRunSeconds, minHits: 3)
         }
         if leavesFocusForLife {
