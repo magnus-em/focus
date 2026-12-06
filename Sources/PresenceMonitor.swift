@@ -1,4 +1,5 @@
 import AppKit
+import CoreAudio
 import CoreGraphics
 import FocusCore
 
@@ -59,6 +60,9 @@ final class PresenceMonitor: ObservableObject {
     var onAwayTick: ((Date, AwayReason, Date) -> Void)?
     /// Fired on return from any away stretch ≥ 1 min, before `minSpanSeconds` filters `onReturn`.
     var onAwayEnded: ((AwaySpan) -> Void)?
+    /// Returns true while the frontmost window is actively playing a video/lecture
+    /// so hands-free watching isn't cut off as `.idle` away at 10 minutes.
+    var isActivelyWatchingMedia: (() -> Bool)?
     private var returnListeners: [(AwaySpan) -> Void] = []
     private var awayListeners: [(String) -> Void] = []
 
@@ -135,6 +139,33 @@ final class PresenceMonitor: ObservableObject {
         CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
     }
 
+    static func isSystemAudioOutputRunning() -> Bool {
+        var deviceID = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var defaultAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let status = AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &defaultAddress, 0, nil, &size, &deviceID
+        )
+        guard status == noErr, deviceID != kAudioObjectUnknown else { return false }
+
+        var running: UInt32 = 0
+        var runningSize = UInt32(MemoryLayout<UInt32>.size)
+        var runningAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let runStatus = AudioObjectGetPropertyData(
+            deviceID, &runningAddress, 0, nil, &runningSize, &running
+        )
+        return runStatus == noErr && running != 0
+    }
+
     /// Away spans overlapping [from, to), clipped to it.
     func spans(from: Date, to: Date, minMinutes: Double = 0) -> [AwaySpan] {
         spans.compactMap { s in
@@ -172,7 +203,9 @@ final class PresenceMonitor: ObservableObject {
     private func check() {
         let idle = Self.idleSeconds
         if awayStart == nil {
-            if idle >= Self.idleAwaySeconds { markAway(.idle) }
+            if idle >= Self.idleAwaySeconds, !screenLocked, !displayAsleep, !(isActivelyWatchingMedia?() ?? false) {
+                markAway(.idle)
+            }
             return
         }
         // Back = fresh input on an unlocked, lit screen.

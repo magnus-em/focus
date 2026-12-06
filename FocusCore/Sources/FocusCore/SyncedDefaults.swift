@@ -23,6 +23,7 @@ public final class SyncedDefaults {
 
     /// Keys we want to sync. Anything not in this set stays device-local.
     public static let syncedKeys: Set<String> = [
+        "countUpTimer",
         "workMinutes",
         "shortBreakMinutes",
         "longBreakMinutes",

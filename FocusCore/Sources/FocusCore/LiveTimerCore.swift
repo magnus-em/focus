@@ -292,6 +292,17 @@ public struct LiveTimerCore: Codable, Equatable, Sendable {
         return touched(now)
     }
 
+    /// Converts an active fixed-length focus countdown to an open-ended count-up
+    /// block while keeping its start time and exact elapsed duration intact.
+    public mutating func convertRunningToOpenEnded(now: Date) -> [LiveEffect] {
+        guard var b = block, !b.isBreak, !FocusCategories.isOpenEnded(total: b.totalTime) else { return [] }
+        let elapsed = b.elapsed(at: now)
+        b.totalTime = FocusCategories.recoveryRunway(total: FocusCategories.openEndedSeconds, elapsed: elapsed)
+            ?? FocusCategories.openEndedSeconds
+        block = b
+        return touched(now)
+    }
+
     /// Hand [from, to) of the running block to `label` (nil = Break): the
     /// block is logged up to `from`, the stretch is filled, and the same
     /// category carries on from `to`.

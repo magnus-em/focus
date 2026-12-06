@@ -39,6 +39,7 @@ public final class FocusTimerEngine: ObservableObject {
     // MARK: - Settings hook
 
     public struct Settings {
+        public var countUpTimer: Bool
         public var workMinutes: Double
         public var breakMinutes: Double
         public var dailyGoalHours: Int
@@ -46,9 +47,10 @@ public final class FocusTimerEngine: ObservableObject {
         public var autoStartWork: Bool
         public var pauseGraceMinutes: Int
 
-        public init(workMinutes: Double = 25, breakMinutes: Double = 10,
+        public init(countUpTimer: Bool = false, workMinutes: Double = 25, breakMinutes: Double = 10,
                     dailyGoalHours: Int = 4, autoStartBreaks: Bool = true,
                     autoStartWork: Bool = false, pauseGraceMinutes: Int = 10) {
+            self.countUpTimer = countUpTimer
             self.workMinutes = workMinutes
             self.breakMinutes = breakMinutes
             self.dailyGoalHours = dailyGoalHours
@@ -56,6 +58,10 @@ public final class FocusTimerEngine: ObservableObject {
             self.autoStartWork = autoStartWork
             self.pauseGraceMinutes = pauseGraceMinutes
         }
+    }
+
+    private var defaultWorkSeconds: TimeInterval {
+        settings.countUpTimer ? FocusCategories.openEndedSeconds : settings.workMinutes * 60
     }
 
     public var settings: Settings { didSet { applySettingsIfIdle() } }
@@ -78,9 +84,10 @@ public final class FocusTimerEngine: ObservableObject {
     public init(container: ModelContainer, settings: Settings = .init()) {
         self.container = container
         self.settings = settings
-        self.idleTotal = settings.workMinutes * 60
-        self.totalTime = settings.workMinutes * 60
-        self.timeRemaining = settings.workMinutes * 60
+        let initialWork = settings.countUpTimer ? FocusCategories.openEndedSeconds : settings.workMinutes * 60
+        self.idleTotal = initialWork
+        self.totalTime = initialWork
+        self.timeRemaining = initialWork
         self.stateSync = TimerStateSync(container: container)
         self.localBroadcast = LocalTimerBroadcast(deviceID: stateSync.deviceID)
         self.core = LiveCheckpoint.load() ?? LiveTimerCore(deviceID: stateSync.deviceID)
@@ -183,7 +190,7 @@ public final class FocusTimerEngine: ObservableObject {
     /// `label` runs from then. Under a minute of focus is relabeled.
     public func switchTo(_ label: String, at requested: Date = Date()) {
         perform("switch \(label)") { core, now in
-            core.switchTo(label, at: requested, workSeconds: settings.workMinutes * 60, now: now)
+            core.switchTo(label, at: requested, workSeconds: defaultWorkSeconds, now: now)
         }
     }
 
@@ -217,14 +224,14 @@ public final class FocusTimerEngine: ObservableObject {
     /// block carries on from `to`.
     public func carveOut(from: Date, to: Date, as label: String?) {
         perform("carveOut") { core, now in
-            core.carveOut(from: from, to: to, as: label, workSeconds: settings.workMinutes * 60, now: now)
+            core.carveOut(from: from, to: to, as: label, workSeconds: defaultWorkSeconds, now: now)
         }
     }
 
     /// Rename the running block from its start, without splitting it.
     public func relabel(_ label: String) {
         perform("relabel \(label)") { core, now in
-            core.relabel(label, workSeconds: settings.workMinutes * 60, now: now)
+            core.relabel(label, workSeconds: defaultWorkSeconds, now: now)
         }
     }
 
@@ -233,7 +240,7 @@ public final class FocusTimerEngine: ObservableObject {
             switch command.action {
             case .switchTo:
                 guard !command.label.isEmpty else { return [] }
-                return core.switchTo(command.label, at: command.createdAt, workSeconds: settings.workMinutes * 60,
+                return core.switchTo(command.label, at: command.createdAt, workSeconds: defaultWorkSeconds,
                                      now: now, id: command.id)
             case .stop:
                 return core.stop(at: command.createdAt, now: now)
@@ -374,8 +381,13 @@ public final class FocusTimerEngine: ObservableObject {
     }
 
     private func applySettingsIfIdle() {
-        guard !isActive else { return }
-        idleTotal = settings.workMinutes * 60
+        if isActive {
+            if settings.countUpTimer, !isOnBreak, !FocusCategories.isOpenEnded(total: totalTime) {
+                perform("countUp") { core, now in core.convertRunningToOpenEnded(now: now) }
+            }
+            return
+        }
+        idleTotal = defaultWorkSeconds
         mirror(reschedule: false)
     }
 

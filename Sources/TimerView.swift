@@ -142,7 +142,7 @@ struct TimerView: View {
             autopilotAndPeepBar
             circleAmbientRow
             if !timer.isActive {
-                if !FocusCategories.isLife(timer.currentLabel) { presets }
+                if !settings.countUpTimer && !FocusCategories.isLife(timer.currentLabel) { presets }
             }
             if showsPrepCardMain {
                 PrepPopoverCard(store: prep, openPrepHub: onOpenPrep)
@@ -574,10 +574,16 @@ struct TimerView: View {
             let from = timer.currentLabel
             timer.relabelRunning(tag)
             if let start = timer.sessionStartTime {
-                ReadingCorrection.logRename(from: from, to: tag, windows: ScreenWatcher.shared.correct(from: from, to: tag, since: start), since: start)
+                let windows = ScreenWatcher.shared.correct(from: from, to: tag, since: start)
+                ReadingCorrection.logRename(from: from, to: tag, windows: windows, since: start)
+                ScreenCoach.shared?.recordManualNudge(from: from, to: tag, isRename: true, since: start, via: "popover")
             }
         } else if timer.isActive || FocusCategories.isLife(tag) {
-            if !(timer.isActive && !timer.isOnBreak && timer.currentLabel == tag) { timer.switchTo(tag) }
+            if !(timer.isActive && !timer.isOnBreak && timer.currentLabel == tag) {
+                let from = timer.isActive ? (timer.isOnBreak ? "Break" : timer.currentLabel) : nil
+                timer.switchTo(tag)
+                ScreenCoach.shared?.recordManualNudge(from: from, to: tag, isRename: false, since: Date(), via: "popover")
+            }
         } else {
             timer.currentLabel = tag
             timer.labelPickedByHand = true

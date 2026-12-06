@@ -103,8 +103,12 @@ final class QuickSwitch {
 
     func switchTo(_ label: String) {
         let previous = currentLabel
+        let from = timer.isActive ? (timer.isOnBreak ? "Break" : timer.currentLabel) : nil
         ensureDayOpen()
         timer.switchTo(label)
+        Task { @MainActor in
+            ScreenCoach.shared?.recordManualNudge(from: from, to: label, isRename: false, since: Date(), via: "quickswitch")
+        }
         toast.show(icon: "arrow.triangle.swap",
                    title: label,
                    detail: previous.isEmpty || previous == label ? "Focus started" : "from \(previous)")

@@ -198,6 +198,8 @@ final class ScreenWatcher: ObservableObject {
     private var unsavedSamples = 0
     private var lastSampleAt = Date.distantPast
     private var lastSampled = ""
+    private var lastVisualChangeAt = Date.distantPast
+    private var lastFrontMediaState: (app: String, title: String, url: String?, at: Date)?
     private var titleWatch: Timer?
     private var lastSeenTitle = ""
     private var otherScreensReadAt: [String: Date] = [:]
@@ -285,6 +287,10 @@ final class ScreenWatcher: ObservableObject {
         RecruitingStore.shared.start()
         InsightsStore.shared.start()
         InsightsWindowController.shared.registerHotKey()
+        PresenceMonitor.shared.isActivelyWatchingMedia = { [weak self] in
+            guard let self else { return false }
+            return MainActor.assumeIsolated { self.isActivelyWatchingMedia(idle: PresenceMonitor.idleSeconds) }
+        }
         guard tick == nil else { return }
         watchSetting = settings.$screenWatch.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] enabled in
             if !enabled { self?.resetEvidence(); ScreenJournalStore.shared.invalidate() }
@@ -455,17 +461,31 @@ final class ScreenWatcher: ObservableObject {
 
     // MARK: - Sampling
 
+    private func isActivelyWatchingMedia(idle: TimeInterval) -> Bool {
+        guard let front = lastFrontMediaState, Date().timeIntervalSince(front.at) < 120 else { return false }
+        let recentFrameChange = Date().timeIntervalSince(lastVisualChangeAt) < 90
+        return ScreenAutoSwitchPolicy.shouldDeferIdleAway(
+            idleSeconds: idle,
+            app: front.app,
+            title: front.title,
+            url: front.url,
+            systemAudioPlaying: PresenceMonitor.isSystemAudioOutputRunning(),
+            recentVisualFrameChanged: recentFrameChange
+        )
+    }
+
     private func sample() async {
         guard let settings, settings.screenWatch else { setStatus("Off"); taskContext.clear(); return }
         guard !busy else { return }
         guard !PresenceMonitor.shared.isAway else { setStatus("Paused while you're away"); taskContext.clear(); return }
         let idle = PresenceMonitor.idleSeconds
-        guard idle < PresenceMonitor.idleAwaySeconds else {
+        let watchingMedia = isActivelyWatchingMedia(idle: idle)
+        guard idle < PresenceMonitor.idleAwaySeconds || watchingMedia else {
             setStatus("Paused, no keyboard or mouse for 10 min"); taskContext.clear(); return
         }
         // Reading without touching anything still counts as being here (you
-        // only count as away at 10 min), just sampled once a minute.
-        if idle >= 300, Date().timeIntervalSince(lastSampleAt) < 60 { return }
+        // only count as away at 10 min), just sampled once a minute unless a video is playing.
+        if idle >= 300, !watchingMedia, Date().timeIntervalSince(lastSampleAt) < 60 { return }
         // During Chores etc. a lit screen says nothing, but hands on the
         // keyboard/mouse mean you're back, so watch (and suggest) again.
         if let c = runningCategory(), Self.offScreenCategories.contains(c), idle > 30 {
@@ -549,7 +569,9 @@ final class ScreenWatcher: ObservableObject {
                 Self.recognize(shot.image, skipTop: skip, includeSidebar: includeSidebar)
             }.value
         }
-        if reused == nil {
+        let visualFrameChanged = reused == nil
+        if visualFrameChanged {
+            lastVisualChangeAt = now
             lastRead = lastRead.filter { now.timeIntervalSince($0.value.at) < Self.readReuseSeconds }
             lastRead[shot.windowID] = Read(fingerprint: print, width: shot.image.width, height: shot.image.height,
                                            skipTop: skip, includeSidebar: includeSidebar, result: read, at: now)
@@ -560,6 +582,14 @@ final class ScreenWatcher: ObservableObject {
         if Self.chatApps.contains(bundle), Self.isGeneric(title: title, app: appName), let h = read.header,
            !Self.isGeneric(title: h, app: appName) {
             title = canonicalChatTitle(h, bundle: bundle)
+        }
+        // Fullscreen browser videos often expose an empty CGWindowName; recover the
+        // regular tab title when Chrome's extension confirms a fresh non-incognito focus report.
+        if Self.browsers.contains(bundle), title.isEmpty,
+           let report = focusReportAtCapture, !report.incognito, report.windowID >= 0,
+           capturedAt.timeIntervalSince(report.at) >= 0, capturedAt.timeIntervalSince(report.at) <= 45,
+           !report.title.isEmpty {
+            title = report.title
         }
         let imageID: UUID?
         if let id = reused?.imageID, ScreenEvidenceStore.shared.enabled, !ScreenEvidenceStore.shared.deleting {
@@ -573,10 +603,11 @@ final class ScreenWatcher: ObservableObject {
         var url: String?
         if Self.browsers.contains(bundle), let tab = browserTabAtCapture,
            now.timeIntervalSince(tab.at) < 300, !tab.title.isEmpty,
-           BrowserWindowPrivacy.sameTab(windowTitle: shot.title, tabTitle: tab.title)
-            || shot.title.hasPrefix(tab.title) || tab.title.hasPrefix(shot.title) {
+           BrowserWindowPrivacy.sameTab(windowTitle: title, tabTitle: tab.title)
+            || title.hasPrefix(tab.title) || tab.title.hasPrefix(title) {
             url = tab.url
         }
+        lastFrontMediaState = (app: appName, title: title, url: url, at: now)
         keepPageText(text, window: title.isEmpty ? appName : "\(appName): \(title)", at: now)
         var otherTexts: [(window: String, text: String)] = []
         for (otherApp, other, otherBundle) in capture.others where Self.userIgnored[otherBundle] == nil {
@@ -597,12 +628,25 @@ final class ScreenWatcher: ObservableObject {
             && Self.memory[Self.memoryKey(bundle: bundle, title: title)] == category
             && Self.usableMemoryKey(Self.memoryKey(bundle: bundle, title: title))
             && !labelUncertain
+        let currentIdle = PresenceMonitor.idleSeconds
+        let activelyEngaged = ScreenAutoSwitchPolicy.isActivelyEngaged(
+            idleSeconds: currentIdle,
+            idleAwaySeconds: isActivelyWatchingMedia(idle: currentIdle)
+                ? ScreenAutoSwitchPolicy.mediaAwayCapSeconds
+                : PresenceMonitor.idleAwaySeconds,
+            app: appName,
+            title: title,
+            url: url,
+            visualFrameChanged: visualFrameChanged,
+            systemAudioPlaying: PresenceMonitor.isSystemAudioOutputRunning(),
+            isOffScreenCategory: runningCategory().map(Self.offScreenCategories.contains) ?? false
+        )
         lastSnapshot = Snapshot(date: now, app: appName, bundle: bundle, title: url.map { "\(title) · \($0)" } ?? title,
                                 text: text, others: otherTexts,
                                 category: category, summary: summary, source: labelSource,
-                                active: PresenceMonitor.idleSeconds < 90, seconds: Date().timeIntervalSince(now),
+                                active: activelyEngaged, seconds: Date().timeIntervalSince(now),
                                 reason: labelReason, uncertain: labelUncertain)
-        if PresenceMonitor.idleSeconds < 90 {
+        if activelyEngaged {
             taskContext.record(app: appName, title: title, category: category, summary: summary, text: text,
                                confirmed: learned, uncertain: labelUncertain, at: now)
         }
@@ -616,25 +660,25 @@ final class ScreenWatcher: ObservableObject {
             : labelSource.hasPrefix("cloud") ? "cloud"
             : labelSource.contains("model") ? "model" : nil
         let browser = Self.browsers.contains(bundle)
-        let privateMarker = (shot.title + "\n" + read.fullText).range(of: #"(?i)\b(incognito|private browsing)\b"#, options: .regularExpression) != nil
+        let privateMarker = (title + "\n" + read.fullText).range(of: #"(?i)\b(incognito|private browsing)\b"#, options: .regularExpression) != nil
         let privacy: ScreenJournal.Privacy = browser ? (privateMarker ? .incognito : BrowserWindowPrivacy.decide(
-            report: focusReportAtCapture, capturedTitle: shot.title, windowChangedAt: windowChangedAtCapture,
+            report: focusReportAtCapture, capturedTitle: title, windowChangedAt: windowChangedAtCapture,
             capturedAt: capturedAt, nativeWindowMatches: Self.frontWindowID(pid: app.processIdentifier) == shot.windowID,
             isChrome: bundle == "com.google.Chrome")) : .notBrowser
         practiceObservations.send(.init(at: now, slug: PrepURL.practiceSlug(
-            url: url, privacy: privacy, active: idle < 90 && category != "Admin")))
+            url: url, privacy: privacy, active: activelyEngaged && category != "Admin")))
         ScreenJournalStore.shared.record(.init(at: now, end: now.addingTimeInterval(Self.interval),
             app: appName, bundle: bundle, windowID: "\(app.processIdentifier):\(shot.windowID)", title: title,
-            url: privacy == .incognito ? nil : url, category: category, trackedCategory: trackedAtCapture, active: idle < 90,
-            idleSeconds: idle, privacy: privacy, evidenceImageID: imageID, text: read.fullText), token: journalToken)
+            url: privacy == .incognito ? nil : url, category: category, trackedCategory: trackedAtCapture, active: activelyEngaged,
+            idleSeconds: currentIdle, privacy: privacy, evidenceImageID: imageID, text: read.fullText), token: journalToken)
         let course = courseReading(app: appName, bundle: bundle, title: title, url: privacy == .incognito ? nil : url,
                                    category: labelUncertain ? nil : category, at: now)
         let resolvedCourse = course?.course ?? continuityCourseHint
         let resolvedCourseBasis = course?.basis.rawValue ?? (continuityCourseHint != nil ? "window" : nil)
-        if let category, !labelUncertain, PresenceMonitor.idleSeconds < 90 {
+        if let category, !labelUncertain, activelyEngaged {
             sessionContinuity.observeConfirmed(category: category, course: resolvedCourse, title: title, text: text, at: now)
         }
-        if PresenceMonitor.idleSeconds < 90, privacy != .incognito {
+        if activelyEngaged, privacy != .incognito {
             WorkContextStore.shared.ingestLocalSample(
                 app: appName, title: title, url: privacy == .incognito ? nil : url,
                 text: text, summary: summary,
@@ -647,11 +691,11 @@ final class ScreenWatcher: ObservableObject {
             codingProblemWindows[Self.memoryKey(bundle: bundle, title: title)] = now
         }
         record(ScreenSample(date: now, app: appName, bundleID: bundle, title: title,
-                            summary: summary, category: category, active: PresenceMonitor.idleSeconds < 90,
+                            summary: summary, category: category, active: activelyEngaged,
                             learned: learned, source: source, reason: labelReason, uncertain: labelUncertain,
                             course: resolvedCourse, courseBasis: resolvedCourseBasis))
         if (category == nil || labelUncertain),
-           Coach.client != nil, idle < 90,
+           Coach.client != nil, activelyEngaged,
            (privacy == .notBrowser || privacy == .regular),
            !ScreenClassificationPolicy.showsNoTask(app: appName, title: title),
            !CoachEpisode.containsSecret(text),
@@ -667,8 +711,10 @@ final class ScreenWatcher: ObservableObject {
     }
 
     private func canRecordSample(generation: Int, bundle: String) -> Bool {
-        generation == sampleGeneration && settings?.screenWatch == true && !PresenceMonitor.shared.isAway
-            && PresenceMonitor.idleSeconds < PresenceMonitor.idleAwaySeconds && !Self.privateApps.contains(bundle) && Self.userIgnored[bundle] == nil
+        let idle = PresenceMonitor.idleSeconds
+        return generation == sampleGeneration && settings?.screenWatch == true && !PresenceMonitor.shared.isAway
+            && (idle < PresenceMonitor.idleAwaySeconds || isActivelyWatchingMedia(idle: idle))
+            && !Self.privateApps.contains(bundle) && Self.userIgnored[bundle] == nil
     }
 
     private func record(_ s: ScreenSample) {
@@ -1288,10 +1334,37 @@ final class ScreenWatcher: ObservableObject {
     /// so the next readings don't switch it straight back.
     @discardableResult
     func correct(from: String, to: String, since: Date) -> Set<String> {
-        let keys = Set(samples.filter { $0.date >= since && $0.category == from && $0.bundleID != Self.ownBundle }.map(\.memoryKey))
+        let matching = samples.filter { $0.date >= since && $0.category == from && $0.bundleID != Self.ownBundle && !Self.privateApps.contains($0.bundleID) }
+        let keys = Set(matching.filter { !Self.isGeneric(title: $0.title, app: $0.app) }.map(\.memoryKey))
         Self.learn(keys, as: to)
+        let now = Date()
+        if !FocusCategories.isLife(to) {
+            if let anchor = matching.last(where: { !Self.isGeneric(title: $0.title, app: $0.app) }) {
+                WorkContextStore.shared.ingestUserCorrection(
+                    app: anchor.app, title: anchor.title, category: to, course: anchor.course, at: now
+                )
+                sessionContinuity.observeConfirmed(
+                    category: to, course: anchor.course, title: anchor.title, text: anchor.summary, at: now
+                )
+            }
+        }
         SyncLog.event("notThis", ["from": from, "to": to, "windows": keys.count])
         return keys
+    }
+
+    func observeManualFocusIntent(category: String, app: String, title: String, course: String?, summary: String, at now: Date = Date()) {
+        guard !FocusCategories.isLife(category) else { return }
+        sessionContinuity.observeConfirmed(category: category, course: course, title: title, text: summary, at: now)
+    }
+
+    func relabelRecentSample(memoryKey: String, to category: String, since: Date) {
+        for i in samples.indices where samples[i].date >= since && samples[i].memoryKey == memoryKey {
+            samples[i].category = category
+            samples[i].uncertain = false
+            samples[i].learned = true
+            samples[i].source = "you"
+            samples[i].reason = "your manual switch"
+        }
     }
 
     // MARK: Courses
@@ -2189,25 +2262,77 @@ final class ScreenCoach {
     /// The last switch made without asking: a switch straight back to what it
     /// left is two windows of one task disagreeing, not a change of task.
     private var lastAuto: (from: String, to: String, at: Date)?
+    /// The last explicit manual category pick/rename, so autopilot never fights the
+    /// user's anchor window and smoothly resumes once they move to different windows.
+    private var manualNudge: ScreenAutoSwitchPolicy.ManualNudgeState?
     private static let flipBackQuiet: TimeInterval = 15 * 60
-    /// Switching without asking, leaving focus for a life category waits this
-    /// long (the switch is backdated, so the log loses nothing); shorter side
-    /// trips stay in the focus block and are counted as distractions.
-    /// Lowered from 8 min to 3 min (11/24): 8 min left the popover showing a
-    /// manual "Switch" button for 5–10 min on real switches out of focus.
-    private static let autoLeaveFocusSeconds: TimeInterval = 3 * 60
+    private static let autoLeaveFocusSeconds: TimeInterval = ScreenAutoSwitchPolicy.autoLeaveFocusSeconds
 
-    /// Trailing stretch where ≥ 80% of active samples say the same category.
-    /// Two misses in a row, a 90s hole (sleep, away, paused) or the moment you
-    /// picked the current category ends it: what was on screen before your
-    /// own choice isn't evidence against it.
+    /// Coordinates an explicit manual pick/rename (popover, sidebar, QuickSwitch)
+    /// with autopilot, window memory, and the persistent Working Context Graph.
+    @MainActor
+    func recordManualNudge(from: String?, to: String, isRename: Bool, since: Date, via: String) {
+        let now = Date()
+        snoozed[to] = nil
+        stopAsking = stopAsking.filter { !$0.hasSuffix("|\(to)") }
+
+        let recentWindowFloor = now.addingTimeInterval(-60)
+        let recentNonFocus = watcher.samples.filter {
+            $0.date >= recentWindowFloor && $0.bundleID != ScreenWatcher.ownBundle
+                && !ScreenWatcher.privateApps.contains($0.bundleID) && $0.summary != "Private"
+        }
+        var anchorKeys = Set(recentNonFocus.filter { !ScreenWatcher.isGeneric(title: $0.title, app: $0.app) }.map(\.memoryKey))
+        if let reading = FocusStreakStore.shared.reading, !reading.bundle.isEmpty,
+           reading.bundle != ScreenWatcher.ownBundle, reading.category != WindowTimeline.privateCategory,
+           !ScreenWatcher.isGeneric(title: reading.title, app: reading.app) {
+            anchorKeys.insert(ScreenWatcher.memoryKey(bundle: reading.bundle, title: reading.title))
+        }
+        manualNudge = ScreenAutoSwitchPolicy.ManualNudgeState(category: to, at: now, anchorKeys: anchorKeys)
+
+        if !isRename, !FocusCategories.isLife(to) {
+            if let recent = recentNonFocus.last {
+                let generic = ScreenWatcher.isGeneric(title: recent.title, app: recent.app)
+                if ScreenAutoSwitchPolicy.shouldTeachManualSwitch(
+                    pickedCategory: to,
+                    lastApp: recent.app,
+                    lastTitle: recent.title,
+                    lastCategory: recent.category,
+                    lastUncertain: recent.uncertain,
+                    lastSource: recent.source,
+                    isGenericTitle: generic
+                ) {
+                    ScreenWatcher.learn([recent.memoryKey], as: to)
+                    watcher.relabelRecentSample(memoryKey: recent.memoryKey, to: to, since: recentWindowFloor)
+                    WorkContextStore.shared.ingestUserCorrection(
+                        app: recent.app, title: recent.title, category: to, course: recent.course, at: now
+                    )
+                    FocusStreakStore.shared.corrected(category: to, course: recent.course)
+                    watcher.observeManualFocusIntent(
+                        category: to, app: recent.app, title: recent.title,
+                        course: recent.course, summary: recent.summary, at: now
+                    )
+                } else {
+                    watcher.observeManualFocusIntent(
+                        category: to, app: "", title: to, course: nil, summary: "Manually switched to \(to)", at: now
+                    )
+                }
+            }
+        }
+        SyncLog.event("manualNudge", ["from": from ?? "idle", "to": to, "rename": isRename, "anchors": anchorKeys.count, "via": via])
+    }
+
+    /// Trailing stretch where ≥ 80% of labeled active samples say the same category.
+    /// Isolated uncertain/blank frames (e.g. brief new-tab or fullscreen glitches) are
+    /// skipped up to `maxConsecutiveUncertainSkips` without resetting a real run;
+    /// two confident different-category samples in a row or a 90s hole end it.
     private func trailingRun(notBefore floor: Date?, running: String?) -> Run? {
         let samples = watcher.samples.filter { ($0.bundleID != ScreenWatcher.ownBundle || $0.source == "in-app") && $0.summary != "Private" }
         guard let last = samples.last, last.active, !last.uncertain, let c = last.category else { return nil }
-        var start = last.date, hits = 0, total = 0, missStreak = 0
+        var start = last.date, hits = 0, total = 0, missStreak = 0, uncertainSkips = 0
         var keyCounts: [String: Int] = [:]
         var allLearned = true
         var allHardRule = true
+        var allHighConfidence = true
         var allProjectAdmin = c == "Admin"
         var allChat = true
         var allProblem = true
@@ -2219,13 +2344,22 @@ final class ScreenCoach {
             if let floor, s.date < floor { break }
             newer = s.date
             guard s.active else { continue }
+            if s.category == nil || s.uncertain {
+                uncertainSkips += 1
+                if uncertainSkips > ScreenAutoSwitchPolicy.maxConsecutiveUncertainSkips { break }
+                continue
+            }
+            uncertainSkips = 0
             total += 1
-            if s.category == c && !s.uncertain {
+            if s.category == c {
                 hits += 1; missStreak = 0; start = s.date
                 if !ScreenWatcher.isGeneric(title: s.title, app: s.app) && s.source != "in-app" { keyCounts[s.memoryKey, default: 0] += 1 }
                 let isHardRule = s.source == "hard-rule"
+                let isHighConf = s.learned || s.source == "in-app" || isHardRule
+                    || s.source == "rule" || s.source == "context" || s.source == "cloud" || s.source == "you"
                 allHardRule = allHardRule && isHardRule
                 allLearned = allLearned && (s.learned || s.source == "in-app" || isHardRule)
+                allHighConfidence = allHighConfidence && isHighConf
                 allProjectAdmin = allProjectAdmin && s.source == "rule"
                 allChat = allChat && ScreenWatcher.chatApps.contains(s.bundleID)
                 allProblem = allProblem && watcher.codingProblemWindows[s.memoryKey].map { s.date.timeIntervalSince($0) < 30 * 60 } == true
@@ -2234,18 +2368,19 @@ final class ScreenCoach {
                 if missStreak >= 2 { total -= 2; break }
             }
         }
-        // A learned life label during focus is a side trip until it lasts
-        // (10/15: three Admin cards for glances at agent chats mid-Math, all
-        // kept). The explicit Focus-project → Admin rule (`allProjectAdmin`)
-        // and deterministic hard rules (`allHardRule`) always switch in 45s.
-        let leavesFocus = running.map { $0 != "Break" && !FocusCategories.isLife($0) } ?? false
-        let followsYourRule = allProjectAdmin || allHardRule || (allLearned && !(leavesFocus && FocusCategories.isLife(c)))
-        let endsBreak = Self.endsBreak(running: running, category: c)
-        let needed = settings.screenEverySwitch ? 25 : followsYourRule || endsBreak ? Self.learnedRunSeconds
-            : settings.screenAutoAll && leavesFocus && FocusCategories.isLife(c) ? Self.autoLeaveFocusSeconds
-            : Double(settings.screenSuggestMinutes) * 60
-        guard hits >= (settings.screenEverySwitch ? 2 : followsYourRule || endsBreak ? 3 : 4), Double(hits) / Double(max(total, 1)) >= 0.8,
-              last.date.timeIntervalSince(start) >= needed else { return nil }
+        let req = ScreenAutoSwitchPolicy.runRequirement(
+            running: running,
+            candidate: c,
+            allProjectAdmin: allProjectAdmin,
+            allHardRule: allHardRule,
+            allLearned: allLearned,
+            allHighConfidence: allHighConfidence,
+            screenEverySwitch: settings.screenEverySwitch,
+            screenAutoAll: settings.screenAutoAll,
+            suggestMinutes: settings.screenSuggestMinutes
+        )
+        guard hits >= req.minHits, Double(hits) / Double(max(total, 1)) >= 0.8,
+              last.date.timeIntervalSince(start) >= req.seconds else { return nil }
         // Your answer teaches the windows the run was made of, not one stray
         // snapshot of another window the model happened to call the same
         // (10/13: accepting Math taught this Claude chat "Math").
@@ -2268,17 +2403,31 @@ final class ScreenCoach {
         guard let c = last.category else { return "Last snapshot had no label" }
         if c == running { return "Screen agrees with \(c)" }
         var start = last.date
+        var skips = 0
         for s in recent.reversed() where s.active {
+            if s.category == nil || s.uncertain {
+                skips += 1
+                if skips > ScreenAutoSwitchPolicy.maxConsecutiveUncertainSkips { break }
+                continue
+            }
+            skips = 0
             if s.category == c { start = s.date } else { break }
         }
         let have = Int(last.date.timeIntervalSince(start))
-        let sideTrip = running.map { $0 != "Break" && !FocusCategories.isLife($0) } ?? false && FocusCategories.isLife(c)
-        let fastRule = last.source == "rule" || last.source == "hard-rule" || (last.learned && !sideTrip)
-        let need = settings.screenEverySwitch ? 25
-            : fastRule ? Int(Self.learnedRunSeconds)
-            : settings.screenAutoAll && sideTrip ? Int(Self.autoLeaveFocusSeconds)
-            : settings.screenSuggestMinutes * 60
-        return "Screen says \(c) for \(have)s; a switch needs \(need)s of mostly \(c)"
+        let isHighConf = last.learned || last.source == "in-app" || last.source == "hard-rule"
+            || last.source == "rule" || last.source == "context" || last.source == "cloud" || last.source == "you"
+        let req = ScreenAutoSwitchPolicy.runRequirement(
+            running: running,
+            candidate: c,
+            allProjectAdmin: c == "Admin" && last.source == "rule",
+            allHardRule: last.source == "hard-rule",
+            allLearned: last.learned || last.source == "in-app" || last.source == "hard-rule",
+            allHighConfidence: isHighConf,
+            screenEverySwitch: settings.screenEverySwitch,
+            screenAutoAll: settings.screenAutoAll,
+            suggestMinutes: settings.screenSuggestMinutes
+        )
+        return "Screen says \(c) for \(have)s; a switch needs \(Int(req.seconds))s of mostly \(c)"
     }
 
     private func consider() {
@@ -2337,6 +2486,16 @@ final class ScreenCoach {
         if run.projectAdmin {
             say("Switched to Admin: your Focus project rule")
             return autoSwitch(from: running, to: run)
+        }
+        if case .hold(let reason) = ScreenAutoSwitchPolicy.manualNudgeDecision(
+            nudge: manualNudge,
+            running: running,
+            candidate: run.category,
+            runKeys: run.keys,
+            isProjectAdmin: run.projectAdmin,
+            now: Date()
+        ) {
+            return say(reason)
         }
         // Browsing in bed with Sleep running isn't a switch (10/14: four
         // Reading/Admin cards after midnight, none taken). Work still asks.
@@ -2461,6 +2620,7 @@ final class ScreenCoach {
             panel.dismiss()
         }
         timer.switchTo(run.category, at: run.start)
+        manualNudge = nil
         lastAuto = from.map { ($0, run.category, run.start) }
         let why = from == "Break" && Self.endsBreak(running: from, category: run.category) ? "back from your break"
             : run.projectAdmin ? "your Focus project rule"

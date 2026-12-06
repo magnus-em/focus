@@ -125,6 +125,7 @@ struct SettingsView: View {
         .onChange(of: visibleTabs) { _, tabs in
             if !tabs.contains(selectedTab) { selectedTab = .general }
         }
+        .onChange(of: settings.countUpTimer)      { _, _ in timer.applySettings() }
         .onChange(of: settings.workMinutes)       { _, _ in timer.applySettings() }
         .onChange(of: settings.shortBreakMinutes) { _, _ in timer.applySettings() }
         .sheet(isPresented: $showCourseRoster) {
@@ -236,7 +237,22 @@ struct SettingsView: View {
         }
 
         SettingsCard("Focus") {
-            IntervalRow(label: "Focus block length", value: $settings.workMinutes, range: 5...90, step: 5, unit: "min")
+            HStack {
+                Text("Timer")
+                    .font(.system(size: 12, weight: .medium))
+                Spacer()
+                Picker("", selection: $settings.countUpTimer) {
+                    Text("Count up").tag(true)
+                    Text("Countdown").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+            }
+            if !settings.countUpTimer {
+                IntervalRow(label: "Focus block length", value: $settings.workMinutes, range: 5...90, step: 5, unit: "min")
+            }
             IntRow(label: "Daily goal", value: $settings.dailyGoal, range: 0...12, suffix: "h", zeroLabel: "Off")
         }
 

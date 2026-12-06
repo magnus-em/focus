@@ -103,11 +103,13 @@ class TimerManager: ObservableObject {
         }
     }
 
-    private var workDuration: TimeInterval { (settings?.workMinutes ?? 25) * 60 }
+    private var workDuration: TimeInterval {
+        (settings?.countUpTimer ?? true) ? FocusCategories.openEndedSeconds : (settings?.workMinutes ?? 25) * 60
+    }
 
     init() {
-        self.totalTime = 25 * 60
-        self.remaining = 25 * 60
+        self.totalTime = FocusCategories.openEndedSeconds
+        self.remaining = FocusCategories.openEndedSeconds
         requestNotificationPermission()
     }
 
@@ -118,7 +120,13 @@ class TimerManager: ObservableObject {
     }
 
     func applySettings() {
-        guard !isActive else { return }
+        if isActive {
+            let noCoop = Thread.isMainThread ? MainActor.assumeIsolated { SocialStore.shared.activeCoop == nil } : true
+            if settings?.countUpTimer ?? true, !isOnBreak, !FocusCategories.isOpenEnded(total: totalTime), noCoop {
+                perform("countUp") { core, now in core.convertRunningToOpenEnded(now: now) }
+            }
+            return
+        }
         setIdleTime()
     }
 
@@ -211,7 +219,10 @@ class TimerManager: ObservableObject {
         cancelPauseGrace()
         perform("start") { core, now in
             if core.block != nil { return core.resume(now: now) }
-            return core.begin(isBreak: false, label: currentLabel, kinds: [], plannedSeconds: totalTime, at: now, now: now)
+            let planned = (settings?.countUpTimer ?? true) || FocusCategories.isLife(currentLabel)
+                ? FocusCategories.openEndedSeconds
+                : totalTime
+            return core.begin(isBreak: false, label: currentLabel, kinds: [], plannedSeconds: planned, at: now, now: now)
         }
         if startingFreshClass, let start = sessionStartTime {
             onManualClassStart?(start)

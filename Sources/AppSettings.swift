@@ -4,6 +4,9 @@ import FocusCore
 class AppSettings: ObservableObject {
     // MARK: - Synced settings (UserDefaults + iCloud KVS)
 
+    @Published var countUpTimer: Bool {
+        didSet { sd.set(countUpTimer, forKey: "countUpTimer") }
+    }
     @Published var workMinutes: Double {
         didSet { sd.set(workMinutes, forKey: "workMinutes") }
     }
@@ -258,6 +261,7 @@ class AppSettings: ObservableObject {
         }
 
         d.register(defaults: [
+            "countUpTimer": true,
             "workMinutes": 25.0,
             "shortBreakMinutes": 10.0,
             "longBreakMinutes": 15.0,
@@ -312,6 +316,7 @@ class AppSettings: ObservableObject {
             "autoSleepOvernight": true,
             "autoStopAwayFocus": true,
         ])
+        countUpTimer = d.bool(forKey: "countUpTimer")
         workMinutes = d.double(forKey: "workMinutes")
         shortBreakMinutes = d.double(forKey: "shortBreakMinutes")
         longBreakMinutes = d.double(forKey: "longBreakMinutes")
@@ -459,6 +464,7 @@ class AppSettings: ObservableObject {
         sd.isReloading = true
         defer { sd.isReloading = false }
         let d = UserDefaults.standard
+        countUpTimer = d.bool(forKey: "countUpTimer")
         workMinutes = d.double(forKey: "workMinutes")
         shortBreakMinutes = d.double(forKey: "shortBreakMinutes")
         longBreakMinutes = d.double(forKey: "longBreakMinutes")

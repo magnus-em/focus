@@ -1723,12 +1723,16 @@ private struct SidebarTimerCard: View {
             let from = timer.currentLabel
             timer.relabelRunning(tag)
             if let start = timer.sessionStartTime {
-                ReadingCorrection.logRename(from: from, to: tag,
-                                            windows: ScreenWatcher.shared.correct(from: from, to: tag, since: start),
-                                            since: start)
+                let windows = ScreenWatcher.shared.correct(from: from, to: tag, since: start)
+                ReadingCorrection.logRename(from: from, to: tag, windows: windows, since: start)
+                ScreenCoach.shared?.recordManualNudge(from: from, to: tag, isRename: true, since: start, via: "sidebar")
             }
         } else if timer.isActive || FocusCategories.isLife(tag) {
-            if !(timer.isActive && !timer.isOnBreak && timer.currentLabel == tag) { timer.switchTo(tag) }
+            if !(timer.isActive && !timer.isOnBreak && timer.currentLabel == tag) {
+                let from = timer.isActive ? (timer.isOnBreak ? "Break" : timer.currentLabel) : nil
+                timer.switchTo(tag)
+                ScreenCoach.shared?.recordManualNudge(from: from, to: tag, isRename: false, since: Date(), via: "sidebar")
+            }
         } else {
             timer.currentLabel = tag
             timer.labelPickedByHand = true
