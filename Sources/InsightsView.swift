@@ -808,7 +808,7 @@ private struct GoalsEditor: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Your goals").font(.system(size: 20, weight: .semibold))
-                    Text("Top first. Mark the ones you put off: Focus measures and nudges those first.")
+                    Text("Top first. Mark the ones you put off: Focus measures those first.")
                         .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
                 }
                 Spacer()
@@ -862,7 +862,7 @@ private struct GoalEditorCard: View {
                     .buttonStyle(.plainHit).help("Remove goal").accessibilityLabel("Remove goal")
             }
             TextField("Why, or what done looks like", text: $goal.why).textFieldStyle(.roundedBorder)
-            Toggle("I put this off (measure it first and nudge me)", isOn: $goal.avoided)
+            Toggle("I put this off (measure it first)", isOn: $goal.avoided)
             chips("Time in", options: categories, selected: $goal.categories)
             chips("Courses", options: courses, selected: $goal.courses)
             HStack(spacing: 24) {

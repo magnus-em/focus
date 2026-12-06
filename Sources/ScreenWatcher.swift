@@ -2002,7 +2002,7 @@ final class ScreenCoach {
         }
         watcher.start(settings: settings)
         ClassCalendar.shared.start()
-        startGoalNudges()
+        startClassExpiryChecks()
         let reset: @Sendable (Notification) -> Void = { [weak self] _ in
             Task { @MainActor in
                 self?.watcher.resetEvidence()
@@ -2319,103 +2319,16 @@ final class ScreenCoach {
         }
     }
 
-    // MARK: - Goals you put off
+    // MARK: - Calendar class expiry
 
-    /// The user (11/9): good at hard technical work, failing to point effort
-    /// at what they don't want to do (homework, recruiting). When a focus
-    /// block of something else ends (switch, stop, break) and a goal marked
-    /// "put off" is under its daily minimum, one card offers to start it; by
-    /// 3 PM with nothing at all on it, once even mid-work. Once per goal per
-    /// day; answers go to `Focus/insights/nudges.jsonl` for the weekly report.
-    private var lastBlock: (active: Bool, label: String) = (false, "")
-    private var nudgeTimer: Timer?
-    private static let nudgedKey = "goalNudged"
+    private var classExpiryTimer: Timer?
 
-    func startGoalNudges() {
-        guard nudgeTimer == nil else { return }
-        nudgeTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.goalNudgeTick() }
-        }
-    }
-
-    private func minutesToday(_ g: Goals.Goal) -> Double {
-        let start = Calendar.current.startOfDay(for: Date())
-        var m = sessions.reduce(0.0) { acc, s in
-            guard s.type == .work, let l = s.label, g.categories.contains(l) else { return acc }
-            let end = s.startTime.addingTimeInterval(s.durationMinutes * 60)
-            return acc + max(0, end.timeIntervalSince(max(s.startTime, start))) / 60
-        }
-        if let r = runningBlock, g.categories.contains(r.label) { m += Date().timeIntervalSince(max(r.start, start)) / 60 }
-        return m
-    }
-
-    private func goalNudgeTick() {
-        checkClassExpiry(isAway: PresenceMonitor.shared.isAway || PresenceMonitor.idleSeconds >= 300)
-        let now = Date()
-        let active = timer.isActive
-        let label = timer.isOnBreak ? "Break" : timer.currentLabel
-        let previous = lastBlock
-        lastBlock = (active, label)
-        let transition = previous.active && (previous.active != active || previous.label != label)
-            && previous.label != "Break" && !FocusCategories.isLife(previous.label)
-        let hour = Calendar.current.component(.hour, from: now)
-        guard hour >= 11, hour < 22, days.isDayStarted, !days.isDayEnded, !PresenceMonitor.shared.isAway,
-              PresenceMonitor.idleSeconds < 120, !panel.isBusy, !(AwayCoach.shared?.isBusy ?? false),
-              label != "Class", ClassCalendar.shared.currentClass() == nil,
-              transition || hour >= 15 else { return }
-        var nudged = UserDefaults.standard.dictionary(forKey: Self.nudgedKey) as? [String: String] ?? [:]
-        let today = CoachDay.dayKey(now)
-        for g in GoalsStore.shared.avoided {
-            guard let minimum = g.dailyMinutes, minimum > 0, let first = g.categories.first,
-                  nudged[g.id.uuidString] != today else { continue }
-            if active, g.categories.contains(label) { continue }
-            let done = minutesToday(g)
-            guard done < minimum, transition || done == 0 else { continue }
-            nudged[g.id.uuidString] = today
-            UserDefaults.standard.set(nudged, forKey: Self.nudgedKey)
-            showGoalNudge(g, first: first, done: done, minimum: minimum, running: active ? label : nil)
-            return
-        }
-    }
-
-    private func showGoalNudge(_ g: Goals.Goal, first: String, done: Double, minimum: Double, running: String?,
-                               subtitle: String? = nil) {
-        let rank = (GoalsStore.shared.active.firstIndex { $0.id == g.id } ?? 0) + 1
-        let m = AwayPromptModel(
-            icon: "flag",
-            title: done < 1 ? "\(g.title): nothing yet today" : "\(g.title): \(Int(done)) of \(Int(minimum)) min today",
-            subtitle: subtitle ?? "Your #\(rank) goal, one you put off. Start \(Int((minimum - done).rounded())) min now?",
-            question: g.why,
-            keep: "Not now",
-            options: g.categories.prefix(2).map { Optional($0) }, tags: settings.tags
-        )
-        func log(_ answer: String) {
-            let line: [String: Any] = ["at": ISO8601DateFormatter().string(from: Date()), "goal": g.title, "answer": answer,
-                                       "running": running ?? "", "doneMinutes": Int(done)]
-            let url = InsightsStore.directory.appendingPathComponent("nudges.jsonl")
-            try? FileManager.default.createDirectory(at: InsightsStore.directory, withIntermediateDirectories: true)
-            guard let data = try? JSONSerialization.data(withJSONObject: line, options: [.sortedKeys]) else { return }
-            if let h = try? FileHandle(forWritingTo: url) {
-                _ = try? h.seekToEnd(); try? h.write(contentsOf: data + Data("\n".utf8)); try? h.close()
-            } else { try? (data + Data("\n".utf8)).write(to: url) }
-        }
-        log("shown")
-        m.onPick = { [weak self] picked in
-            guard let self else { return }
-            let cat = picked ?? first
-            log("started \(cat)")
-            self.timer.switchTo(cat)
-            self.panel.dismiss()
-        }
-        m.onKeep = { [weak self] in
-            log("not now")
-            self?.panel.dismiss()
-        }
-        panel.show(m)
-        let close = m.onClose
-        m.onClose = {
-            log("closed")
-            close?()
+    private func startClassExpiryChecks() {
+        guard classExpiryTimer == nil else { return }
+        classExpiryTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.checkClassExpiry(isAway: PresenceMonitor.shared.isAway || PresenceMonitor.idleSeconds >= 300)
+            }
         }
     }
 

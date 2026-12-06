@@ -1,5 +1,9 @@
 # Focus implementation work log
 
+## Removed Put-Off Goal Corner Nudges — 2026-12-06
+
+- Removed `ScreenCoach.startGoalNudges`, `goalNudgeTick`, `minutesToday`, and `showGoalNudge` from `Sources/ScreenWatcher.swift` (keeping the 30s `checkClassExpiry` timer as `startClassExpiryChecks()`), updated Goals toggle copy in `Sources/InsightsView.swift`, and deployed locally.
+
 ## Circle Peer Visibility Overhaul & Sandbox Updater Fix (v2.2.0) — 2026-12-06
 
 - Gated `AppUpdater` (`isUpdaterAllowed = isReleaseInstall && FOCUS_SANDBOX != "1"`) across `AppUpdater.swift`, `DashboardView.swift`, and `SettingsView.swift` so dev builds and `./scripts/test-fresh-user.sh` sandboxes never show update prompts or relaunch outside the sandbox.
