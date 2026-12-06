@@ -67,10 +67,11 @@ struct CircleView: View {
 
                     liveDesksSection(pod: pod)
 
+                    twoUpRibbonsSection(pod: pod)
+
                     if social.isUserFocusing && !revealWhileFocusing {
                         focusSafeVeil
                     } else {
-                        twoUpRibbonsSection(pod: pod)
                         crownsAndRivalryGrid(pod: pod)
                     }
                 } else {
@@ -532,6 +533,8 @@ struct CircleView: View {
                 weeklyConsistencyStrip(history: memberHistory)
             }
 
+            Spacer(minLength: 0)
+
             if isMe {
                 HStack(spacing: 8) {
                     Label(social.isGhostMode ? "Hidden in Ghost Mode" : "Sharing: \(pod.myPrivacyTier.title)", systemImage: social.isGhostMode ? "eye.slash" : "lock.shield")
@@ -674,9 +677,9 @@ struct CircleView: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(accent)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Day ribbons, crowns, and wager standings pause while you focus")
+                Text("Crowns and weekly wagers pause while you focus")
                     .font(.system(size: 14, weight: .semibold))
-                Text("Live desks stay glanceable for co-working. Everything else opens cleanly when your block ends.")
+                Text("Live desks and your side-by-side timeline stay visible for co-working. Competition standings open when your block ends.")
                     .font(.system(size: 12))
                     .foregroundStyle(Color.secondaryText)
             }
@@ -829,12 +832,13 @@ struct CircleView: View {
                                 Circle().strokeBorder(Color.secondaryText.opacity(0.45), style: StrokeStyle(lineWidth: 1.2, dash: [2, 2]))
                                     .frame(width: 11, height: 11)
                             } else if day.verifiedMinutes > 0 {
-                                Circle().fill(accent.opacity(0.22)).frame(width: 11, height: 11)
+                                Circle().stroke(accent.opacity(0.22), lineWidth: 2)
+                                    .frame(width: 10, height: 10)
                                 Circle()
                                     .trim(from: 0, to: min(1.0, max(0.18, day.progress)))
                                     .stroke(accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                                     .rotationEffect(.degrees(-90))
-                                    .frame(width: 9, height: 9)
+                                    .frame(width: 10, height: 10)
                             } else {
                                 Circle().fill(Color.primary.opacity(0.10)).frame(width: 11, height: 11)
                             }
