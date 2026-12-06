@@ -24,6 +24,24 @@ Tests: `cd FocusCore && swift test` (recall scheduler, timer display, duration t
 
 > **Always use `./build.sh` / `./deploy.sh`, never bare `swift build`.** Bare `swift build` only rebuilds `.build/release/Focus`, not the app bundle.
 
+## Local-only features vs. distributed releases
+
+Focus ships two build surfaces from the same repo:
+
+- **Personal local build** (`./build.sh` / `./deploy.sh`, `com.magnus.focus`): compiles with `-Xswiftc -DFOCUS_LOCAL` (opt out via `FOCUS_NO_LOCAL=1`).
+- **Public release build** (`./scripts/release.sh` / `./scripts/publish.sh`, `com.seismos.focus`): compiles with `--scratch-path .build/public-release` and **no** `-DFOCUS_LOCAL`, stripping everything under `Sources/Local/` at compile time.
+- **Fresh-user sandbox** (`./scripts/test-fresh-user.sh`): sets `FOCUS_SANDBOX=1`, causing `LocalFeatures.isEnabled` to return `false` so local-only UI stays hidden even when testing from `.build/app.noindex/Focus.app`.
+
+**Adding a new local-only feature** (reference example: `Sources/Local/Words/`):
+1. Put all new files under `Sources/Local/<Feature>/` wrapped in `#if FOCUS_LOCAL ... #endif`.
+2. Add thin `#if FOCUS_LOCAL` entry points in `Sources/DashboardView.swift` / `Sources/QuickSwitch.swift` (and optionally `Sources/LockInApp.swift` gallery routes) gated on `LocalFeatures.isEnabled`.
+3. Verify both builds compile: `./build.sh` and `SKIP_NOTARIZE=1 ./scripts/release.sh` (or `FOCUS_NO_LOCAL=1 ./build.sh`).
+
+**Graduating a local feature to other users later:**
+1. Move its files out of `Sources/Local/` into `Sources/` (and pure logic into `FocusCore/`).
+2. Remove the `#if FOCUS_LOCAL` and `LocalFeatures.isEnabled` guards.
+3. Register it as an opt-in `FocusModule` in `FocusCore/Sources/FocusCore/WorkspaceProfile.swift` (`generalAddOns` or `specializedAddOns`) so existing/new users stay uncluttered until they opt in.
+
 ## Architecture
 
 ### Stores (ObservableObject, JSON-persisted)
