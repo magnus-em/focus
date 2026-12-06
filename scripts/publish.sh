@@ -29,7 +29,14 @@ fi
 TAG="v$VERSION"
 NOTES="${NOTES:-Focus $VERSION — standalone macOS focus workspace with Circle social Pods, automatic screen verification, and zero-click beta updates.}"
 
-VERSION="$VERSION" ./scripts/release.sh
+if [ -z "${NOTARY_PROFILE:-}" ] && [ -z "${SKIP_NOTARIZE:-}" ]; then
+    if xcrun notarytool history --keychain-profile focus-notary >/dev/null 2>&1; then
+        NOTARY_PROFILE="focus-notary"
+        echo "Using Keychain notarization profile: $NOTARY_PROFILE"
+    fi
+fi
+
+VERSION="$VERSION" NOTARY_PROFILE="${NOTARY_PROFILE:-}" ./scripts/release.sh
 
 OUT_DIR="$PWD/.build/release-dist.noindex"
 DMG="$OUT_DIR/Focus.dmg"
