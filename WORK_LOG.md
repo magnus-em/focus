@@ -1,5 +1,12 @@
 # Focus implementation work log
 
+## Circle Peer Visibility Overhaul & Sandbox Updater Fix (v2.2.0) — 2026-12-06
+
+- Gated `AppUpdater` (`isUpdaterAllowed = isReleaseInstall && FOCUS_SANDBOX != "1"`) across `AppUpdater.swift`, `DashboardView.swift`, and `SettingsView.swift` so dev builds and `./scripts/test-fresh-user.sh` sandboxes never show update prompts or relaunch outside the sandbox.
+- Extended `SocialCore.swift` with optional `category` on `SocialDayRibbon.Segment`, `categoryTotals`, `focusBlockStats`, `lastFocusSegment`, `SocialDailyConsistency`, `SocialProjector.overlapWithPeers`, and backwards-compatible `SocialPod` decoding (`477/477` `FocusCore` tests passing).
+- Updated and deployed `backend/social-worker/` (`8/8` tests passing) so `GET /v1/pods/:podId/state` returns `yesterdayRibbons` and `weeklyHistoryByUser` with tier-enforced `redactRibbonPayload`.
+- Upgraded `SocialStore.swift` (1-line `statusHeadline`, 6-day backfill on launch/join, yesterday + 7-day history sync) and `CircleView.swift` (block finish countdown, inline `"Working on…"` note, idle/break context, 7-day consistency dots, `Today · Yesterday` toggle, inline category bar labels, hover inspection, category mix legend pills, start time & block depth, live `Now` marker, co-working overlap highlight). Verified locally, visually inspected light/dark screenshots, and published Apple-notarized `v2.2.0`.
+
 ## Compile-Time Local Features (`#if FOCUS_LOCAL`) & Words Integration — 2026-12-06
 
 - Established the compile-time local-feature pattern (`Sources/Local/LocalFeatures.swift`, `-Xswiftc -DFOCUS_LOCAL` in `build.sh`, isolated `--scratch-path .build/public-release` without `-DFOCUS_LOCAL` in `scripts/release.sh`, runtime `FOCUS_SANDBOX != "1"` guard for `scripts/test-fresh-user.sh`).

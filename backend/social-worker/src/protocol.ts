@@ -83,6 +83,87 @@ export interface WeeklyPodGoal {
   minutesByUser: Record<string, number>;
 }
 
+export interface DailyConsistency {
+  dayKey: string;
+  verifiedMinutes: number;
+  goalMinutes: number;
+  restDay: boolean;
+}
+
+export function redactRibbonPayload(
+  parsed: Record<string, unknown>,
+  tier: number
+): Record<string, unknown> {
+  const out = { ...parsed };
+  if (tier < 2) {
+    out.segments = [];
+    out.headline = null;
+    return out;
+  }
+  if (typeof out.headline === "string") {
+    out.headline = sanitizeHeadline(out.headline);
+  }
+  if (tier < 1 && Array.isArray(out.segments)) {
+    out.segments = (out.segments as Array<Record<string, unknown>>).map((seg) => ({
+      ...seg,
+      category: null,
+    }));
+  }
+  return out;
+}
+
+export function computeWeeklyHistory(
+  endDayKey: string,
+  memberIds: string[],
+  rows: Array<{ user_id: string; local_day_key: string; verified_focus_minutes: number; payload_json?: string }>,
+  dailyGoalByUser: Record<string, number>
+): Record<string, DailyConsistency[]> {
+  const baseMs = Date.parse(endDayKey + "T00:00:00Z");
+  const dayKeys: string[] = [];
+  if (!Number.isNaN(baseMs)) {
+    for (let offset = 6; offset >= 0; offset--) {
+      dayKeys.push(new Date(baseMs - offset * 86400 * 1000).toISOString().slice(0, 10));
+    }
+  } else {
+    dayKeys.push(endDayKey);
+  }
+
+  const byUserDay = new Map<string, { verified: number; goal: number; restDay: boolean }>();
+  for (const row of rows) {
+    let goal = Math.max(60, dailyGoalByUser[row.user_id] ?? 240);
+    let restDay = false;
+    if (row.payload_json) {
+      try {
+        const p = JSON.parse(row.payload_json) as { dailyGoalMinutes?: number; restDay?: boolean };
+        if (p.dailyGoalMinutes && p.dailyGoalMinutes >= 60) goal = p.dailyGoalMinutes;
+        if (typeof p.restDay === "boolean") restDay = p.restDay;
+      } catch {
+        // ignore malformed payload
+      }
+    }
+    byUserDay.set(`${row.user_id}|${row.local_day_key}`, {
+      verified: Math.max(0, Math.round(row.verified_focus_minutes ?? 0)),
+      goal,
+      restDay,
+    });
+  }
+
+  const result: Record<string, DailyConsistency[]> = {};
+  for (const uid of memberIds) {
+    const fallbackGoal = Math.max(60, dailyGoalByUser[uid] ?? 240);
+    result[uid] = dayKeys.map((dk) => {
+      const hit = byUserDay.get(`${uid}|${dk}`);
+      return {
+        dayKey: dk,
+        verifiedMinutes: hit?.verified ?? 0,
+        goalMinutes: hit?.goal ?? fallbackGoal,
+        restDay: hit?.restDay ?? false,
+      };
+    });
+  }
+  return result;
+}
+
 export function computeWeeklyPodGoal(
   weekLabel: string,
   weeklyVerifiedByUser: Record<string, number>,

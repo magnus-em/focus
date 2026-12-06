@@ -2,7 +2,17 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-12-06 (compile-time `#if FOCUS_LOCAL` local-only feature seam + `Words` integrated from `~/Code/words` into personal Focus builds only).
+Last touched: 2026-12-06 (sandbox/dev `AppUpdater` gate fix, category-labeled Circle timelines + rich peer visibility across `FocusCore`, Cloudflare Worker, `SocialStore`, and `CircleView`, and notarized `v2.2.0` release).
+
+## Circle Peer Visibility Overhaul & Sandbox Updater Fix (v2.2.0) — 12/06
+
+- **Sandbox & Dev Updater Gate** (`Sources/AppUpdater.swift`, `Sources/DashboardView.swift`, `Sources/SettingsView.swift`):
+  - Added `AppUpdater.isUpdaterAllowed` (`isReleaseInstall && FOCUS_SANDBOX != "1"`) guarding background checks, manual checks, sidebar Update button, and `installAvailableUpdate()` so dev builds and `./scripts/test-fresh-user.sh` sandboxes can never self-overwrite or relaunch outside the sandbox.
+- **Category-Labeled Circle Timeline & Rich Peer Visibility** (`FocusCore/SocialCore.swift`, `backend/social-worker/`, `Sources/SocialStore.swift`, `Sources/CircleView.swift`):
+  - Extended `SocialDayRibbon.Segment` with optional `category: String?` (redacted below Tier 1, backwards-compatible), added `categoryTotals`, `focusBlockStats` (block count & avg duration), `lastFocusSegment`, `SocialDailyConsistency` (7-day dots), and `SocialProjector.overlapWithPeers`.
+  - Updated Cloudflare Worker `GET /v1/pods/:podId/state` (`8/8` tests, deployed live) to return `yesterdayRibbons` + `weeklyHistoryByUser` with server-side `redactRibbonPayload`.
+  - Upgraded `SocialStore` with optional 1-line `"Working on…"` notes (`statusHeadline`), automatic 6-day ribbon backfill on launch/join, and yesterday/7-day syncing.
+  - Upgraded `CircleView`: Live Desk finish countdowns (`18m left`), inline `"Working on…"` editor on your card, idle/break context (`Finished Coding 14m ago`), 7-day consistency dots (`M T W T F S S`), `Today · Yesterday` timeline toggle, inline category labels on wide bars, hover time/category/verification inspection, per-person category legend pills, start time + block depth, live `Now` line, and co-working overlap highlights (`Locked in together Xm`).
 
 ## Local-Only Feature Architecture (`#if FOCUS_LOCAL`) & Words Integration — 12/06
 

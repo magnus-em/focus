@@ -626,30 +626,36 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Focus \(updater.currentVersion)")
                         .font(.system(size: 12.5, weight: .semibold))
-                    Text(updater.statusText ?? (updater.canAutoInstall
-                                                ? "Downloads and installs signed beta updates automatically when idle."
-                                                : "Checks automatically for signed updates."))
+                    Text(updater.isUpdaterAllowed
+                         ? (updater.statusText ?? (updater.canAutoInstall
+                                                   ? "Downloads and installs signed updates automatically when idle."
+                                                   : "Checks automatically for signed updates."))
+                         : (updater.isSandboxRun
+                            ? "Isolated sandbox test run — self-updates disabled."
+                            : "Local development build — updated via ./deploy.sh."))
                         .font(.system(size: 11))
                         .foregroundStyle(Color.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                if let up = updater.availableUpdate {
-                    Button(updater.installing ? "Installing…" : "Restart for \(up.version)") {
-                        Task { await updater.installAvailableUpdate() }
+                if updater.isUpdaterAllowed {
+                    if let up = updater.availableUpdate {
+                        Button(updater.installing ? "Installing…" : "Restart for \(up.version)") {
+                            Task { await updater.installAvailableUpdate() }
+                        }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(updater.installing)
+                    } else {
+                        Button(updater.checking ? "Checking…" : "Check now") {
+                            Task { await updater.checkForUpdates(userInitiated: true) }
+                        }
+                        .controlSize(.small)
+                        .disabled(updater.checking)
                     }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(updater.installing)
-                } else {
-                    Button(updater.checking ? "Checking…" : "Check now") {
-                        Task { await updater.checkForUpdates(userInitiated: true) }
-                    }
-                    .controlSize(.small)
-                    .disabled(updater.checking)
                 }
             }
-            if updater.isReleaseInstall {
+            if updater.isUpdaterAllowed {
                 ToggleRow(label: "Install updates automatically when idle", isOn: $updater.autoInstallEnabled)
                 HStack {
                     Text("Release channel")

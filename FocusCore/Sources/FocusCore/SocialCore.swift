@@ -177,17 +177,91 @@ public struct SocialDayRibbon: Codable, Equatable, Identifiable, Sendable {
         public var endMin: Int
         /// "deepWork" | "scheduled" | "wellbeing" | "break"
         public var kind: String
+        /// Category name (e.g. "Coding", "Math", "Break"), redacted to nil below Tier 1.
+        public var category: String?
         public var colorToken: String
         public var verified: Bool
         public var edited: Bool
 
-        public init(startMin: Int, endMin: Int, kind: String, colorToken: String, verified: Bool, edited: Bool = false) {
+        public init(startMin: Int, endMin: Int, kind: String, category: String? = nil, colorToken: String, verified: Bool, edited: Bool = false) {
             self.startMin = max(0, min(1440, startMin))
             self.endMin = max(self.startMin, min(1440, endMin))
             self.kind = kind
+            self.category = category
             self.colorToken = colorToken
             self.verified = verified
             self.edited = edited
+        }
+
+        public var durationMinutes: Int { max(0, endMin - startMin) }
+    }
+
+    public struct CategorySummary: Equatable, Identifiable, Sendable {
+        public var id: String { category }
+        public var category: String
+        public var colorToken: String
+        public var minutes: Int
+
+        public init(category: String, colorToken: String, minutes: Int) {
+            self.category = category
+            self.colorToken = colorToken
+            self.minutes = minutes
+        }
+    }
+
+    public var categoryTotals: [CategorySummary] {
+        var minutesByCat: [String: (mins: Int, token: String)] = [:]
+        for seg in segments where seg.kind == "deepWork" && seg.durationMinutes > 0 {
+            let trimmed = seg.category?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let name: String = !trimmed.isEmpty ? trimmed : Self.fallbackCategoryName(for: seg.colorToken)
+            let prev = minutesByCat[name]
+            minutesByCat[name] = ((prev?.mins ?? 0) + seg.durationMinutes, prev?.token ?? seg.colorToken)
+        }
+        return minutesByCat
+            .map { CategorySummary(category: $0.key, colorToken: $0.value.token, minutes: $0.value.mins) }
+            .sorted { a, b in a.minutes != b.minutes ? a.minutes > b.minutes : a.category < b.category }
+    }
+
+    public var focusBlockStats: (count: Int, averageMinutes: Int) {
+        let focusSegs = segments.filter { $0.kind == "deepWork" && $0.durationMinutes > 0 }.sorted { $0.startMin < $1.startMin }
+        guard !focusSegs.isEmpty else { return (0, 0) }
+        var blocks: [(start: Int, end: Int)] = []
+        for seg in focusSegs {
+            if let last = blocks.last, seg.startMin - last.end <= 5 {
+                blocks[blocks.count - 1].end = max(last.end, seg.endMin)
+            } else {
+                blocks.append((seg.startMin, seg.endMin))
+            }
+        }
+        let total = blocks.reduce(0) { $0 + max(0, $1.end - $1.start) }
+        return (blocks.count, Int((Double(total) / Double(blocks.count)).rounded()))
+    }
+
+    public var lastFocusSegment: Segment? {
+        segments.filter { $0.kind == "deepWork" && $0.durationMinutes > 0 }.max(by: { $0.endMin < $1.endMin })
+    }
+
+    public var startMinutesAfter4AM: Int? {
+        firstVerifiedFocusMin ?? segments.filter { $0.kind == "deepWork" && $0.durationMinutes > 0 }.map(\.startMin).min()
+    }
+
+    public static func formatRolloverMinute(_ minute: Int) -> String {
+        let clamped = max(0, min(1440, minute))
+        let totalMins = (4 * 60 + clamped) % (24 * 60)
+        let h24 = totalMins / 60
+        let m = totalMins % 60
+        let suffix = h24 < 12 ? "a" : "p"
+        let h12 = h24 % 12 == 0 ? 12 : h24 % 12
+        return m == 0 ? "\(h12)\(suffix)" : String(format: "%d:%02d%@", h12, m, suffix)
+    }
+
+    public static func fallbackCategoryName(for colorToken: String) -> String {
+        switch colorToken {
+        case "blue": "Deep Work"
+        case "orange": "Career"
+        case "purple": "Learning"
+        case "cyan": "Wellbeing"
+        default: "Focus"
         }
     }
 
@@ -491,6 +565,29 @@ public struct SocialCrown: Equatable, Identifiable, Sendable {
     public var metricText: String
 }
 
+public struct SocialDailyConsistency: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { dayKey }
+    public var dayKey: String
+    public var verifiedMinutes: Int
+    public var goalMinutes: Int
+    public var restDay: Bool
+
+    public init(dayKey: String, verifiedMinutes: Int, goalMinutes: Int, restDay: Bool = false) {
+        self.dayKey = dayKey
+        self.verifiedMinutes = max(0, verifiedMinutes)
+        self.goalMinutes = max(60, goalMinutes)
+        self.restDay = restDay
+    }
+
+    public var progress: Double {
+        Double(verifiedMinutes) / Double(max(60, goalMinutes))
+    }
+
+    public var metGoal: Bool {
+        verifiedMinutes >= max(60, goalMinutes)
+    }
+}
+
 public struct SocialPod: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var name: String
@@ -500,6 +597,8 @@ public struct SocialPod: Codable, Equatable, Identifiable, Sendable {
     public var myPactOptIn: Bool
     public var members: [SocialPresence]
     public var todayRibbons: [SocialDayRibbon]
+    public var yesterdayRibbons: [SocialDayRibbon]
+    public var weeklyHistoryByUser: [String: [SocialDailyConsistency]]
     public var activeCoop: SocialCoopSession?
     public var weeklyGoal: SocialWeeklyPodGoal?
     public var wagers: [SocialWager]
@@ -515,6 +614,8 @@ public struct SocialPod: Codable, Equatable, Identifiable, Sendable {
         myPactOptIn: Bool = false,
         members: [SocialPresence] = [],
         todayRibbons: [SocialDayRibbon] = [],
+        yesterdayRibbons: [SocialDayRibbon] = [],
+        weeklyHistoryByUser: [String: [SocialDailyConsistency]] = [:],
         activeCoop: SocialCoopSession? = nil,
         weeklyGoal: SocialWeeklyPodGoal? = nil,
         wagers: [SocialWager] = [],
@@ -529,11 +630,37 @@ public struct SocialPod: Codable, Equatable, Identifiable, Sendable {
         self.myPactOptIn = myPactOptIn
         self.members = members
         self.todayRibbons = todayRibbons
+        self.yesterdayRibbons = yesterdayRibbons
+        self.weeklyHistoryByUser = weeklyHistoryByUser
         self.activeCoop = activeCoop
         self.weeklyGoal = weeklyGoal
         self.wagers = wagers
         self.isLocalPreview = isLocalPreview
         self.createdAt = createdAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, inviteCode, style, myPrivacyTier, myPactOptIn, members, todayRibbons,
+             yesterdayRibbons, weeklyHistoryByUser, activeCoop, weeklyGoal, wagers, isLocalPreview, createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        inviteCode = try c.decode(String.self, forKey: .inviteCode)
+        style = try c.decodeIfPresent(SocialPodStyle.self, forKey: .style) ?? .brotherPact
+        myPrivacyTier = try c.decodeIfPresent(SocialPrivacyTier.self, forKey: .myPrivacyTier) ?? .story
+        myPactOptIn = try c.decodeIfPresent(Bool.self, forKey: .myPactOptIn) ?? false
+        members = try c.decodeIfPresent([SocialPresence].self, forKey: .members) ?? []
+        todayRibbons = try c.decodeIfPresent([SocialDayRibbon].self, forKey: .todayRibbons) ?? []
+        yesterdayRibbons = try c.decodeIfPresent([SocialDayRibbon].self, forKey: .yesterdayRibbons) ?? []
+        weeklyHistoryByUser = try c.decodeIfPresent([String: [SocialDailyConsistency]].self, forKey: .weeklyHistoryByUser) ?? [:]
+        activeCoop = try c.decodeIfPresent(SocialCoopSession.self, forKey: .activeCoop)
+        weeklyGoal = try c.decodeIfPresent(SocialWeeklyPodGoal.self, forKey: .weeklyGoal)
+        wagers = try c.decodeIfPresent([SocialWager].self, forKey: .wagers) ?? []
+        isLocalPreview = try c.decodeIfPresent(Bool.self, forKey: .isLocalPreview) ?? false
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
     }
 
     public static func generateInviteCode() -> String {
@@ -797,11 +924,17 @@ public enum SocialProjector {
                 kind = "scheduled"
             }
             let token = colorToken(for: b.label, isBreak: b.isBreak)
+            let segCategory: String? = {
+                guard tier >= .category else { return nil }
+                if b.isBreak { return "Break" }
+                let trimmed = b.label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return trimmed.isEmpty ? nil : trimmed
+            }()
             if let last = rawSegments.last,
-               last.kind == kind && last.colorToken == token && last.verified == b.verified && last.edited == b.edited && startMin - last.endMin <= 2 {
+               last.kind == kind && last.category == segCategory && last.colorToken == token && last.verified == b.verified && last.edited == b.edited && startMin - last.endMin <= 2 {
                 rawSegments[rawSegments.count - 1].endMin = endMin
             } else {
-                rawSegments.append(.init(startMin: startMin, endMin: endMin, kind: kind, colorToken: token, verified: b.verified, edited: b.edited))
+                rawSegments.append(.init(startMin: startMin, endMin: endMin, kind: kind, category: segCategory, colorToken: token, verified: b.verified, edited: b.edited))
             }
         }
 
@@ -823,6 +956,49 @@ public enum SocialProjector {
             segments: tier >= .story ? rawSegments : [],
             updatedAt: now
         )
+    }
+
+    public struct OverlapSpan: Equatable, Hashable, Sendable {
+        public var startMin: Int
+        public var endMin: Int
+        public var minutes: Int { max(0, endMin - startMin) }
+
+        public init(startMin: Int, endMin: Int) {
+            self.startMin = max(0, min(1440, startMin))
+            self.endMin = max(self.startMin, min(1440, endMin))
+        }
+    }
+
+    /// Computes merged rollover-minute intervals where `myRibbon` and any peer in `peerRibbons`
+    /// were focusing (`deepWork`) simultaneously.
+    public static func overlapWithPeers(
+        myRibbon: SocialDayRibbon,
+        peerRibbons: [SocialDayRibbon]
+    ) -> (spans: [OverlapSpan], totalMinutes: Int) {
+        let mine = myRibbon.segments.filter { $0.kind == "deepWork" && $0.durationMinutes > 0 }
+        guard !mine.isEmpty else { return ([], 0) }
+        var raw: [OverlapSpan] = []
+        for peer in peerRibbons where peer.userId != myRibbon.userId {
+            for pSeg in peer.segments where pSeg.kind == "deepWork" && pSeg.durationMinutes > 0 {
+                for mSeg in mine {
+                    let s = max(mSeg.startMin, pSeg.startMin)
+                    let e = min(mSeg.endMin, pSeg.endMin)
+                    if e > s { raw.append(OverlapSpan(startMin: s, endMin: e)) }
+                }
+            }
+        }
+        guard !raw.isEmpty else { return ([], 0) }
+        raw.sort { $0.startMin < $1.startMin }
+        var merged: [OverlapSpan] = []
+        for span in raw {
+            if let last = merged.last, span.startMin <= last.endMin + 1 {
+                merged[merged.count - 1].endMin = max(last.endMin, span.endMin)
+            } else {
+                merged.append(span)
+            }
+        }
+        let total = merged.reduce(0) { $0 + $1.minutes }
+        return (merged, total)
     }
 }
 

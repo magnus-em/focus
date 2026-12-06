@@ -36,6 +36,7 @@ final class SocialStore: ObservableObject {
         var ghostUntil: Date?
         var menuBarPodIndicator: Bool
         var selectedPodId: String?
+        var statusHeadline: String?
         var pods: [SocialPod]
         var mailbox: SocialRewardMailbox
         var lastTapByUser: [String: Date]
@@ -51,11 +52,14 @@ final class SocialStore: ObservableObject {
     @Published private(set) var ghostUntil: Date?
     @Published var menuBarPodIndicator: Bool
     @Published var selectedPodId: String?
+    @Published var statusHeadline: String = ""
     @Published private(set) var pods: [SocialPod] = []
     @Published private(set) var mailbox = SocialRewardMailbox()
     @Published private(set) var connectionState: ConnectionState = .localPreview
     @Published private(set) var myLivePresence: SocialPresence?
     @Published private(set) var myTodayRibbon: SocialDayRibbon?
+    @Published private(set) var myYesterdayRibbon: SocialDayRibbon?
+    @Published private(set) var myWeeklyHistory: [SocialDailyConsistency] = []
     @Published private(set) var clockOffsetMs: Int64 = 0
     @Published private(set) var statusMessage: String?
     @Published var pendingInviteCode: String?
@@ -67,6 +71,7 @@ final class SocialStore: ObservableObject {
     private var started = false
     private var seq: UInt64 = 0
     private var lastEdgeSignature: String = ""
+    private var lastBackfilledDayKey: String = ""
     private var wasFocusRunning = false
     private var coopDriftStartedAt: Date?
     private var warnedCoopDrift = false
@@ -103,6 +108,7 @@ final class SocialStore: ObservableObject {
             self.ghostUntil = decoded.ghostUntil
             self.menuBarPodIndicator = decoded.menuBarPodIndicator
             self.selectedPodId = decoded.selectedPodId
+            self.statusHeadline = decoded.statusHeadline ?? ""
             self.mailbox = decoded.mailbox
             self.lastTapByUser = decoded.lastTapByUser
             self.lastEyesBackByUser = decoded.lastEyesBackByUser
@@ -196,6 +202,8 @@ final class SocialStore: ObservableObject {
             Task { [weak self] in
                 await self?.ensureRegisteredIfNeeded()
                 self?.connectAllSockets()
+                await self?.backfillRecentRibbonsIfNeeded()
+                self?.sendLeaseHeartbeatsAndSyncState()
             }
         }
     }
@@ -416,6 +424,9 @@ final class SocialStore: ObservableObject {
             if let ribbon = myTodayRibbon {
                 await postRibbon(ribbon, podId: pod.id)
             }
+            lastBackfilledDayKey = ""
+            await backfillRecentRibbonsIfNeeded()
+            await fetchPodState(podId: pod.id)
         }
     }
 
@@ -444,6 +455,8 @@ final class SocialStore: ObservableObject {
                 if let ribbon = myTodayRibbon {
                     await postRibbon(ribbon, podId: pod.id)
                 }
+                lastBackfilledDayKey = ""
+                await backfillRecentRibbonsIfNeeded()
                 await fetchPodState(podId: pod.id)
                 return pods.first(where: { $0.id == pod.id }) ?? pod
             }
@@ -646,6 +659,25 @@ final class SocialStore: ObservableObject {
         }
     }
 
+    func setStatusHeadline(_ raw: String) {
+        let cleaned = SocialProjector.sanitizeHeadline(raw) ?? ""
+        guard cleaned != statusHeadline else { return }
+        statusHeadline = cleaned
+        save()
+        refreshMyRibbonAndPresence(forceEdge: true)
+        if !normalizedServerBaseURL.isEmpty {
+            let livePods = pods.filter { !$0.isLocalPreview }
+            if let ribbon = myTodayRibbon {
+                Task { [weak self] in
+                    guard let self else { return }
+                    for pod in livePods {
+                        await self.postRibbon(ribbon, podId: pod.id)
+                    }
+                }
+            }
+        }
+    }
+
     func markMailboxRead() {
         mailbox.markAllRead()
         save()
@@ -654,16 +686,46 @@ final class SocialStore: ObservableObject {
     // MARK: - Local Edge Projection & True Screen-Verified Overlap
 
     func refreshMyRibbonAndPresence(forceEdge: Bool) {
-        guard let store = sessionStore, let settings else { return }
+        guard sessionStore != nil, settings != nil else { return }
         let now = Date()
         let rollover = currentRolloverStart(for: now)
+        let headline = SocialProjector.sanitizeHeadline(statusHeadline)
+        let ribbon = buildRibbon(forRollover: rollover, through: now, includeLive: true, headline: headline)
+        myTodayRibbon = ribbon
+
+        let cal = Calendar.current
+        let yesterdayRollover = cal.date(byAdding: .day, value: -1, to: rollover) ?? rollover.addingTimeInterval(-86_400)
+        let yesterdayRibbon = buildRibbon(forRollover: yesterdayRollover, through: rollover, includeLive: false, headline: nil)
+        myYesterdayRibbon = yesterdayRibbon
+
+        let localHistory = buildLocalWeeklyHistory(endingRollover: rollover, todayRibbon: ribbon)
+        myWeeklyHistory = localHistory
+
+        syncMyRibbonIntoPods(ribbon, yesterday: yesterdayRibbon, history: localHistory)
+        evaluateLocalEdge(force: forceEdge)
+    }
+
+    private func buildRibbon(
+        forRollover rollover: Date,
+        through cutoff: Date,
+        includeLive: Bool,
+        headline: String?
+    ) -> SocialDayRibbon {
+        guard let store = sessionStore, let settings else {
+            let dayKey = ISO8601DateFormatter.dayOnly.string(from: rollover)
+            return SocialDayRibbon(
+                userId: userId, displayName: displayName, localDayKey: dayKey,
+                verifiedFocusMinutes: 0, totalFocusMinutes: 0, dailyGoalMinutes: 240, longestUnbrokenMinutes: 0
+            )
+        }
         let end = rollover.addingTimeInterval(24 * 3600)
+        let effectiveCutoff = min(end, cutoff)
         let lifeSet = Set(settings.lifeTags)
         let focusSet = Set(settings.tags).subtracting(lifeSet)
 
         // True screen-verified intervals: active ScreenWatcher spans labeled as focus work or AI chats, minus PresenceMonitor away spans.
-        let todaySpans = settings.screenWatch ? ScreenWatcher.shared.spans(from: rollover, to: now) : []
-        let screenFocusIntervals: [DateInterval] = todaySpans.compactMap { span in
+        let daySpans = settings.screenWatch ? ScreenWatcher.shared.spans(from: rollover, to: effectiveCutoff) : []
+        let screenFocusIntervals: [DateInterval] = daySpans.compactMap { span in
             guard span.active ?? true, span.end > span.start else { return nil }
             if let cat = span.category, focusSet.contains(cat) {
                 return DateInterval(start: span.start, end: span.end)
@@ -675,7 +737,7 @@ final class SocialStore: ObservableObject {
             return nil
         }
         let awayIntervals: [DateInterval] = PresenceMonitor.shared
-            .spans(from: rollover, to: now)
+            .spans(from: rollover, to: effectiveCutoff)
             .filter { $0.end > $0.start }
             .map { DateInterval(start: $0.start, end: $0.end) }
 
@@ -684,14 +746,15 @@ final class SocialStore: ObservableObject {
             let isBreak = s.type != .work
             let isFocus = !isBreak && !lifeSet.contains(s.label ?? "")
             let bStart = max(s.startTime, rollover)
-            let bEnd = min(TimeIntegrity.end(of: s), now)
-            let hasWatcherCoverage = settings.screenWatch && todaySpans.contains { $0.end > bStart && $0.start < bEnd }
+            let bEnd = min(TimeIntegrity.end(of: s), effectiveCutoff)
+            guard bEnd > bStart else { continue }
+            let hasWatcherCoverage = settings.screenWatch && daySpans.contains { $0.end > bStart && $0.start < bEnd }
             let overlap: Int? = (isFocus && hasWatcherCoverage)
                 ? SocialProjector.verifiedOverlapMinutes(blockStart: bStart, blockEnd: bEnd, screenFocusIntervals: screenFocusIntervals, awayIntervals: awayIntervals)
                 : nil
             blocks.append(.init(
                 start: s.startTime,
-                end: TimeIntegrity.end(of: s),
+                end: min(TimeIntegrity.end(of: s), effectiveCutoff),
                 label: s.label,
                 isBreak: isBreak,
                 isFocus: isFocus,
@@ -700,19 +763,18 @@ final class SocialStore: ObservableObject {
                 edited: false
             ))
         }
-        if let live = timerManager?.currentInProgressSession, live.startTime < end {
+        if includeLive, let live = timerManager?.currentInProgressSession, live.startTime < end {
             let isFocus = !lifeSet.contains(live.label ?? "")
             let bStart = max(live.startTime, rollover)
-            let rawMins = max(0, Int(now.timeIntervalSince(bStart) / 60.0))
+            let rawMins = max(0, Int(effectiveCutoff.timeIntervalSince(bStart) / 60.0))
             let overlap: Int? = {
                 guard isFocus, settings.screenWatch, !screenFocusIntervals.isEmpty else { return nil }
-                let ov = SocialProjector.verifiedOverlapMinutes(blockStart: bStart, blockEnd: now, screenFocusIntervals: screenFocusIntervals, awayIntervals: awayIntervals)
-                // Allow a 2-min warm-up grace for the live running block before OCR catches up.
+                let ov = SocialProjector.verifiedOverlapMinutes(blockStart: bStart, blockEnd: effectiveCutoff, screenFocusIntervals: screenFocusIntervals, awayIntervals: awayIntervals)
                 return rawMins <= 2 ? max(ov, rawMins) : ov
             }()
             blocks.append(.init(
                 start: live.startTime,
-                end: now,
+                end: effectiveCutoff,
                 label: live.label,
                 isBreak: false,
                 isFocus: isFocus,
@@ -722,21 +784,13 @@ final class SocialStore: ObservableObject {
             ))
         }
 
-        let liveStretchMin = FocusStreakStore.shared.since.map { Int(now.timeIntervalSince($0) / 60.0) } ?? 0
+        let liveStretchMin = includeLive ? (FocusStreakStore.shared.since.map { Int(effectiveCutoff.timeIntervalSince($0) / 60.0) } ?? 0) : 0
         let longestStretch = max(liveStretchMin, Self.estimateLongestTodayBlockMinutes(blocks))
         let goalMins = max(60, settings.dailyGoal * 60)
         let deepTarget = WorkspaceProfileStore.shared.profile.deepStretchTargetMinutes
         let dayKey = ISO8601DateFormatter.dayOnly.string(from: rollover)
-        let isRest = StrategistStore.shared.lifeContext.mode == .recovery || StrategistStore.shared.lifeContext.mode == .travel
+        let isRest = includeLive && (StrategistStore.shared.lifeContext.mode == .recovery || StrategistStore.shared.lifeContext.mode == .travel)
 
-        let calTotals = FocusStats.focusCategoryMinutes(
-            store.sessions,
-            live: timerManager?.currentInProgressSession,
-            on: now,
-            through: now,
-            lifeTags: lifeSet
-        )
-        let calendarTodayFocusMins = Int(calTotals.values.reduce(0, +).rounded())
         var ribbon = SocialProjector.buildDayRibbon(
             userId: userId,
             displayName: displayName,
@@ -747,19 +801,84 @@ final class SocialStore: ObservableObject {
             longestUnbrokenMinutes: longestStretch,
             deepTargetMinutes: deepTarget,
             restDay: isRest,
-            headline: nil,
+            headline: headline,
             tier: maxActivePrivacyTier,
-            now: now
+            now: effectiveCutoff
         )
-        if calendarTodayFocusMins > ribbon.totalFocusMinutes {
-            ribbon.totalFocusMinutes = calendarTodayFocusMins
-            if settings.screenWatch && screenFocusIntervals.isEmpty {
-                ribbon.verifiedFocusMinutes = max(ribbon.verifiedFocusMinutes, calendarTodayFocusMins)
+        if includeLive {
+            let calTotals = FocusStats.focusCategoryMinutes(
+                store.sessions,
+                live: timerManager?.currentInProgressSession,
+                on: effectiveCutoff,
+                through: effectiveCutoff,
+                lifeTags: lifeSet
+            )
+            let calendarTodayFocusMins = Int(calTotals.values.reduce(0, +).rounded())
+            if calendarTodayFocusMins > ribbon.totalFocusMinutes {
+                ribbon.totalFocusMinutes = calendarTodayFocusMins
+                if settings.screenWatch && screenFocusIntervals.isEmpty {
+                    ribbon.verifiedFocusMinutes = max(ribbon.verifiedFocusMinutes, calendarTodayFocusMins)
+                }
             }
         }
-        myTodayRibbon = ribbon
-        syncMyRibbonIntoPods(ribbon)
-        evaluateLocalEdge(force: forceEdge)
+        return ribbon
+    }
+
+    private func buildLocalWeeklyHistory(endingRollover: Date, todayRibbon: SocialDayRibbon) -> [SocialDailyConsistency] {
+        guard let store = sessionStore, let settings else { return [] }
+        let cal = Calendar.current
+        let goalMins = max(60, settings.dailyGoal * 60)
+        let lifeSet = Set(settings.lifeTags)
+        var out: [SocialDailyConsistency] = []
+        for offset in (0...6).reversed() {
+            let start = cal.date(byAdding: .day, value: -offset, to: endingRollover) ?? endingRollover.addingTimeInterval(Double(-offset) * 86_400)
+            let dayKey = ISO8601DateFormatter.dayOnly.string(from: start)
+            if offset == 0 {
+                out.append(SocialDailyConsistency(
+                    dayKey: dayKey,
+                    verifiedMinutes: todayRibbon.verifiedFocusMinutes,
+                    goalMinutes: goalMins,
+                    restDay: todayRibbon.restDay
+                ))
+            } else {
+                let end = start.addingTimeInterval(24 * 3600)
+                var mins = 0.0
+                for s in store.sessions where s.type == .work && !lifeSet.contains(s.label ?? "") && s.startTime < end && TimeIntegrity.end(of: s) > start {
+                    let s0 = max(s.startTime, start)
+                    let s1 = min(TimeIntegrity.end(of: s), end)
+                    if s1 > s0 { mins += s1.timeIntervalSince(s0) / 60.0 }
+                }
+                out.append(SocialDailyConsistency(
+                    dayKey: dayKey,
+                    verifiedMinutes: Int(mins.rounded()),
+                    goalMinutes: goalMins,
+                    restDay: false
+                ))
+            }
+        }
+        return out
+    }
+
+    private func backfillRecentRibbonsIfNeeded() async {
+        guard !normalizedServerBaseURL.isEmpty, sessionStore != nil, settings != nil else { return }
+        let livePods = pods.filter { !$0.isLocalPreview }
+        guard !livePods.isEmpty else { return }
+        let now = Date()
+        let rollover = currentRolloverStart(for: now)
+        let todayKey = ISO8601DateFormatter.dayOnly.string(from: rollover)
+        guard lastBackfilledDayKey != todayKey else { return }
+        lastBackfilledDayKey = todayKey
+
+        let cal = Calendar.current
+        for offset in 1...6 {
+            let start = cal.date(byAdding: .day, value: -offset, to: rollover) ?? rollover.addingTimeInterval(Double(-offset) * 86_400)
+            let end = start.addingTimeInterval(24 * 3600)
+            let pastRibbon = buildRibbon(forRollover: start, through: end, includeLive: false, headline: nil)
+            guard pastRibbon.totalFocusMinutes > 0 || offset == 1 else { continue }
+            for pod in livePods {
+                await postRibbon(pastRibbon, podId: pod.id)
+            }
+        }
     }
 
     private func evaluateLocalEdge(force: Bool) {
@@ -819,7 +938,7 @@ final class SocialStore: ObservableObject {
             verification: verification,
             categoryName: timer.isActive ? (timer.isOnBreak ? "Break" : timer.currentLabel) : nil,
             colorToken: SocialProjector.colorToken(for: timer.currentLabel, isBreak: timer.isOnBreak),
-            sanitizedHeadline: nil,
+            sanitizedHeadline: SocialProjector.sanitizeHeadline(statusHeadline),
             blockStartedAt: timer.isActive ? timer.sessionStartTime : nil,
             blockTargetEndAt: targetEnd,
             unbrokenStreakStartedAt: currentlyFocusing ? streak.since : nil,
@@ -836,7 +955,7 @@ final class SocialStore: ObservableObject {
         )
 
         let projected = SocialProjector.projectPresence(input, tier: maxActivePrivacyTier, ghostMode: isGhostMode)
-        let signature = "\(projected.status.rawValue)|\(projected.verification.rawValue)|\(projected.categoryLabel ?? "")|\(projected.todayVerifiedMinutes / 5)|\(projected.activeCoopID?.uuidString ?? "")|\(isGhostMode)"
+        let signature = "\(projected.status.rawValue)|\(projected.verification.rawValue)|\(projected.categoryLabel ?? "")|\(projected.headline ?? "")|\(projected.todayVerifiedMinutes / 5)|\(projected.activeCoopID?.uuidString ?? "")|\(isGhostMode)"
 
         myLivePresence = projected
         syncMyPresenceIntoPods(projected)
@@ -942,12 +1061,22 @@ final class SocialStore: ObservableObject {
         }
     }
 
-    private func syncMyRibbonIntoPods(_ ribbon: SocialDayRibbon) {
+    private func syncMyRibbonIntoPods(_ ribbon: SocialDayRibbon, yesterday: SocialDayRibbon?, history: [SocialDailyConsistency]) {
         for i in pods.indices {
             if let rIdx = pods[i].todayRibbons.firstIndex(where: { $0.userId == userId }) {
                 pods[i].todayRibbons[rIdx] = ribbon
             } else {
                 pods[i].todayRibbons.insert(ribbon, at: 0)
+            }
+            if let yesterday {
+                if let yIdx = pods[i].yesterdayRibbons.firstIndex(where: { $0.userId == userId }) {
+                    pods[i].yesterdayRibbons[yIdx] = yesterday
+                } else {
+                    pods[i].yesterdayRibbons.insert(yesterday, at: 0)
+                }
+            }
+            if !history.isEmpty {
+                pods[i].weeklyHistoryByUser[userId] = history
             }
             if pods[i].isLocalPreview, var goal = pods[i].weeklyGoal {
                 goal.minutesByUser[userId] = max(goal.minutesByUser[userId] ?? 0, ribbon.verifiedFocusMinutes)
@@ -1209,6 +1338,8 @@ final class SocialStore: ObservableObject {
 
     private struct PodStateResponse: Codable {
         let ribbons: [SocialDayRibbon]
+        let yesterdayRibbons: [SocialDayRibbon]?
+        let weeklyHistoryByUser: [String: [SocialDailyConsistency]]?
         let wagers: [SocialWager]
         let weeklyGoal: SocialWeeklyPodGoal?
     }
@@ -1279,6 +1410,20 @@ final class SocialStore: ObservableObject {
         }
         mergedRibbons.sort { ($0.userId == userId ? 0 : 1) < ($1.userId == userId ? 0 : 1) }
         pods[idx].todayRibbons = mergedRibbons
+
+        if var mergedYesterday = state.yesterdayRibbons {
+            if let myYest = myYesterdayRibbon, !mergedYesterday.contains(where: { $0.userId == userId }) {
+                mergedYesterday.insert(myYest, at: 0)
+            }
+            mergedYesterday.sort { ($0.userId == userId ? 0 : 1) < ($1.userId == userId ? 0 : 1) }
+            pods[idx].yesterdayRibbons = mergedYesterday
+        }
+        if var hist = state.weeklyHistoryByUser {
+            if !myWeeklyHistory.isEmpty {
+                hist[userId] = myWeeklyHistory
+            }
+            pods[idx].weeklyHistoryByUser = hist
+        }
         if !state.wagers.isEmpty { pods[idx].wagers = state.wagers }
         if let goal = state.weeklyGoal { pods[idx].weeklyGoal = goal }
         save()
@@ -1295,6 +1440,7 @@ final class SocialStore: ObservableObject {
             ghostUntil: ghostUntil,
             menuBarPodIndicator: menuBarPodIndicator,
             selectedPodId: selectedPodId,
+            statusHeadline: statusHeadline,
             pods: pods,
             mailbox: mailbox,
             lastTapByUser: lastTapByUser,
@@ -1400,13 +1546,38 @@ final class SocialStore: ObservableObject {
             cleanDuoCount: 1,
             headline: "Deep morning stretch + afternoon block",
             segments: [
-                .init(startMin: 270, endMin: 345, kind: "deepWork", colorToken: "blue", verified: true),
-                .init(startMin: 345, endMin: 365, kind: "break", colorToken: "soft", verified: true),
-                .init(startMin: 365, endMin: 430, kind: "deepWork", colorToken: "orange", verified: true),
-                .init(startMin: 560, endMin: 615, kind: "deepWork", colorToken: "blue", verified: true),
+                .init(startMin: 270, endMin: 345, kind: "deepWork", category: "Deep Work", colorToken: "blue", verified: true),
+                .init(startMin: 345, endMin: 365, kind: "break", category: "Break", colorToken: "soft", verified: true),
+                .init(startMin: 365, endMin: 430, kind: "deepWork", category: "Writing", colorToken: "orange", verified: true),
+                .init(startMin: 560, endMin: 615, kind: "deepWork", category: "Deep Work", colorToken: "blue", verified: true),
             ]
         )
         let cal = Calendar.current
+        let yestDate = cal.date(byAdding: .day, value: -1, to: now) ?? now.addingTimeInterval(-86_400)
+        let yestKey = ISO8601DateFormatter.dayOnly.string(from: yestDate)
+        let brotherYesterday = SocialDayRibbon(
+            userId: brotherId,
+            displayName: "Brother (Preview)",
+            localDayKey: yestKey,
+            verifiedFocusMinutes: 255,
+            totalFocusMinutes: 265,
+            dailyGoalMinutes: 240,
+            longestUnbrokenMinutes: 72,
+            deepTargetMinutes: 45,
+            firstVerifiedFocusMin: 285,
+            headline: "Closed both rings",
+            segments: [
+                .init(startMin: 285, endMin: 360, kind: "deepWork", category: "Deep Work", colorToken: "blue", verified: true),
+                .init(startMin: 410, endMin: 500, kind: "deepWork", category: "Study", colorToken: "purple", verified: true),
+                .init(startMin: 620, endMin: 710, kind: "deepWork", category: "Writing", colorToken: "orange", verified: true),
+            ]
+        )
+        let previewHistory: [SocialDailyConsistency] = (0...6).reversed().map { offset in
+            let d = cal.date(byAdding: .day, value: -offset, to: now) ?? now
+            let k = ISO8601DateFormatter.dayOnly.string(from: d)
+            let mins = [245, 190, 260, 0, 250, 255, 195][6 - offset]
+            return SocialDailyConsistency(dayKey: k, verifiedMinutes: mins, goalMinutes: 240, restDay: mins == 0)
+        }
         let weekStart = cal.startOfDay(for: now)
         let weekEnd = cal.date(byAdding: .day, value: 7, to: weekStart) ?? now.addingTimeInterval(7 * 86400)
         return SocialPod(
@@ -1418,6 +1589,8 @@ final class SocialStore: ObservableObject {
             myPactOptIn: true,
             members: [me, brother],
             todayRibbons: [brotherRibbon],
+            yesterdayRibbons: [brotherYesterday],
+            weeklyHistoryByUser: [brotherId: previewHistory],
             weeklyGoal: SocialWeeklyPodGoal(
                 weekLabel: currentWeekLabel(now: now),
                 targetMinutes: 2400,

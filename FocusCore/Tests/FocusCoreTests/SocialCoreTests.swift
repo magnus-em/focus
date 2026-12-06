@@ -175,4 +175,51 @@ final class SocialCoreTests: XCTestCase {
         XCTAssertTrue(deleted.isEmpty)
         #endif
     }
+
+    func testRibbonCategoryTotalsBlockDepthAndPeerOverlap() throws {
+        let base = Date(timeIntervalSince1970: 1_796_029_200)
+        let myBlocks = [
+            SocialProjector.RibbonBlockInput(start: base.addingTimeInterval(300 * 60), end: base.addingTimeInterval(360 * 60), label: "Coding", isBreak: false, isFocus: true, verified: true),
+            SocialProjector.RibbonBlockInput(start: base.addingTimeInterval(362 * 60), end: base.addingTimeInterval(392 * 60), label: "Math", isBreak: false, isFocus: true, verified: true),
+            SocialProjector.RibbonBlockInput(start: base.addingTimeInterval(450 * 60), end: base.addingTimeInterval(510 * 60), label: "Coding", isBreak: false, isFocus: true, verified: true),
+        ]
+        let mine = SocialProjector.buildDayRibbon(
+            userId: "u1", displayName: "Magnus", localDayKey: "2026-12-06", rolloverStart: base,
+            blocks: myBlocks, dailyGoalMinutes: 240, longestUnbrokenMinutes: 60, tier: .story
+        )
+        // Adjacent Coding + Math stay distinct segments because their categories differ.
+        XCTAssertEqual(mine.segments.count, 3)
+        XCTAssertEqual(mine.segments[0].category, "Coding")
+        XCTAssertEqual(mine.segments[1].category, "Math")
+        XCTAssertEqual(mine.categoryTotals.first?.category, "Coding")
+        XCTAssertEqual(mine.categoryTotals.first?.minutes, 120)
+        XCTAssertEqual(mine.categoryTotals.last?.category, "Math")
+        XCTAssertEqual(mine.categoryTotals.last?.minutes, 30)
+        // 300..392 merges into 1 logical focus block (2m gap <= 5m) + 450..510 = 2 blocks, avg 76m.
+        XCTAssertEqual(mine.focusBlockStats.count, 2)
+        XCTAssertEqual(mine.focusBlockStats.averageMinutes, 76)
+        XCTAssertEqual(SocialDayRibbon.formatRolloverMinute(300), "9a")
+        XCTAssertEqual(SocialDayRibbon.formatRolloverMinute(342), "9:42a")
+
+        let peerBlocks = [
+            SocialProjector.RibbonBlockInput(start: base.addingTimeInterval(330 * 60), end: base.addingTimeInterval(420 * 60), label: "Writing", isBreak: false, isFocus: true, verified: true),
+            SocialProjector.RibbonBlockInput(start: base.addingTimeInterval(480 * 60), end: base.addingTimeInterval(540 * 60), label: "Writing", isBreak: false, isFocus: true, verified: true),
+        ]
+        let peer = SocialProjector.buildDayRibbon(
+            userId: "u2", displayName: "Brother", localDayKey: "2026-12-06", rolloverStart: base,
+            blocks: peerBlocks, dailyGoalMinutes: 240, longestUnbrokenMinutes: 90, tier: .story
+        )
+        let overlap = SocialProjector.overlapWithPeers(myRibbon: mine, peerRibbons: [peer])
+        // Overlaps: 330..360 (30m) + 362..392 (30m, 2m gap stays separate) + 480..510 (30m) = 90m.
+        XCTAssertEqual(overlap.totalMinutes, 90)
+        XCTAssertEqual(overlap.spans.count, 3)
+
+        // Legacy JSON without `category`, `yesterdayRibbons`, or `weeklyHistoryByUser` decodes cleanly.
+        let legacyPodJSON = """
+        {"id":"p1","name":"Brothers","inviteCode":"ABCD-123","style":"Brother Pact","myPrivacyTier":2,"myPactOptIn":false,"members":[],"todayRibbons":[],"wagers":[],"isLocalPreview":false,"createdAt":0}
+        """.data(using: .utf8)!
+        let decodedPod = try JSONDecoder().decode(SocialPod.self, from: legacyPodJSON)
+        XCTAssertTrue(decodedPod.yesterdayRibbons.isEmpty)
+        XCTAssertTrue(decodedPod.weeklyHistoryByUser.isEmpty)
+    }
 }

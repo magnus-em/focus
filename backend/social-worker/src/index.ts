@@ -1,6 +1,11 @@
 import { PodRoom } from "./podRoom";
 import { renderLandingHTML } from "./landing";
-import { computeDailyPoints, computeWeeklyPodGoal } from "./protocol";
+import {
+  computeDailyPoints,
+  computeWeeklyHistory,
+  computeWeeklyPodGoal,
+  redactRibbonPayload,
+} from "./protocol";
 
 export { PodRoom };
 
@@ -308,8 +313,11 @@ export default {
       if (!membership) return Response.json({ error: "Not a member of this Pod" }, { status: 403 });
 
       const dayKey = url.searchParams.get("day") || new Date().toISOString().slice(0, 10);
-      const weekStartDate = new Date(Date.parse(dayKey + "T00:00:00Z") - 6 * 86400 * 1000);
+      const dayMs = Date.parse(dayKey + "T00:00:00Z");
+      const weekStartDate = new Date(dayMs - 6 * 86400 * 1000);
       const weekStartKey = Number.isNaN(weekStartDate.getTime()) ? dayKey : weekStartDate.toISOString().slice(0, 10);
+      const yesterdayDate = new Date(dayMs - 86400 * 1000);
+      const yesterdayKey = Number.isNaN(yesterdayDate.getTime()) ? dayKey : yesterdayDate.toISOString().slice(0, 10);
 
       const [memberRows, todayRibbonRows, weekRibbonRows, wagerRows] = await Promise.all([
         env.DB.prepare("SELECT user_id, privacy_tier FROM pod_members WHERE pod_id = ?")
@@ -331,12 +339,14 @@ export default {
       const tierByUser = new Map(memberRows.results.map((m) => [m.user_id, m.privacy_tier]));
       const todayRibbons = todayRibbonRows.results.map((r) => {
         const parsed = JSON.parse(r.payload_json) as Record<string, unknown>;
-        if ((tierByUser.get(r.user_id) ?? 2) < 2) {
-          parsed.segments = [];
-          parsed.headline = null;
-        }
-        return parsed;
+        return redactRibbonPayload(parsed, tierByUser.get(r.user_id) ?? 2);
       });
+      const yesterdayRibbons = weekRibbonRows.results
+        .filter((r) => r.local_day_key === yesterdayKey)
+        .map((r) => {
+          const parsed = JSON.parse(r.payload_json) as Record<string, unknown>;
+          return redactRibbonPayload(parsed, tierByUser.get(r.user_id) ?? 2);
+        });
 
       const weeklyVerifiedByUser: Record<string, number> = {};
       const dailyGoalByUser: Record<string, number> = {};
@@ -392,7 +402,13 @@ export default {
       });
 
       const weeklyGoal = computeWeeklyPodGoal("Last 7 days", weeklyVerifiedByUser, dailyGoalByUser);
-      return Response.json({ ribbons: todayRibbons, wagers, weeklyGoal });
+      const weeklyHistoryByUser = computeWeeklyHistory(
+        dayKey,
+        memberRows.results.map((m) => m.user_id),
+        weekRibbonRows.results,
+        dailyGoalByUser
+      );
+      return Response.json({ ribbons: todayRibbons, yesterdayRibbons, weeklyHistoryByUser, wagers, weeklyGoal });
     }
 
     // PUT/GET /v1/pods/:podId/ribbons/:dayKey — Compressed 24h Day Ribbon sync

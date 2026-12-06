@@ -76,6 +76,15 @@ final class AppUpdater: ObservableObject {
         Bundle.main.bundleIdentifier == Self.releaseBundleID
     }
 
+    var isSandboxRun: Bool {
+        ProcessInfo.processInfo.environment["FOCUS_SANDBOX"] == "1"
+    }
+
+    /// Only distributed release builds outside the fresh-user sandbox may poll or install GitHub releases.
+    var isUpdaterAllowed: Bool {
+        isReleaseInstall && !isSandboxRun
+    }
+
     /// Returns the running `.app` path if it's in a real writable location (not a read-only DMG or App Translocation).
     var writableBundlePath: String? {
         let path = Bundle.main.bundlePath
@@ -90,7 +99,7 @@ final class AppUpdater: ObservableObject {
     }
 
     var canAutoInstall: Bool {
-        isReleaseInstall && autoInstallEnabled && writableBundlePath != nil
+        isUpdaterAllowed && autoInstallEnabled && writableBundlePath != nil
     }
 
     var isInstalledInApplications: Bool {
@@ -205,7 +214,7 @@ final class AppUpdater: ObservableObject {
 
     func startBackgroundChecks(isBusy: @escaping () -> Bool = { false }) {
         self.isBusyProvider = isBusy
-        guard checkTimer == nil else { return }
+        guard isUpdaterAllowed, checkTimer == nil else { return }
         cleanupStaleStagingFolders()
 
         Task {
@@ -250,6 +259,10 @@ final class AppUpdater: ObservableObject {
     }
 
     func checkForUpdates(userInitiated: Bool) async {
+        guard isUpdaterAllowed else {
+            availableUpdate = nil
+            return
+        }
         guard !checking else { return }
         checking = true
         if userInitiated { statusText = "Checking for updates…" }
@@ -359,7 +372,7 @@ final class AppUpdater: ObservableObject {
 
     /// Manual 1-click install (instant if already staged in the background).
     func installAvailableUpdate() async {
-        guard let update = availableUpdate, !installing else { return }
+        guard isUpdaterAllowed, let update = availableUpdate, !installing else { return }
         guard let targetApp = writableBundlePath ?? (FileManager.default.fileExists(atPath: "/Applications/Focus.app") ? "/Applications/Focus.app" : nil) else {
             statusText = "Move Focus.app to Applications to install updates"
             return

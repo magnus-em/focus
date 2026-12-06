@@ -14,6 +14,22 @@ struct CircleView: View {
     @State private var showServerSheet = false
     @State private var showWagerSheet = false
     @State private var revealWhileFocusing = false
+    @State private var ribbonDay: RibbonDay = .today
+    @State private var hoveredSegment: HoveredRibbonSegment? = nil
+    @State private var editingHeadline = false
+    @State private var draftHeadline = ""
+
+    private enum RibbonDay: String, CaseIterable, Identifiable {
+        case today = "Today"
+        case yesterday = "Yesterday"
+        var id: String { rawValue }
+    }
+
+    private struct HoveredRibbonSegment: Equatable {
+        let userId: String
+        let displayName: String
+        let segment: SocialDayRibbon.Segment
+    }
 
     @State private var draftPodName = ""
     @State private var draftPodStyle: SocialPodStyle = .brotherPact
@@ -420,13 +436,15 @@ struct CircleView: View {
         let ringColor = colorForToken(member.colorToken)
         let elapsed = member.elapsedSeconds(at: now)
         let streak = member.liveStreakSeconds(at: now)
+        let memberRibbon = pod.todayRibbons.first(where: { $0.userId == member.userId })
+        let memberHistory = pod.weeklyHistoryByUser[member.userId] ?? (isMe ? social.myWeeklyHistory : [])
         let canJoin = !isMe && member.isLiveFocusing && !(pod.activeCoop?.participantIds.contains(social.userId) ?? false)
         let canTap = !isMe && social.myLivePresence.map {
             SocialScoring.canSendDeskTap(sender: $0, recipient: member, lastTapToRecipientAt: nil, now: now)
         } ?? false
         let canEyes = !isMe && pod.myPactOptIn && member.pactEnabled && member.status == .drifting
 
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) {
                 twinRings(
                     focusProgress: member.focusRingProgress,
@@ -463,7 +481,7 @@ struct CircleView: View {
                     }
 
                     if member.isLiveFocusing {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 7) {
                             if let cat = member.categoryLabel {
                                 Text(cat)
                                     .font(.system(size: 11, weight: .semibold))
@@ -472,6 +490,12 @@ struct CircleView: View {
                             Text(formatClock(elapsed))
                                 .font(.system(size: 12, weight: .medium).monospacedDigit())
                                 .foregroundStyle(Color.secondaryText)
+                            if let targetEnd = member.blockTargetEndAt, targetEnd > now {
+                                let remMins = max(1, Int(ceil(targetEnd.timeIntervalSince(now) / 60.0)))
+                                Text("· \(remMins)m left (\(shortClock(targetEnd)))")
+                                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(Color.secondaryText)
+                            }
                             if streak >= 60 {
                                 Label(formatClock(streak), systemImage: "flame.fill")
                                     .font(.system(size: 11, weight: .semibold).monospacedDigit())
@@ -484,13 +508,28 @@ struct CircleView: View {
                                 .padding(.vertical, 2)
                                 .background(Capsule().fill((member.verification == .verifiedDesk ? Color.good : Color.secondaryText).opacity(0.12)))
                         }
-                    } else if let line = member.headline {
-                        Text(line)
-                            .font(.system(size: 12))
+                        if !isMe, let line = member.headline ?? memberRibbon?.headline, !line.isEmpty {
+                            Text("“\(line)”")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.secondaryText)
+                                .lineLimit(1)
+                        }
+                    } else {
+                        let contextLine = idleContextLine(for: member, ribbon: memberRibbon, now: now)
+                        Text(contextLine)
+                            .font(.system(size: 12).monospacedDigit())
                             .foregroundStyle(Color.secondaryText)
                             .lineLimit(1)
                     }
                 }
+            }
+
+            if isMe {
+                myHeadlineControl(pod: pod)
+            }
+
+            if !memberHistory.isEmpty {
+                weeklyConsistencyStrip(history: memberHistory)
             }
 
             if isMe {
@@ -508,7 +547,7 @@ struct CircleView: View {
                             .background(Capsule().fill(Color.good.opacity(0.12)))
                     }
                 }
-                .frame(height: 32)
+                .frame(height: 28)
             } else {
                 HStack(spacing: 8) {
                     if canJoin {
@@ -656,69 +695,435 @@ struct CircleView: View {
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
     }
 
+    private func myHeadlineControl(pod: SocialPod) -> some View {
+        Group {
+            if editingHeadline {
+                HStack(spacing: 6) {
+                    TextField("Working on… (e.g. Lab 4, Pitch deck)", text: $draftHeadline)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(accent.opacity(0.45), lineWidth: 1))
+                        .onSubmit {
+                            social.setStatusHeadline(draftHeadline)
+                            editingHeadline = false
+                        }
+                    Button("Save") {
+                        social.setStatusHeadline(draftHeadline)
+                        editingHeadline = false
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(accent))
+                    .buttonStyle(.plainHit)
+                    Button {
+                        editingHeadline = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color.secondaryText)
+                            .frame(width: 26, height: 30)
+                    }
+                    .buttonStyle(.plainHit)
+                    .help("Cancel note edit")
+                    .accessibilityLabel("Cancel note edit")
+                }
+            } else {
+                HStack(spacing: 6) {
+                    Button {
+                        draftHeadline = social.statusHeadline
+                        editingHeadline = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: social.statusHeadline.isEmpty ? "plus.bubble" : "text.quote")
+                                .font(.system(size: 11))
+                                .foregroundStyle(social.statusHeadline.isEmpty ? Color.secondaryText : accent)
+                            Text(social.statusHeadline.isEmpty
+                                 ? "Add a short “Working on…” note"
+                                 : "Working on: \(social.statusHeadline)")
+                                .font(.system(size: 11.5, weight: social.statusHeadline.isEmpty ? .regular : .medium))
+                                .foregroundStyle(social.statusHeadline.isEmpty ? Color.secondaryText : Color.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if pod.myPrivacyTier < .story && !social.statusHeadline.isEmpty {
+                                Text("Story tier")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(Color.secondaryText)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.045)))
+                    }
+                    .buttonStyle(.plainHit)
+                    .help(pod.myPrivacyTier >= .story
+                          ? "Optional 1-line intention visible to your Pod (max 60 chars, URLs stripped)"
+                          : "Switch privacy to Day Ribbon & Story to share this note")
+
+                    if !social.statusHeadline.isEmpty {
+                        Button {
+                            social.setStatusHeadline("")
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color.secondaryText)
+                                .frame(width: 24, height: 28)
+                        }
+                        .buttonStyle(.plainHit)
+                        .help("Clear note")
+                        .accessibilityLabel("Clear working on note")
+                    }
+                }
+            }
+        }
+    }
+
+    private func idleContextLine(for member: SocialPresence, ribbon: SocialDayRibbon?, now: Date) -> String {
+        if member.status == .onBreak {
+            let mins = max(1, member.elapsedSeconds(at: now) / 60)
+            return "On break · \(mins)m"
+        }
+        if member.status == .restDay {
+            return "Rest day"
+        }
+        if member.status == .ghost {
+            return "Presence paused"
+        }
+        if let line = member.headline ?? ribbon?.headline, !line.isEmpty {
+            return line
+        }
+        if let last = ribbon?.lastFocusSegment {
+            let cat = last.category ?? SocialDayRibbon.fallbackCategoryName(for: last.colorToken)
+            let nowMin = currentRolloverMinute(at: now)
+            let delta = nowMin - last.endMin
+            if delta >= 1 && delta < 180 {
+                let ago = delta >= 60 ? "\(delta / 60)h \(delta % 60)m ago" : "\(delta)m ago"
+                return "Finished \(cat) \(ago)"
+            }
+            return "Last: \(cat) at \(SocialDayRibbon.formatRolloverMinute(last.endMin))"
+        }
+        return member.todayVerifiedMinutes > 0
+            ? "Paused · \(durationText(minutes: Double(member.todayVerifiedMinutes))) logged today"
+            : "No focus blocks yet today"
+    }
+
+    private func weeklyConsistencyStrip(history: [SocialDailyConsistency]) -> some View {
+        let days = Array(history.suffix(7))
+        let goalsMet = days.filter(\.metGoal).count
+        return HStack(spacing: 8) {
+            Text("7d")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(Color.secondaryText)
+            HStack(spacing: 6) {
+                ForEach(days) { day in
+                    let letter = weekdayInitial(for: day.dayKey)
+                    VStack(spacing: 3) {
+                        ZStack {
+                            if day.metGoal {
+                                Circle().fill(Color.good).frame(width: 11, height: 11)
+                            } else if day.restDay {
+                                Circle().strokeBorder(Color.secondaryText.opacity(0.45), style: StrokeStyle(lineWidth: 1.2, dash: [2, 2]))
+                                    .frame(width: 11, height: 11)
+                            } else if day.verifiedMinutes > 0 {
+                                Circle().fill(accent.opacity(0.22)).frame(width: 11, height: 11)
+                                Circle()
+                                    .trim(from: 0, to: min(1.0, max(0.18, day.progress)))
+                                    .stroke(accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                                    .rotationEffect(.degrees(-90))
+                                    .frame(width: 9, height: 9)
+                            } else {
+                                Circle().fill(Color.primary.opacity(0.10)).frame(width: 11, height: 11)
+                            }
+                        }
+                        Text(letter)
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(Color.secondaryText)
+                    }
+                    .help(consistencyTooltip(for: day))
+                }
+            }
+            Spacer(minLength: 4)
+            Text("\(goalsMet)/\(days.count) goals")
+                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                .foregroundStyle(goalsMet >= 5 ? Color.good : Color.secondaryText)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.035)))
+    }
+
     // MARK: - 2-Up 24h Day Ribbons
 
     private func twoUpRibbonsSection(pod: SocialPod) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
+        let ribbons = ribbonDay == .today ? pod.todayRibbons : pod.yesterdayRibbons
+        let myRibbon = ribbons.first(where: { $0.userId == social.userId })
+        let overlap = myRibbon.map { SocialProjector.overlapWithPeers(myRibbon: $0, peerRibbons: ribbons) } ?? (spans: [], totalMinutes: 0)
+        let axisTicks = ["4a", "8a", "12p", "4p", "8p", "12a", "4a"]
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Today side by side")
-                        .font(.system(size: 15, weight: .semibold))
-                    Text("Compressed 24-hour focus ribbons (4 AM to 4 AM). Shows focus rhythm and verified blocks, never raw window titles.")
+                    HStack(spacing: 8) {
+                        Text("\(ribbonDay.rawValue) side by side")
+                            .font(.system(size: 15, weight: .semibold))
+                        if overlap.totalMinutes >= 5 {
+                            Label("Locked in together \(durationText(minutes: Double(overlap.totalMinutes)))", systemImage: "person.2.fill")
+                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(Color.good)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(Color.good.opacity(0.12)))
+                        }
+                    }
+                    Text("4 AM to 4 AM timeline by category — hover any block for details. Raw titles and URLs never leave your Mac.")
                         .font(.system(size: 12))
                         .foregroundStyle(Color.secondaryText)
                 }
-                Spacer()
+                Spacer(minLength: 8)
+                HStack(spacing: 2) {
+                    ForEach(RibbonDay.allCases) { day in
+                        let selected = ribbonDay == day
+                        Button {
+                            hoveredSegment = nil
+                            ribbonDay = day
+                        } label: {
+                            Text(day.rawValue)
+                                .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? Color.primary : Color.secondaryText)
+                                .padding(.horizontal, 10)
+                                .frame(height: 28)
+                                .background {
+                                    if selected {
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(Color(nsColor: .controlBackgroundColor))
+                                            .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
+                                    }
+                                }
+                        }
+                        .buttonStyle(.plainHit)
+                    }
+                }
+                .padding(3)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
             }
 
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(pod.todayRibbons) { ribbon in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(ribbon.userId == social.userId ? "\(ribbon.displayName) (You)" : ribbon.displayName)
-                                .font(.system(size: 13, weight: .semibold))
-                            if let line = ribbon.headline {
-                                Text("· \(line)")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(Color.secondaryText)
-                                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: 14) {
+                if ribbons.isEmpty {
+                    Text(ribbonDay == .yesterday
+                         ? "No yesterday ribbons synced yet — they appear automatically as podmates finish a day."
+                         : "Start a focus block to see your side-by-side timeline.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color.secondaryText)
+                        .padding(.vertical, 8)
+                } else {
+                    TimelineView(.periodic(from: .now, by: 60)) { ctx in
+                        let nowMin = ribbonDay == .today ? currentRolloverMinute(at: ctx.date) : nil
+                        VStack(alignment: .leading, spacing: 14) {
+                            ForEach(ribbons) { ribbon in
+                                ribbonRow(ribbon: ribbon, overlapSpans: overlap.spans, nowMinute: nowMin)
+                            }
+                        }
+                    }
+
+                    // Properly aligned 4a → 4a axis ticks
+                    HStack(spacing: 0) {
+                        ForEach(Array(axisTicks.enumerated()), id: \.offset) { idx, label in
+                            Text(label)
+                                .font(.system(size: 10).monospacedDigit())
+                                .foregroundStyle(Color.secondaryText)
+                            if idx < axisTicks.count - 1 { Spacer(minLength: 0) }
+                        }
+                    }
+                    .padding(.top, 2)
+
+                    Divider().opacity(0.45)
+
+                    // Hover detail strip OR quiet visual key
+                    if let hover = hoveredSegment {
+                        let seg = hover.segment
+                        let cat = seg.kind == "break" ? "Break" : (seg.category ?? SocialDayRibbon.fallbackCategoryName(for: seg.colorToken))
+                        let rangeText = "\(SocialDayRibbon.formatRolloverMinute(seg.startMin)) – \(SocialDayRibbon.formatRolloverMinute(seg.endMin))"
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(seg.kind == "break" ? Color.secondaryText.opacity(0.45) : colorForToken(seg.colorToken))
+                                .frame(width: 8, height: 8)
+                            Text(hover.displayName)
+                                .font(.system(size: 12, weight: .semibold))
+                            Text("· \(cat)")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(seg.kind == "break" ? Color.secondaryText : colorForToken(seg.colorToken))
+                            Text("· \(rangeText) (\(durationText(minutes: Double(seg.durationMinutes))))")
+                                .font(.system(size: 12).monospacedDigit())
+                                .foregroundStyle(Color.secondaryText)
+                            if seg.kind == "deepWork" {
+                                Text(seg.verified ? "Verified" : "Timer")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(seg.verified ? Color.good : Color.secondaryText)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill((seg.verified ? Color.good : Color.secondaryText).opacity(0.12)))
                             }
                             Spacer()
-                            Text("\(durationText(minutes: Double(ribbon.verifiedFocusMinutes))) verified · 🔥 \(ribbon.longestUnbrokenMinutes)m")
-                                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                        }
+                        .frame(height: 20)
+                    } else {
+                        HStack(spacing: 14) {
+                            legendDot(color: accent.opacity(0.92), label: "Verified focus")
+                            legendDot(color: accent.opacity(0.40), label: "Manual timer")
+                            legendDot(color: Color.secondaryText.opacity(0.32), label: "Break")
+                            if !overlap.spans.isEmpty {
+                                legendDot(color: Color.orange, label: "Overlapped together")
+                            }
+                            Spacer()
+                            Text("Hover any block for exact time & category")
+                                .font(.system(size: 11))
                                 .foregroundStyle(Color.secondaryText)
                         }
-
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(Color.primary.opacity(0.06))
-                                ForEach(Array(ribbon.segments.enumerated()), id: \.offset) { _, seg in
-                                    let x = geo.size.width * CGFloat(seg.startMin) / 1440.0
-                                    let w = max(3, geo.size.width * CGFloat(seg.endMin - seg.startMin) / 1440.0)
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .fill(colorForToken(seg.colorToken).opacity(seg.verified ? 0.92 : 0.45))
-                                        .frame(width: w, height: 18)
-                                        .offset(x: x)
-                                }
-                            }
-                        }
-                        .frame(height: 18)
+                        .frame(height: 20)
                     }
                 }
-
-                HStack {
-                    ForEach(["4a", "8a", "12p", "4p", "8p", "12a", "4a"], id: \.self) { label in
-                        Text(label)
-                            .font(.system(size: 10).monospacedDigit())
-                            .foregroundStyle(Color.secondaryText)
-                        if label != "4a" || true { Spacer() }
-                    }
-                }
-                .padding(.top, 2)
             }
             .padding(16)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
+        }
+    }
+
+    private func ribbonRow(ribbon: SocialDayRibbon, overlapSpans: [SocialProjector.OverlapSpan], nowMinute: Int?) -> some View {
+        let isMe = ribbon.userId == social.userId
+        let displayLabel = isMe ? "\(ribbon.displayName) (You)" : ribbon.displayName
+        let stats = ribbon.focusBlockStats
+        let categories = ribbon.categoryTotals
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(displayLabel)
+                    .font(.system(size: 13, weight: .semibold))
+                if let line = ribbon.headline, !line.isEmpty {
+                    Text("· “\(line)”")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.secondaryText)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                HStack(spacing: 8) {
+                    if let startMin = ribbon.startMinutesAfter4AM {
+                        Text("Started \(SocialDayRibbon.formatRolloverMinute(startMin))")
+                    }
+                    if stats.count > 0 {
+                        Text("· \(stats.count) block\(stats.count == 1 ? "" : "s") (avg \(stats.averageMinutes)m)")
+                    }
+                    Text("· \(durationText(minutes: Double(ribbon.verifiedFocusMinutes))) verified · 🔥 \(ribbon.longestUnbrokenMinutes)m")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Color.primary)
+                }
+                .font(.system(size: 11.5).monospacedDigit())
+                .foregroundStyle(Color.secondaryText)
+                .lineLimit(1)
+            }
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+
+                    ForEach(Array(ribbon.segments.enumerated()), id: \.offset) { _, seg in
+                        let x = geo.size.width * CGFloat(seg.startMin) / 1440.0
+                        let w = max(4, geo.size.width * CGFloat(seg.durationMinutes) / 1440.0)
+                        let isBreak = seg.kind == "break"
+                        let fill = isBreak
+                            ? Color.secondaryText.opacity(0.28)
+                            : colorForToken(seg.colorToken).opacity(seg.verified ? 0.90 : 0.42)
+                        let isHovered = hoveredSegment?.userId == ribbon.userId && hoveredSegment?.segment == seg
+                        let segLabel = seg.category ?? SocialDayRibbon.fallbackCategoryName(for: seg.colorToken)
+
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(fill)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .strokeBorder(isHovered ? Color.primary.opacity(0.65) : .clear, lineWidth: 1.5)
+                                )
+                            if !isBreak && w >= 46 {
+                                Text(segLabel)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 4)
+                            }
+                        }
+                        .frame(width: w, height: 24)
+                        .offset(x: x)
+                        .onHover { hovering in
+                            if hovering {
+                                hoveredSegment = HoveredRibbonSegment(userId: ribbon.userId, displayName: ribbon.displayName, segment: seg)
+                            } else if hoveredSegment?.userId == ribbon.userId && hoveredSegment?.segment == seg {
+                                hoveredSegment = nil
+                            }
+                        }
+                    }
+
+                    // Co-working overlap underline indicators
+                    ForEach(overlapSpans, id: \.self) { span in
+                        let x = geo.size.width * CGFloat(span.startMin) / 1440.0
+                        let w = max(3, geo.size.width * CGFloat(span.minutes) / 1440.0)
+                        Capsule()
+                            .fill(Color.orange)
+                            .frame(width: w, height: 2.5)
+                            .offset(x: x, y: 12.5)
+                            .allowsHitTesting(false)
+                    }
+
+                    // Live "Now" vertical indicator
+                    if let nowMinute {
+                        let nx = geo.size.width * CGFloat(nowMinute) / 1440.0
+                        VStack(spacing: 0) {
+                            Circle().fill(Color.primary).frame(width: 5, height: 5)
+                            Rectangle().fill(Color.primary.opacity(0.65)).frame(width: 1.5, height: 24)
+                        }
+                        .offset(x: max(0, min(geo.size.width - 5, nx - 2.5)), y: -2.5)
+                        .allowsHitTesting(false)
+                    }
+                }
+            }
+            .frame(height: 26)
+
+            // Per-person category mix strip (explains every color on their timeline)
+            if !categories.isEmpty {
+                FlowLayout(spacing: 6) {
+                    ForEach(categories.prefix(5)) { item in
+                        let c = colorForToken(item.colorToken)
+                        HStack(spacing: 5) {
+                            Circle().fill(c).frame(width: 7, height: 7)
+                            Text(item.category)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.primary)
+                            Text(durationText(minutes: Double(item.minutes)))
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(Color.secondaryText)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(c.opacity(0.10)))
+                    }
+                }
+            } else if ribbon.segments.isEmpty && ribbon.verifiedFocusMinutes > 0 {
+                Text("Timeline details hidden by privacy tier")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.secondaryText)
+            }
+        }
+    }
+
+    private func legendDot(color: Color, label: String) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundStyle(Color.secondaryText)
         }
     }
 
@@ -1035,5 +1440,38 @@ struct CircleView: View {
         let sec = s % 60
         if h > 0 { return String(format: "%d:%02d:%02d", h, m, sec) }
         return String(format: "%d:%02d", m, sec)
+    }
+
+    private func shortClock(_ date: Date) -> String {
+        let cal = Calendar.current
+        let h24 = cal.component(.hour, from: date)
+        let m = cal.component(.minute, from: date)
+        let suffix = h24 < 12 ? "a" : "p"
+        let h12 = h24 % 12 == 0 ? 12 : h24 % 12
+        return m == 0 ? "\(h12)\(suffix)" : String(format: "%d:%02d%@", h12, m, suffix)
+    }
+
+    private func currentRolloverMinute(at date: Date) -> Int {
+        let cal = Calendar.current
+        let hour = cal.component(.hour, from: date)
+        let minute = cal.component(.minute, from: date)
+        let shiftedHour = hour < 4 ? hour + 20 : hour - 4
+        return max(0, min(1440, shiftedHour * 60 + minute))
+    }
+
+    private func weekdayInitial(for dayKey: String) -> String {
+        guard let date = ISO8601DateFormatter.dayOnly.date(from: dayKey) else { return "·" }
+        let idx = Calendar.current.component(.weekday, from: date) // 1 = Sun
+        let letters = ["", "S", "M", "T", "W", "T", "F", "S"]
+        return (1...7).contains(idx) ? letters[idx] : "·"
+    }
+
+    private func consistencyTooltip(for day: SocialDailyConsistency) -> String {
+        let dateLabel: String = {
+            guard let d = ISO8601DateFormatter.dayOnly.date(from: day.dayKey) else { return day.dayKey }
+            return d.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        }()
+        if day.restDay { return "\(dateLabel): Rest day" }
+        return "\(dateLabel): \(durationText(minutes: Double(day.verifiedMinutes))) / \(durationText(minutes: Double(day.goalMinutes)))"
     }
 }

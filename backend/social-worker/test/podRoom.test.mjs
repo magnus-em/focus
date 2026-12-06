@@ -7,7 +7,9 @@ import {
   canSendEyesBack,
   shouldFireOvertake,
   computeDailyPoints,
+  computeWeeklyHistory,
   computeWeeklyPodGoal,
+  redactRibbonPayload,
   sanitizeHeadline,
 } from "../src/protocol.ts";
 import { renderLandingHTML } from "../src/landing.ts";
@@ -126,4 +128,30 @@ test("computeWeeklyPodGoal aggregates cooperative verified minutes fairly", () =
   assert.equal(goal.targetMinutes, 240 * 5 + 180 * 5);
   assert.equal(goal.completedMinutes, 1680);
   assert.equal(goal.minutesByUser.u1, 900);
+});
+
+test("computeWeeklyHistory builds 7-day consistency rows and redactRibbonPayload enforces tier", () => {
+  const history = computeWeeklyHistory(
+    "2026-12-06",
+    ["u1", "u2"],
+    [
+      { user_id: "u1", local_day_key: "2026-12-05", verified_focus_minutes: 250, payload_json: JSON.stringify({ dailyGoalMinutes: 240, restDay: false }) },
+      { user_id: "u1", local_day_key: "2026-12-06", verified_focus_minutes: 120, payload_json: JSON.stringify({ dailyGoalMinutes: 240, restDay: false }) },
+      { user_id: "u2", local_day_key: "2026-12-06", verified_focus_minutes: 0, payload_json: JSON.stringify({ dailyGoalMinutes: 180, restDay: true }) },
+    ],
+    { u1: 240, u2: 180 }
+  );
+  assert.equal(history.u1.length, 7);
+  assert.equal(history.u1[5].dayKey, "2026-12-05");
+  assert.equal(history.u1[5].verifiedMinutes, 250);
+  assert.equal(history.u1[6].verifiedMinutes, 120);
+  assert.equal(history.u2[6].restDay, true);
+
+  const raw = { headline: "Lab 4 https://secret.dev", segments: [{ category: "Coding", startMin: 300, endMin: 360 }] };
+  const t1 = redactRibbonPayload(raw, 1);
+  assert.deepEqual(t1.segments, []);
+  assert.equal(t1.headline, null);
+  const t2 = redactRibbonPayload(raw, 2);
+  assert.equal(t2.headline, "Lab 4");
+  assert.equal(t2.segments[0].category, "Coding");
 });
