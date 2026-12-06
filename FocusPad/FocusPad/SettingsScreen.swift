@@ -23,6 +23,9 @@ struct SettingsScreen: View {
     @AppStorage(HealthImport.lastAttemptKey) private var healthLastAttempt: Double = 0
     @AppStorage(HealthImport.lastResultKey) private var healthLastResult = ""
     @AppStorage(HealthImport.lastErrorKey) private var healthLastError = ""
+    @AppStorage(MobileSensorSync.lastSyncKey) private var passiveLastSync: Double = 0
+    @AppStorage(MobileSensorSync.lastSummaryKey) private var passiveLastSummary = ""
+    @ObservedObject private var sensors = MobileSensorSync.shared
     @State private var checkingHealth = false
 
     var body: some View {
@@ -181,6 +184,33 @@ struct SettingsScreen: View {
             }
 
             Section("Activity Log on the Mac") {
+                Toggle("Passive Motion, Places & Safari sync", isOn: Binding(
+                    get: { sensors.enabled },
+                    set: { sensors.enabled = $0 }
+                ))
+                Text("Zero manual switching: uses iPhone's 7-day hardware motion log (Commute/Run), low-power CLVisit places (Home/Gym/Library), HealthKit standing/steps (Cooking), and Focus's Safari Web Extension to feed your Mac's Dual-Layer timeline.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if !sensors.motionAuthorized || !sensors.locationAuthorized {
+                    Button("Grant Motion & Places Access") {
+                        sensors.requestPermissionsAndStart()
+                    }
+                } else {
+                    Button(sensors.syncing ? "Syncing…" : "Sync mobile signals now") {
+                        Task {
+                            await sensors.syncAll(force: true)
+                            await HealthImport.syncPhysicalBuckets()
+                        }
+                    }
+                    .disabled(sensors.syncing || !sensors.enabled)
+                }
+                if passiveLastSync > 0 {
+                    LabeledContent("Last sync", value: Date(timeIntervalSince1970: passiveLastSync).formatted(date: .omitted, time: .shortened))
+                }
+                if !passiveLastSummary.isEmpty {
+                    Text(passiveLastSummary).font(.caption).foregroundStyle(.secondary)
+                }
+                Text("Safari extension: enable Focus in Settings → Safari → Extensions for accurate active-tab + media tracking (immune to Screen Time ghost tabs).")
+                    .font(.caption).foregroundStyle(.secondary)
                 if UIDevice.current.userInterfaceIdiom == .pad {
                     HStack {
                         Text("Screen notes")
@@ -190,7 +220,7 @@ struct SettingsScreen: View {
                     Text("Tap the button and Start Broadcast. Every 15s the screen is read on this iPad and turned into study notes by Apple Intelligence; only the title and notes go to your Mac's activity log. Stop it from the red pill or Control Center.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Text("App tracking: in Shortcuts → Automation → New → App, pick the apps, choose Is Opened (and another for Is Closed), Run Immediately, then add Focus's \"Log App\" action with the app's name.")
+                Text("Optional app buckets: in Shortcuts → Automation → App, group apps into 5 silent buckets (Social, Video, Messaging, Reading, AI) with Run Immediately + Notify Off → Focus's \"Log Activity Bucket\".")
                     .font(.caption).foregroundStyle(.secondary)
             }
 

@@ -5,6 +5,9 @@ import FocusCore
 final class PadSettings: ObservableObject {
 
     // Synced (UserDefaults + iCloud KVS via SyncedDefaults)
+    @Published var countUpTimer: Bool {
+        didSet { sd.set(countUpTimer, forKey: "countUpTimer") }
+    }
     @Published var workMinutes: Double {
         didSet { sd.set(workMinutes, forKey: "workMinutes") }
     }
@@ -75,6 +78,7 @@ final class PadSettings: ObservableObject {
     init() {
         let d = UserDefaults.standard
         d.register(defaults: [
+            "countUpTimer": true,
             "workMinutes": 25.0,
             "shortBreakMinutes": 10.0,
             "dailyGoalHours": 4,
@@ -92,6 +96,7 @@ final class PadSettings: ObservableObject {
             "commitmentEnabled": true,
             "cloudKitSyncEnabled": true,
         ])
+        countUpTimer = d.bool(forKey: "countUpTimer")
         workMinutes = d.double(forKey: "workMinutes")
         breakMinutes = d.double(forKey: "shortBreakMinutes")
         dailyGoalHours = d.integer(forKey: "dailyGoalHours")
@@ -153,6 +158,7 @@ final class PadSettings: ObservableObject {
         sd.isReloading = true
         defer { sd.isReloading = false }
         let d = UserDefaults.standard
+        countUpTimer = d.bool(forKey: "countUpTimer")
         workMinutes = d.double(forKey: "workMinutes")
         breakMinutes = d.double(forKey: "shortBreakMinutes")
         dailyGoalHours = d.integer(forKey: "dailyGoalHours")
@@ -187,6 +193,7 @@ final class PadSettings: ObservableObject {
 
     var engineSettings: FocusTimerEngine.Settings {
         .init(
+            countUpTimer: countUpTimer,
             workMinutes: workMinutes,
             breakMinutes: breakMinutes,
             dailyGoalHours: dailyGoalHours,

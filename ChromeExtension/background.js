@@ -861,6 +861,218 @@ async function syncLeetCode(state) {
   }
 }
 
+// MARK: - Passive mobile YouTube watch history
+
+// Syncs recent YouTube watch history (including native iPhone/iPad YouTube app
+// watches) using the user's already-signed-in Chrome session. Focus deduplicates
+// against Mac screen spans so only non-Mac watches become mobile/ambient items.
+const MOBILE_YT_EVERY_MS = 15 * 60_000;
+
+function parseClockDurationSeconds(text) {
+  if (!text || typeof text !== 'string') return null;
+  const parts = text.trim().split(':').map((n) => Number(n));
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return null;
+}
+
+function parseRelativeTimeMs(label, nowMs = Date.now()) {
+  if (!label || typeof label !== 'string') return null;
+  const clean = label.replace(/\u202f|\u00a0/g, ' ').trim();
+  const m = clean.match(/^(?:(Today|Yesterday|[A-Z][a-z]{2}\s+\d{1,2}(?:,\s*\d{4})?)\s*,?\s*)?(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (!m) return null;
+  const dayToken = (m[1] || 'Today').trim();
+  let hour = Number(m[2]);
+  const minute = Number(m[3]);
+  const ampm = m[4].toUpperCase();
+  if (ampm === 'PM' && hour < 12) hour += 12;
+  if (ampm === 'AM' && hour === 12) hour = 0;
+
+  const d = new Date(nowMs);
+  d.setSeconds(0, 0);
+  if (/^today$/i.test(dayToken)) {
+    d.setHours(hour, minute, 0, 0);
+    if (d.getTime() > nowMs + 5 * 60_000) d.setDate(d.getDate() - 1);
+    return d.getTime();
+  }
+  if (/^yesterday$/i.test(dayToken)) {
+    d.setDate(d.getDate() - 1);
+    d.setHours(hour, minute, 0, 0);
+    return d.getTime();
+  }
+  const parsed = Date.parse(`${dayToken}, ${d.getFullYear()} ${hour}:${String(minute).padStart(2, '0')}`);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function collectYouTubeFeedMetadata(node, out) {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const child of node) collectYouTubeFeedMetadata(child, out);
+    return;
+  }
+  const vr = node.videoRenderer;
+  if (vr && typeof vr.videoId === 'string') {
+    const title = vr.title?.runs?.map((r) => r.text).join('') || vr.title?.simpleText || '';
+    const channel = vr.ownerText?.runs?.map((r) => r.text).join('')
+      || vr.longBylineText?.runs?.map((r) => r.text).join('') || '';
+    const durText = vr.lengthText?.simpleText || vr.lengthText?.runs?.map((r) => r.text).join('') || '';
+    const durationSeconds = parseClockDurationSeconds(durText);
+    if (!out.has(vr.videoId)) {
+      out.set(vr.videoId, { title, channel, durationSeconds });
+    }
+    return;
+  }
+  for (const val of Object.values(node)) collectYouTubeFeedMetadata(val, out);
+}
+
+async function fetchYouTubeFeedDurations() {
+  const map = new Map();
+  try {
+    const r = await fetch('https://www.youtube.com/feed/history', {
+      credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(15000),
+    });
+    if (!r.ok) return map;
+    const html = await r.text();
+    const match = html.match(/var\s+ytInitialData\s*=\s*(\{[\s\S]*?\});\s*<\/script>/);
+    if (!match) return map;
+    collectYouTubeFeedMetadata(JSON.parse(match[1]), map);
+  } catch {
+    // Non-fatal: timestamps from My Activity still work with default duration caps.
+  }
+  return map;
+}
+
+function extractMyActivityYouTubeItems(html, metaById, nowMs = Date.now()) {
+  const items = [];
+  const seen = new Set();
+
+  // Strategy 1: Parse structured AF_initDataCallback JSON arrays (carry exact UTC microseconds).
+  const cbRegex = /AF_initDataCallback\(\{[\s\S]*?data\s*:\s*(\[[\s\S]*?\])\s*,\s*sideChannel/g;
+  let m;
+  while ((m = cbRegex.exec(html)) !== null) {
+    let parsed;
+    try { parsed = JSON.parse(m[1]); } catch { continue; }
+    const walk = (node) => {
+      if (!Array.isArray(node)) return;
+      const flatStrings = node.filter((x) => typeof x === 'string');
+      const ytUrl = flatStrings.find((s) => /https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/watch\?v=|youtu\.be\/)[\w-]{6,}/.test(s));
+      if (ytUrl) {
+        const idMatch = ytUrl.match(/(?:v=|youtu\.be\/)([\w-]{6,15})/);
+        if (idMatch) {
+          const vid = idMatch[1];
+          // Look for 16-digit UTC microseconds or 13-digit ms timestamps inside this entry or immediate children.
+          let watchedAt = null;
+          const scanTs = (arr, depth = 0) => {
+            if (!Array.isArray(arr) || depth > 3 || watchedAt) return;
+            for (const x of arr) {
+              if (typeof x === 'number' && x > 1_600_000_000_000_000 && x < 2_200_000_000_000_000) {
+                watchedAt = Math.floor(x / 1000);
+                return;
+              }
+              if (typeof x === 'string' && /^\d{16}$/.test(x)) {
+                watchedAt = Math.floor(Number(x) / 1000);
+                return;
+              }
+              if (Array.isArray(x)) scanTs(x, depth + 1);
+            }
+          };
+          scanTs(node);
+          if (!watchedAt) {
+            for (const s of flatStrings) {
+              const t = parseRelativeTimeMs(s, nowMs);
+              if (t) { watchedAt = t; break; }
+            }
+          }
+          if (watchedAt && nowMs - watchedAt <= 48 * 3600_000) {
+            const meta = metaById.get(vid);
+            const rawTitle = flatStrings.find((s) => s !== ytUrl && s.length > 3 && !/^https?:\/\//.test(s) && !/^Watched\s*$/i.test(s)) || '';
+            const title = (meta?.title || rawTitle.replace(/^Watched\s+/i, '')).trim();
+            const key = `${vid}:${Math.floor(watchedAt / 300_000)}`;
+            if (title && !seen.has(key)) {
+              seen.add(key);
+              items.push({
+                id: vid,
+                title,
+                channel: meta?.channel || null,
+                url: `https://www.youtube.com/watch?v=${vid}`,
+                watchedAt,
+                durationSeconds: meta?.durationSeconds ?? null,
+              });
+            }
+          }
+        }
+      }
+      for (const child of node) if (Array.isArray(child)) walk(child);
+    };
+    walk(parsed);
+  }
+
+  // Strategy 2: Fallback HTML link + nearby clock time parsing.
+  if (!items.length) {
+    const linkRe = /href="(https:\/\/www\.youtube\.com\/watch\?v=([\w-]{6,15})[^"]*)"[^>]*>([^<]{3,200})<\/a>[\s\S]{0,600}?(\b(?:Today|Yesterday)?\s*,?\s*\d{1,2}:\d{2}\s*(?:AM|PM)\b)/gi;
+    let lm;
+    while ((lm = linkRe.exec(html)) !== null) {
+      const vid = lm[2];
+      const watchedAt = parseRelativeTimeMs(lm[4], nowMs);
+      if (!watchedAt || nowMs - watchedAt > 48 * 3600_000) continue;
+      const meta = metaById.get(vid);
+      const title = (meta?.title || lm[3]).replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').trim();
+      const key = `${vid}:${Math.floor(watchedAt / 300_000)}`;
+      if (title && !seen.has(key)) {
+        seen.add(key);
+        items.push({
+          id: vid,
+          title,
+          channel: meta?.channel || null,
+          url: `https://www.youtube.com/watch?v=${vid}`,
+          watchedAt,
+          durationSeconds: meta?.durationSeconds ?? null,
+        });
+      }
+    }
+  }
+  return items.slice(0, 40);
+}
+
+async function syncMobileYouTubeHistory(state) {
+  if (!state?.connected) return;
+  const { mobileYtAt = 0, mobileYtSent = [] } = await local.get(['mobileYtAt', 'mobileYtSent']);
+  if (Date.now() - mobileYtAt < MOBILE_YT_EVERY_MS) return;
+  const { mobileYtRunning = 0 } = await session.get('mobileYtRunning');
+  if (Date.now() - mobileYtRunning < 3 * 60_000) return;
+  await session.set({ mobileYtRunning: Date.now() });
+  try {
+    const [actRes, metaById] = await Promise.all([
+      fetch('https://myactivity.google.com/product/youtube?hl=en', {
+        credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(15000),
+      }),
+      fetchYouTubeFeedDurations(),
+    ]);
+    await local.set({ mobileYtAt: Date.now() });
+    if (!actRes.ok) return;
+    const html = await actRes.text();
+    const extracted = extractMyActivityYouTubeItems(html, metaById, Date.now());
+    const sentSet = new Set(mobileYtSent);
+    const fresh = extracted.filter((it) => !sentSet.has(`${it.id}:${Math.floor(it.watchedAt / 300_000)}`));
+    if (!fresh.length) return;
+    const r = await fetch(API + '/mobile/youtube', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: fresh }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (r.ok) {
+      const nextSent = [...mobileYtSent, ...fresh.map((it) => `${it.id}:${Math.floor(it.watchedAt / 300_000)}`)].slice(-250);
+      await local.set({ mobileYtSent: nextSent });
+    }
+  } catch {
+    // Non-fatal; retries on next 15-min interval.
+  } finally {
+    await session.set({ mobileYtRunning: 0 });
+  }
+}
+
 async function currentDomain() {
   const win = await chrome.windows.getLastFocused().catch(() => null);
   if (!win || !win.focused) return null;
@@ -1076,6 +1288,7 @@ chrome.alarms.onAlarm.addListener(async (a) => {
   await flush();
   await flushReadLater();
   await syncLeetCode(state);
+  await syncMobileYouTubeHistory(state);
 });
 ensureAlarm();
 

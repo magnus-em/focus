@@ -132,6 +132,7 @@ struct FocusApp: App {
 
         let browser = BrowserStore(container: focusContainer)
         _browserStore        = StateObject(wrappedValue: browser)
+        Task { @MainActor in CrossDeviceStore.shared.attach(sessionStore: store) }
 
         let openMain: (DashboardDestination?) -> Void = { section in
             dashboard.open(

@@ -97,6 +97,7 @@ extension Color {
 /// story in blocks with fixes on the row they're about, and what was learned.
 struct DayStoryPage: View {
     @ObservedObject var model: DayStoryModel
+    @ObservedObject private var crossDevice = CrossDeviceStore.shared
     let day: Date
     let focusMinutes: Double
     let goalHours: Double
@@ -225,8 +226,17 @@ struct DayStoryPage: View {
 
     private func glance(_ story: DayStory.Story) -> some View {
         let fixes = visible(story.fixes)
+        let fused = isToday ? crossDevice.todayResult : crossDevice.fused(for: day)
+        let ambientMins = fused.ambientStudyMinutes
         return HStack(alignment: .top, spacing: 36) {
             fact("Focus time", durationText(minutes: focusMinutes), goalLine, color: focusMinutes >= goalHours * 60 ? .good : .primary)
+            if ambientMins >= 1 {
+                let courses = Array(Set(fused.concurrentActivities.filter(\.isStudy).compactMap(\.course))).sorted()
+                let caption = courses.isEmpty
+                    ? "Mobile study alongside life blocks (separate from Deep Focus)"
+                    : "Alongside life blocks (\(courses.prefix(2).joined(separator: ", ")))"
+                fact("Ambient study", "+\(durationText(minutes: ambientMins))", caption, color: .primary)
+            }
             if let top = story.courses.first {
                 fact("Most studied", top.code, courseLine(top), color: .primary)
             }
@@ -288,12 +298,21 @@ struct DayStoryPage: View {
     }
 
     private func quietRow(_ b: DayStory.Block) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(clock(b.start)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Color.secondaryText)
-                .frame(width: 64, alignment: .leading)
-            Circle().fill(categoryColor(b.category ?? "")).frame(width: 7, height: 7)
-            Text("\(b.title) · \(durationText(minutes: span(b)))\(b.moments.first.flatMap { DayStory.restates($0.text, title: b.title) ? nil : " · " + DayStory.twelveHour($0.text) } ?? "")")
-                .font(.system(size: 13)).foregroundStyle(Color.secondaryText).lineLimit(1)
+        let overlays = crossDevice.overlappingConcurrent(for: b.start, end: b.end, on: day)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(clock(b.start)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Color.secondaryText)
+                    .frame(width: 64, alignment: .leading)
+                Circle().fill(categoryColor(b.category ?? "")).frame(width: 7, height: 7)
+                Text("\(b.title) · \(durationText(minutes: span(b)))\(b.moments.first.flatMap { DayStory.restates($0.text, title: b.title) ? nil : " · " + DayStory.twelveHour($0.text) } ?? "")")
+                    .font(.system(size: 13)).foregroundStyle(Color.secondaryText).lineLimit(1)
+            }
+            if !overlays.isEmpty {
+                ForEach(overlays.prefix(2)) { ov in
+                    concurrentOverlayPill(ov)
+                        .padding(.leading, 76)
+                }
+            }
         }
         .padding(.vertical, 8)
     }
@@ -301,6 +320,7 @@ struct DayStoryPage: View {
     private func blockRow(_ b: DayStory.Block) -> some View {
         let showAll = expanded.contains(b.start)
         let moments = showAll ? b.moments : Array(b.moments.prefix(4))
+        let overlays = crossDevice.overlappingConcurrent(for: b.start, end: b.end, on: day)
         return HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(clock(b.start)).font(.system(size: 13, weight: .medium)).monospacedDigit()
@@ -320,6 +340,13 @@ struct DayStoryPage: View {
                     if b.running {
                         Text("Running").font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(b.category.map(categoryColor) ?? .accentColor)
+                    }
+                }
+                if !overlays.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(overlays.prefix(3)) { ov in
+                            concurrentOverlayPill(ov)
+                        }
                     }
                 }
                 ForEach(moments) { m in momentRow(m, timed: b.moments.count > 1) }
@@ -454,6 +481,7 @@ struct DayStoryPage: View {
                     }
                 }
             }
+            crossDeviceCard
             if !story.hasCoach {
                 card {
                     Text("Only your tracking").font(.system(size: 14, weight: .semibold))
@@ -472,6 +500,142 @@ struct DayStoryPage: View {
                 if let spent = model.spent {
                     Text("AI notes cost \(spent < 1 ? "\(Int((spent * 100).rounded()))¢" : String(format: "$%.2f", spent)) today")
                         .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func concurrentOverlayPill(_ ov: CrossDeviceFusion.ConcurrentActivity) -> some View {
+        let icon: String = switch ov.source {
+        case .youtubeMobile: "play.rectangle.fill"
+        case .podcast: "headphones"
+        case .ipadNotes: "pencil.and.outline"
+        case .safariExtension, .chromeSynced: "safari"
+        case .iosApp: "iphone"
+        }
+        let tag = [ov.course, ov.category].compactMap { $0 }.joined(separator: " · ")
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(categoryColor(ov.category))
+            Text(tag)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(categoryColor(ov.category))
+            Text(ov.title)
+                .font(.system(size: 11.5))
+                .lineLimit(1)
+            Text("· \(durationText(minutes: max(1, ov.minutes)))")
+                .font(.system(size: 11))
+                .monospacedDigit()
+                .foregroundStyle(Color.secondaryText)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(categoryColor(ov.category).opacity(0.10))
+        )
+        .help("\(ov.device) (\(ov.detail ?? ov.source.rawValue)) · \(clock(ov.start))–\(clock(ov.end))")
+    }
+
+    @ViewBuilder
+    private var crossDeviceCard: some View {
+        let fused = isToday ? crossDevice.todayResult : crossDevice.fused(for: day)
+        if !fused.concurrentActivities.isEmpty || !fused.physicalBlocks.isEmpty || !fused.unlabeledPlaces.isEmpty {
+            card {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Across devices").font(.system(size: 14, weight: .semibold))
+                    Text("Passive iPhone/iPad content & physical context")
+                        .font(.system(size: 11.5)).foregroundStyle(Color.secondaryText)
+                }
+
+                if !fused.concurrentActivities.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(fused.concurrentActivities.prefix(5)) { item in
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Circle().fill(categoryColor(item.category)).frame(width: 6, height: 6)
+                                    Text([item.course, item.category].compactMap { $0 }.joined(separator: " · "))
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(categoryColor(item.category))
+                                    Spacer()
+                                    Text("\(clock(item.start)) · \(durationText(minutes: max(1, item.minutes)))")
+                                        .font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Color.secondaryText)
+                                }
+                                Text(item.title)
+                                    .font(.system(size: 12))
+                                    .lineLimit(2)
+                                if let primary = item.attachedToPrimary {
+                                    Text("While \(primary) · \(item.device)")
+                                        .font(.system(size: 10.5)).foregroundStyle(Color.secondaryText)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if !fused.physicalBlocks.isEmpty {
+                    Divider().opacity(0.4)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Detected away stretches")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.secondaryText)
+                        ForEach(fused.physicalBlocks.prefix(4)) { pb in
+                            HStack(alignment: .center, spacing: 8) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("\(pb.label) · \(durationText(minutes: pb.minutes))")
+                                        .font(.system(size: 12, weight: .medium))
+                                    Text("\(clock(pb.start))–\(clock(pb.end)) · \(pb.reason)")
+                                        .font(.system(size: 10.5)).foregroundStyle(Color.secondaryText)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                Button("Fill") {
+                                    let fix = DayStory.Fix(
+                                        kind: .untracked(seen: pb.category),
+                                        start: pb.start, end: pb.end,
+                                        tracked: nil, suggestion: pb.category
+                                    )
+                                    apply(fix, pb.category)
+                                }
+                                .font(.system(size: 11, weight: .semibold))
+                                .buttonStyle(.plainHit)
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(Capsule().fill(Color.primary.opacity(0.08)))
+                            }
+                        }
+                    }
+                }
+
+                if let place = fused.unlabeledPlaces.first {
+                    Divider().opacity(0.4)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Name a frequent place (\(Int(place.totalMinutes.rounded()))m visited)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.secondaryText)
+                        FlowLayout(spacing: 6) {
+                            ForEach([
+                                ("Home", "Home", true),
+                                ("Library", "HW", false),
+                                ("CS Building", "SWE", false),
+                                ("Gym", "Exercise", false),
+                                ("Dining", "Meals", false)
+                            ], id: \.0) { preset in
+                                Button(preset.0) {
+                                    crossDevice.labelPlace(
+                                        name: preset.0, category: preset.1,
+                                        latitude: place.latitude, longitude: place.longitude,
+                                        isHome: preset.2
+                                    )
+                                }
+                                .font(.system(size: 11, weight: .medium))
+                                .buttonStyle(.plainHit)
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(Capsule().fill(Color.primary.opacity(0.07)))
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -27,6 +27,8 @@ targets:
         embed: true
       - target: FocusBroadcast
         embed: true
+      - target: FocusSafariExtension
+        embed: true
     info:
       path: FocusPad/Info.plist
       properties:
@@ -51,10 +53,14 @@ targets:
               - focus
         UIBackgroundModes:
           - remote-notification
+          - location
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         NSLocalNetworkUsageDescription: "Focus uses your local network to sync the timer instantly between your iPad and Mac on the same Wi-Fi."
-        NSHealthShareUsageDescription: "Focus fills untracked time in your day log with Sleep from Apple Health sleep data and Exercise from your workouts."
+        NSHealthShareUsageDescription: "Focus fills untracked time in your day log with Sleep from Apple Health sleep data, Exercise from workouts, and standing/step activity for passive physical context."
+        NSMotionUsageDescription: "Focus reads your device's hardware motion log (walking, running, transit) to fill Commute and Exercise gaps automatically without manual category switching."
+        NSLocationWhenInUseUsageDescription: "Focus uses low-power place visits (Home, Library, Gym) to provide passive context for untracked stretches on your Mac's timeline."
+        NSLocationAlwaysAndWhenInUseUsageDescription: "Focus uses low-power CLVisit arrivals and departures in the background to sync passive motion and place context to your Mac without draining battery."
         NSBonjourServices:
           - _focus-timer._tcp
           - _focus-timer._udp
@@ -123,6 +129,36 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.magnus.focus.iPad.broadcast
         CODE_SIGN_ENTITLEMENTS: FocusBroadcast/FocusBroadcast.entitlements
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: MUR9TJXP6S
+        SWIFT_VERSION: "5.9"
+        GENERATE_INFOPLIST_FILE: NO
+
+  FocusSafariExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: FocusSafariExtension
+        excludes:
+          - Resources/**
+    resources:
+      - path: FocusSafariExtension/Resources
+        buildPhase: resources
+    dependencies:
+      - sdk: SafariServices.framework
+    info:
+      path: FocusSafariExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Focus Mobile Activity
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.Safari.web-extension
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SafariWebExtensionHandler
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.magnus.focus.iPad.safari-extension
+        CODE_SIGN_ENTITLEMENTS: FocusSafariExtension/FocusSafariExtension.entitlements
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: MUR9TJXP6S
         SWIFT_VERSION: "5.9"

@@ -2,7 +2,19 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-12-06 (Personal-media `Leisure` invariant + `SessionContinuity`/`WorkContext` feedback-loop fix for Apple Photos counted as School/SWE; Persistent Working Context Graph + hands-free auto-switch).
+Last touched: 2026-12-06 (Unified Passive Cross-Device Tracking & Dual-Layer Timeline across Mac, Chrome Extension, and FocusPad + Safari Web Extension; Personal-media `Leisure` invariant; Persistent Working Context Graph + hands-free auto-switch).
+
+## Unified Passive Cross-Device Tracking & Dual-Layer Timeline — 12/06
+
+- **Engine & Model** (`FocusCore/CrossDeviceFusion.swift`, `FocusCore/DeviceActivity.swift`, `CrossDeviceFusionTests.swift`):
+  - Extended `DeviceActivity` CloudKit schema backwards-compatibly with `.motion`, `.visit`, `.healthBucket`, `.web`, `url`, `metadata`, and batch saves (`DeviceActivityCloud.saveBatch`).
+  - Built pure `CrossDeviceFusion` engine: anti-inflation gate (`cleanAppSpans` merges `<15s` Control Center bounces, caps unclosed opens by bucket prior, clips on active Mac input, rejects Sleep/Workout ghosts), physical context inference (`CoreMotion` Commute/Exercise, `CLVisit` labeled places, HealthKit step/stand mealtime Home/Cooking heuristic), and Dual-Layer `ConcurrentActivity` overlays (Layer-2 Ambient Study attached alongside physical blocks like `Meals + Core Dumped (CPSC 3231)` without double-counting 24h wall clock).
+- **Mac Hub + Local Collectors** (`Sources/CrossDeviceStore.swift`, `#if FOCUS_LOCAL` `Sources/Local/MobileFootprints/MobileFootprintCollector.swift`, `Sources/BrowserBridge.swift`, `Sources/ScreenWatcher.swift`, `Sources/DayStoryView.swift`, `ChromeExtension/background.js`):
+  - Added passive 15-min mobile YouTube history sync (`myactivity.google.com/product/youtube` + `youtube.com/feed/history` duration join → `POST /mobile/youtube`), local Chrome `SOURCE_SYNCED` History SQLite copy reader, iCloud Drive Notability/GoodNotes/PDF modification scanner, and Apple Podcasts synced library reader; mobile study footprints feed directly into `WorkContextStore`.
+  - Upgraded `ScreenWatcher.deviceBlocks` to use `CrossDeviceFusion.cleanAppSpans` and surfaced `Ambient study` glance metric, inline Layer-2 overlay pills, inferred physical away blocks (1-click Fill), and 1-click `CLVisit` place naming in `DayStoryView`.
+- **iPhone / iPad (`FocusPad`)**:
+  - Added `MobileSensorSync.swift` (`CMMotionActivityManager` 7d log + `CLVisit` background wakeups + Safari extension queue bridge), `HealthImport.syncPhysicalBuckets` (10-min step/stand buckets), upgraded `LogAppIntent` + 5-bucket `LogActivityBucketIntent`, synced `countUpTimer` in `PadSettings`, and added `FocusSafariExtension` target in `FocusPad/project.yml`.
+- **Pending user device steps**: Reload the Chrome extension (`chrome://extensions` → Focus Blocker → reload) to activate passive mobile YouTube history sync; run `./install_ios.sh` with iPhone/iPad unlocked to install the new passive sensors + `FocusSafariExtension`, then grant Motion/Places in `FocusPad → Settings` and enable Focus in iOS `Settings → Safari → Extensions`.
 
 ## Personal-Media `Leisure` Rule & Feedback-Loop Fix (Photos Counted as School) — 12/06
 

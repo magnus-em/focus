@@ -76,6 +76,7 @@ final class BrowserBridge: ObservableObject {
     var onDarkPages: ((DarkPages) -> Void)?
     var onReaderSave: (@MainActor (ReaderPage) async -> (status: String, error: String?))?
     var onLeetCodeHistory: (@MainActor (Data) -> Void)?
+    var onMobileYouTube: (@MainActor (Data) -> Void)?
 
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "com.magnus.focus.browser-bridge")
@@ -297,6 +298,13 @@ final class BrowserBridge: ObservableObject {
             Task { @MainActor in
                 self.lastContact = Date()
                 self.onLeetCodeHistory?(body)
+                self.queue.async { self.respond(conn, status: "200 OK", json: Data(#"{"ok":true}"#.utf8)) }
+            }
+        case ("POST", "/mobile/youtube"):
+            let body = req.body
+            Task { @MainActor in
+                self.lastContact = Date()
+                self.onMobileYouTube?(body)
                 self.queue.async { self.respond(conn, status: "200 OK", json: Data(#"{"ok":true}"#.utf8)) }
             }
         case ("POST", "/youtube"):

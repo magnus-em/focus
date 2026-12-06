@@ -281,6 +281,10 @@ final class ScreenWatcher: ObservableObject {
     func start(settings: AppSettings) {
         self.settings = settings
         WorkContextStore.shared.start(settings: settings)
+        CrossDeviceStore.shared.start(settings: settings)
+        #if FOCUS_LOCAL
+        if LocalFeatures.isEnabled { MobileFootprintCollector.shared.start() }
+        #endif
         CoachEpisodeStore.shared.start()
         WindowTimelineRecorder.shared.start(settings: settings)
         AIChatStore.shared.start(settings: settings)
@@ -841,6 +845,7 @@ final class ScreenWatcher: ObservableObject {
         ioQueue.async {
             if let data = try? JSONEncoder().encode(snapshotDevices) { try? data.write(to: targetURL, options: .atomic) }
         }
+        CrossDeviceStore.shared.refreshToday()
     }
 
     private func categoryForApp(_ app: String, device: String) async -> String? {
@@ -853,8 +858,9 @@ final class ScreenWatcher: ObservableObject {
         return await ScreenLabeler.classify(app: app, title: "\(app) app on an \(device)", text: "", categories: candidates)?.0
     }
 
-    /// App opens become spans that last until the next open/close on that
-    /// device (at most 30 min); runs of the same app form one block.
+    /// App opens become anti-inflation spans via `CrossDeviceFusion.cleanAppSpans`
+    /// (debouncing Control Center bounces, clipping on active Mac input, rejecting
+    /// sleep/workout ghosts, and bounding unclosed opens).
     private func deviceBlocks(from: Date, to: Date) -> [ScreenActivity] {
         var out: [ScreenActivity] = []
         let inRange = deviceActivities.filter { ($0.end ?? $0.date) > from && $0.date < to }
@@ -867,25 +873,35 @@ final class ScreenWatcher: ObservableObject {
             a.deviceNotes = ActivityNotes(title: b.title, bullets: b.bullets, updatedAt: end, textThrough: end)
             out.append(a)
         }
-        for device in Set(inRange.map(\.device)) {
-            let events = deviceActivities.filter { $0.device == device && $0.kind != .block }
-            for (i, e) in events.enumerated() where e.kind == .open && e.date < to {
-                let next = i + 1 < events.count ? events[i + 1].date : Date()
-                let end = min(next, e.date.addingTimeInterval(30 * 60))
-                guard end > from, end.timeIntervalSince(e.date) >= 20 else { continue }
-                let span = ScreenSpan(start: e.date, end: end, app: "\(device) · \(e.app)", bundleID: "ios:\(device):\(e.app)",
-                                      title: "", summary: e.app, category: e.category)
-                if var last = out.last, last.device == device, last.spans.last?.bundleID == span.bundleID,
-                   e.date.timeIntervalSince(last.end) < 120 {
-                    last.end = end
-                    last.spans.append(span)
-                    out[out.count - 1] = last
-                } else {
-                    var a = ScreenActivity(start: e.date, end: end, category: e.category, spans: [span])
-                    a.device = device
-                    out.append(a)
-                }
-            }
+        let macActive = spans(from: from, to: to)
+            .filter { $0.active ?? true }
+            .map { DateInterval(start: $0.start, end: max($0.start, $0.end)) }
+        let sessions = ScreenCoach.shared?.sessions ?? []
+        let sleepIntervals: [DateInterval] = sessions.compactMap { s in
+            guard s.type == .work, s.label == "Sleep" else { return nil }
+            let sEnd = s.startTime.addingTimeInterval(s.durationMinutes * 60)
+            guard sEnd > from && s.startTime < to else { return nil }
+            return DateInterval(start: s.startTime, end: sEnd)
+        }
+        let workoutIntervals: [DateInterval] = sessions.compactMap { s in
+            guard s.type == .work, s.label == "Exercise" else { return nil }
+            let sEnd = s.startTime.addingTimeInterval(s.durationMinutes * 60)
+            guard sEnd > from && s.startTime < to else { return nil }
+            return DateInterval(start: s.startTime, end: sEnd)
+        }
+        let cleanSpans = CrossDeviceFusion.cleanAppSpans(
+            deviceActivities: deviceActivities,
+            macActive: macActive,
+            sleepIntervals: sleepIntervals,
+            workoutIntervals: workoutIntervals,
+            from: from, to: to, now: Date()
+        )
+        for cs in cleanSpans {
+            let span = ScreenSpan(start: cs.start, end: cs.end, app: "\(cs.device) · \(cs.app)",
+                                  bundleID: "ios:\(cs.device):\(cs.app)", title: "", summary: cs.app, category: cs.category)
+            var a = ScreenActivity(start: cs.start, end: cs.end, category: cs.category, spans: [span])
+            a.device = cs.device
+            out.append(a)
         }
         return out
     }

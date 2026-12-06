@@ -30,14 +30,17 @@ enum HealthImport {
         importing = true
         defer { importing = false }
         let sleep = HKCategoryType(.sleepAnalysis)
+        let steps = HKQuantityType(.stepCount)
+        let stand = HKQuantityType(.appleStandTime)
         do {
-            try await store.requestAuthorization(toShare: [], read: [sleep, HKObjectType.workoutType()])
+            try await store.requestAuthorization(toShare: [], read: [sleep, HKObjectType.workoutType(), steps, stand])
             let from = Calendar.current.date(byAdding: .day, value: -3, to: Date())!
             var blocks: [(start: Date, end: Date, label: String)] = []
             if tags.contains("Sleep") { blocks += try await nights(since: from).map { ($0.start, $0.end, "Sleep") } }
             if tags.contains("Exercise") { blocks += try await workouts(since: from).map { ($0.start, $0.end, "Exercise") } }
             let limit = min(runningSince ?? Date(), Date())
             let inserted = try fill(blocks.compactMap { b in b.start < limit ? (b.start, min(b.end, limit), b.label) : nil }, container: container)
+            await syncPhysicalBuckets()
             let result = !tags.contains("Sleep") && !tags.contains("Exercise")
                 ? "Add Sleep or Exercise to your categories to import Health time."
                 : blocks.isEmpty ? "No readable sleep or workout data in the last three days. Check Health access if you expected some."
@@ -76,6 +79,63 @@ enum HealthImport {
             sortDescriptors: [SortDescriptor(\.startDate)])
         let list = try await query.result(for: store)
         return list.map { DateInterval(start: $0.startDate, end: $0.endDate) }.filter { $0.duration >= 10 * 60 }
+    }
+
+    /// Uploads compact 10-minute step & stand buckets (last 36h) to `DeviceActivityCloud`
+    /// so the Mac can infer cooking/standing-at-home physical blocks during Mac-away gaps.
+    static func syncPhysicalBuckets() async {
+        guard enabled, HKHealthStore.isHealthDataAvailable() else { return }
+        let now = Date()
+        let cal = Calendar.current
+        let anchor = cal.startOfDay(for: now)
+        let start = now.addingTimeInterval(-36 * 3600)
+        let stepType = HKQuantityType(.stepCount)
+        let standType = HKQuantityType(.appleStandTime)
+        let pred = HKQuery.predicateForSamples(withStart: start, end: now)
+
+        func collect(_ type: HKQuantityType, unit: HKUnit) async -> [Date: Double] {
+            await withCheckedContinuation { cont in
+                let q = HKStatisticsCollectionQuery(
+                    quantityType: type, quantitySamplePredicate: pred, options: .cumulativeSum,
+                    anchorDate: anchor, intervalComponents: DateComponents(minute: 10)
+                )
+                q.initialResultsHandler = { _, results, _ in
+                    var map: [Date: Double] = [:]
+                    results?.enumerateStatistics(from: start, to: now) { stat, _ in
+                        if let sum = stat.sumQuantity()?.doubleValue(for: unit), sum > 0 {
+                            map[stat.startDate] = sum
+                        }
+                    }
+                    cont.resume(returning: map)
+                }
+                store.execute(q)
+            }
+        }
+
+        async let stepMap = collect(stepType, unit: .count())
+        async let standMap = collect(standType, unit: .minute())
+        let (stepsByBucket, standByBucket) = await (stepMap, standMap)
+        let allStarts = Set(stepsByBucket.keys).union(standByBucket.keys).sorted()
+        let items: [DeviceActivity] = allStarts.compactMap { bucketStart -> DeviceActivity? in
+            let steps = Int((stepsByBucket[bucketStart] ?? 0).rounded())
+            let stand = standByBucket[bucketStart] ?? 0
+            guard steps >= 5 || stand >= 2 else { return nil }
+            let bucketEnd = min(now, bucketStart.addingTimeInterval(10 * 60))
+            return DeviceActivity(
+                id: "health-10m-\(Int(bucketStart.timeIntervalSince1970))",
+                kind: .healthBucket,
+                device: "iPhone",
+                app: "Health",
+                date: bucketStart,
+                end: bucketEnd,
+                title: "Activity bucket",
+                metadata: [
+                    "steps": "\(steps)",
+                    "stand": String(format: "%.1f", stand),
+                ]
+            )
+        }
+        try? await DeviceActivityCloud.saveBatch(items)
     }
 
     /// Inserts each block's uncovered parts of 10 min or more.

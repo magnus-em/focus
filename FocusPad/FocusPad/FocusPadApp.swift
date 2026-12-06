@@ -103,7 +103,10 @@ struct FocusPadApp: App {
                     #if DEBUG && targetEnvironment(simulator)
                     if ProcessInfo.processInfo.arguments.contains("-seedDemo") { return }
                     #endif
-                    Task { await HealthImport.run(container: container, tags: settings.tags, runningSince: engine.isActive ? engine.sessionStartTime : nil) }
+                    Task {
+                        await HealthImport.run(container: container, tags: settings.tags, runningSince: engine.isActive ? engine.sessionStartTime : nil)
+                        MobileSensorSync.shared.startIfEnabled()
+                    }
                 }
         }
         .modelContainer(container)

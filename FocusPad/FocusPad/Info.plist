@@ -37,9 +37,15 @@
 		<string>_focus-timer._udp</string>
 	</array>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Focus fills untracked time in your day log with Sleep from Apple Health sleep data and Exercise from your workouts.</string>
+	<string>Focus fills untracked time in your day log with Sleep from Apple Health sleep data, Exercise from workouts, and standing/step activity for passive physical context.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Focus uses your local network to sync the timer instantly between your iPad and Mac on the same Wi-Fi.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Focus uses low-power CLVisit arrivals and departures in the background to sync passive motion and place context to your Mac without draining battery.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Focus uses low-power place visits (Home, Library, Gym) to provide passive context for untracked stretches on your Mac's timeline.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Focus reads your device's hardware motion log (walking, running, transit) to fill Commute and Exercise gaps automatically without manual category switching.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>
@@ -50,6 +56,7 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
+		<string>location</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict>
