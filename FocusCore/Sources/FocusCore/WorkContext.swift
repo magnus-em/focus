@@ -307,6 +307,7 @@ public enum WorkContext {
                   !ScreenClassificationPolicy.isSocialFeed(title: signal.title),
                   !ScreenClassificationPolicy.isYouTubeHome(title: signal.title),
                   !ScreenClassificationPolicy.isShopping(title: signal.title, text: signal.text),
+                  !ScreenClassificationPolicy.isMailThread(app: signal.app, title: signal.title),
                   !ScreenClassificationPolicy.isEmptyAssistantScreen(app: signal.app, title: signal.title, text: signal.text) else {
                 return []
             }
@@ -903,7 +904,7 @@ public enum WorkContext {
         private static let genericArtifacts: Set<String> = [
             "visual studio code", "google chrome", "finder", "desktop", "documents", "downloads",
             "main", "master", "tree", "blob", "readme", "readme.md", "untitled", "new tab",
-            "focus", "code", "users", "home", "index", "github", "localhost",
+            "focus", "code", "users", "home", "index", "github", "localhost", "pset", "homework",
         ]
 
         static func extractAssignments(in text: String) -> [String] {
@@ -1136,13 +1137,6 @@ public enum WorkContext {
         static func expandDomainKeywords(from raw: [String]) -> [String] {
             let joined = raw.joined(separator: " ").lowercased()
             var out: [String] = []
-            for item in raw {
-                let clean = item.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                if clean.count >= 3 && !stopWords.contains(clean) && !out.contains(clean) {
-                    out.append(clean)
-                }
-                for tok in tokenize(clean) where !out.contains(tok) { out.append(tok) }
-            }
 
             let families: [(triggers: [String], expansions: [String])] = [
                 (
@@ -1177,6 +1171,14 @@ public enum WorkContext {
                         out.append(e)
                     }
                 }
+            }
+
+            for item in raw {
+                let clean = item.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if clean.count >= 3 && clean.count <= 32 && !clean.contains("·") && !stopWords.contains(clean) && !out.contains(clean) {
+                    out.append(clean)
+                }
+                for tok in tokenize(clean) where !out.contains(tok) { out.append(tok) }
             }
             return Array(out.prefix(40))
         }
@@ -1218,6 +1220,9 @@ public enum WorkContext {
             "think", "still", "even", "back", "first", "last", "good", "well", "best", "does", "doing", "youtube",
             "video", "watching", "weird", "way", "how", "why", "creates", "overview", "review", "outline", "plan",
             "study", "catch", "code", "visual", "studio", "readme", "github", "com", "edu", "www", "org",
+            "editing", "showing", "viewing", "student", "info", "name", "fields", "filled", "placeholders", "template",
+            "inbox", "gmail", "mail", "email", "emails", "user", "own", "document", "titled", "list",
+            "are", "its", "was", "has", "can", "not", "all", "one", "two", "including", "with", "from", "task", "style",
         ]
     }
 }
