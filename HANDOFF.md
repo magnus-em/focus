@@ -2,7 +2,20 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-12-06 (Live Cloudflare Worker deployed at `https://focus-social-worker.melbournemagnus.workers.dev` with remote D1 + `AUTH_SECRET`, baked into `config/social-url.txt`, zero-click silent beta updater + Move-to-Applications launch prompt in `AppUpdater.swift`, and `v2.0.0` `Focus.dmg` published to GitHub Releases).
+Last touched: 2026-12-06 (3-tier generalization overhaul, rethought 4-step onboarding landing on Circle, zero-leak fresh-install fixes, Stable/Beta release channels, `scripts/test-fresh-user.sh` sandbox, and Apple-notarized `v2.1.0` release).
+
+## 3-Tier Generalization Overhaul, Rethought Onboarding & Beta Channels (v2.1.0) — 12/06
+
+- **Root-Cause Fresh-Install Fixes** (`Sources/AppSettings.swift`, `Sources/WorkspaceProfileStore.swift`, `Sources/PrepStore.swift`, `Sources/SocialStore.swift`, `Sources/QuickSwitch.swift`):
+  - Fixed the onboarding-skip race where `AppSettings.init()` persisted starter `tags` on Launch #1 (before Move-to-Applications relaunched), causing Launch #2 to mark `hasCompletedOnboarding = true` and fall back to `NSFullUserName()`.
+  - Cleared `CoachCourse._roster` on non-legacy startup, defaulted `leetCodeNudge = false` / `homeworkDailyGoal = 0` / `problemSources = []`, gated `PrepStore.scheduleNudge()` + `BrowserBridge.onLeetCodeHistory` + `AgentHarnessBridge`, and buffered pre-onboarding `focus://pod/join?code=...` deep links into `SocialStore.pendingInviteCode` so onboarding always collects the user's real display name before joining.
+- **3-Tier Product Partitioning (Core → Opt-In Add-Ons → Legacy Power Tools)** (`FocusCore/WorkspaceProfile.swift`, `Sources/DashboardView.swift`, `Sources/DayCalendarView.swift`, `Sources/InsightsView.swift`, `Sources/InsightsStore.swift`, `Sources/SettingsView.swift`, `Sources/QuickSwitch.swift`):
+  - Every onboarding preset now starts with an uncluttered Core sidebar (`Today · Week · Circle · Insights · Settings`, zero enabled add-ons, no `CS + Quant / SWE Prep` in onboarding).
+  - Settings defaults to 3 clean tabs (`General · Tracking · Circle & Updates`), splits `Optional add-ons` (`Notes`, `Courses & Exams`, `Reading List`, `Site Blocker`, `AI Usage`) from collapsed `Specialized packs (Interview Prep, Recruiting)`, adds editable Display Name + `Setup…`, and gates legacy/unpublished tools (`LiveBriefingCard`, `NextBlockSummary`, MCP `Ask Focus`, `Cloud AI`, `Dark pages`, `YouTube feed compiler`, classifier accuracy, `iCloud sync` without entitlement).
+  - Simplified `Insights` for non-legacy users (focus total + longest unbroken stretch hero, dynamic day table hiding avoided/AI columns unless applicable).
+- **Rethought 4-Step Onboarding + Stable/Beta Channels + Fresh Sandbox** (`Sources/OnboardingView.swift`, `Sources/AppUpdater.swift`, `scripts/publish.sh`, `scripts/test-fresh-user.sh`):
+  - Step 1 requires a real display name + 5 universal workflows (+ optional Student `Track my classes & exams` checkbox); Step 2 previews live twin Focus & Deep rings; Step 3 checks real `CGPreflightScreenCaptureAccess()` with 1-click Screen Recording enable + skip; Step 4 pre-fills invite codes, joins live, and lands straight on **Circle** when a Pod is joined.
+  - Added `Stable` vs. `Beta` release channel in `AppUpdater` + `./scripts/publish.sh --beta` (GitHub pre-releases) and 1-command isolated `./scripts/test-fresh-user.sh` sandbox.
 
 ## Live Circle Backend, Silent Beta Auto-Updater & v2.0.0 Release — 12/06
 

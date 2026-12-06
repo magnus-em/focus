@@ -1383,13 +1383,15 @@ struct DayCalendarPage: View {
                     }
                 }
             }
-            Button(action: openCoach) {
-                Label(isToday ? "Ask Focus about today" : "Ask Focus about this day", systemImage: "bubble.left.and.text.bubble.right")
-                    .font(.system(size: 13, weight: .medium)).padding(.horizontal, 14).frame(height: 36)
-                    .background(Capsule().fill(Color.primary.opacity(0.07)))
+            if profileStore.isLegacyPersonalInstall {
+                Button(action: openCoach) {
+                    Label(isToday ? "Ask Focus about today" : "Ask Focus about this day", systemImage: "bubble.left.and.text.bubble.right")
+                        .font(.system(size: 13, weight: .medium)).padding(.horizontal, 14).frame(height: 36)
+                        .background(Capsule().fill(Color.primary.opacity(0.07)))
+                }
+                .buttonStyle(.plainHit)
+                .help("Talk this day through with Focus")
             }
-            .buttonStyle(.plainHit)
-            .help("Talk this day through with Focus")
         }
     }
 

@@ -11,10 +11,17 @@ import Foundation
 final class AppUpdater: ObservableObject {
     static let shared = AppUpdater()
 
+    enum ReleaseChannel: String, CaseIterable, Identifiable {
+        case stable = "Stable"
+        case beta = "Beta"
+        var id: String { rawValue }
+    }
+
     struct AvailableUpdate: Equatable {
         let version: String
         let downloadURL: URL
         let releaseNotes: String
+        let isPrerelease: Bool
     }
 
     @Published private(set) var availableUpdate: AvailableUpdate?
@@ -26,9 +33,18 @@ final class AppUpdater: ObservableObject {
     @Published var autoInstallEnabled: Bool {
         didSet { UserDefaults.standard.set(autoInstallEnabled, forKey: Self.autoInstallKey) }
     }
+    @Published var releaseChannel: ReleaseChannel {
+        didSet {
+            UserDefaults.standard.set(releaseChannel.rawValue, forKey: Self.channelKey)
+            lastETag = nil
+            Task { await checkForUpdates(userInitiated: false) }
+        }
+    }
 
     private static let latestAPI = URL(string: "https://api.github.com/repos/magnus-em/focus/releases/latest")!
+    private static let allReleasesAPI = URL(string: "https://api.github.com/repos/magnus-em/focus/releases?per_page=10")!
     private static let autoInstallKey = "focus.autoInstallUpdates.v1"
+    private static let channelKey = "focus.releaseChannel.v1"
     nonisolated private static let expectedTeamID = "MUR9TJXP6S"
     nonisolated private static let releaseBundleID = "com.seismos.focus"
 
@@ -43,8 +59,12 @@ final class AppUpdater: ObservableObject {
     private var isBusyProvider: () -> Bool = { false }
 
     private init() {
-        UserDefaults.standard.register(defaults: [Self.autoInstallKey: true])
+        UserDefaults.standard.register(defaults: [
+            Self.autoInstallKey: true,
+            Self.channelKey: ReleaseChannel.stable.rawValue
+        ])
         autoInstallEnabled = UserDefaults.standard.bool(forKey: Self.autoInstallKey)
+        releaseChannel = ReleaseChannel(rawValue: UserDefaults.standard.string(forKey: Self.channelKey) ?? "") ?? .stable
     }
 
     var currentVersion: String {
@@ -85,6 +105,7 @@ final class AppUpdater: ObservableObject {
     @discardableResult
     func promptMoveToApplicationsIfNeeded() -> Bool {
         guard isReleaseInstall,
+              ProcessInfo.processInfo.environment["FOCUS_SANDBOX"] != "1",
               !CommandLine.arguments.contains("--quiet"),
               !isInstalledInApplications else {
             return false
@@ -234,7 +255,8 @@ final class AppUpdater: ObservableObject {
         if userInitiated { statusText = "Checking for updates…" }
         defer { checking = false }
 
-        var req = URLRequest(url: Self.latestAPI)
+        let endpoint = releaseChannel == .beta ? Self.allReleasesAPI : Self.latestAPI
+        var req = URLRequest(url: endpoint)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("Focus/\(currentVersion)", forHTTPHeaderField: "User-Agent")
         if !userInitiated, let etag = lastETag {
@@ -254,8 +276,20 @@ final class AppUpdater: ObservableObject {
             return
         }
 
-        guard http.statusCode == 200,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard http.statusCode == 200 else {
+            if userInitiated { statusText = "Up to date (\(currentVersion))" }
+            return
+        }
+
+        let releaseJSON: [String: Any]?
+        if releaseChannel == .beta {
+            let list = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+            releaseJSON = list.first { ($0["draft"] as? Bool) != true }
+        } else {
+            releaseJSON = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        }
+
+        guard let json = releaseJSON,
               let rawTag = json["tag_name"] as? String else {
             if userInitiated { statusText = "Up to date (\(currentVersion))" }
             return
@@ -266,12 +300,13 @@ final class AppUpdater: ObservableObject {
         }
 
         let remoteVersion = rawTag.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+        let isPrerelease = (json["prerelease"] as? Bool) ?? remoteVersion.contains("-")
         guard Self.isVersion(remoteVersion, newerThan: currentVersion) else {
             availableUpdate = nil
             stagedVersion = nil
             stagedAppPath = nil
             stagedAt = nil
-            if userInitiated { statusText = "Focus \(currentVersion) is up to date" }
+            if userInitiated { statusText = "Focus \(currentVersion) is up to date (\(releaseChannel.rawValue))" }
             return
         }
 
@@ -285,7 +320,7 @@ final class AppUpdater: ObservableObject {
         }
 
         let notes = (json["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let update = AvailableUpdate(version: remoteVersion, downloadURL: dmgURL, releaseNotes: notes)
+        let update = AvailableUpdate(version: remoteVersion, downloadURL: dmgURL, releaseNotes: notes, isPrerelease: isPrerelease)
         availableUpdate = update
 
         // Silently download + verify in the background so installation is instant & zero-click when idle.
@@ -522,15 +557,26 @@ final class AppUpdater: ObservableObject {
     }
 
     nonisolated static func isVersion(_ a: String, newerThan b: String) -> Bool {
-        let pa = a.split(separator: ".").map { Int($0) ?? 0 }
-        let pb = b.split(separator: ".").map { Int($0) ?? 0 }
-        let n = max(pa.count, pb.count)
-        for i in 0..<n {
-            let va = i < pa.count ? pa[i] : 0
-            let vb = i < pb.count ? pb[i] : 0
-            if va != vb { return va > vb }
+        func splitSemver(_ raw: String) -> (core: [Int], pre: String?) {
+            let parts = raw.split(separator: "-", maxSplits: 1).map(String.init)
+            let core = parts[0].split(separator: ".").map { Int($0) ?? 0 }
+            return (core, parts.count > 1 ? parts[1] : nil)
         }
-        return false
+        let va = splitSemver(a), vb = splitSemver(b)
+        let n = max(va.core.count, vb.core.count)
+        for i in 0..<n {
+            let ca = i < va.core.count ? va.core[i] : 0
+            let cb = i < vb.core.count ? vb.core[i] : 0
+            if ca != cb { return ca > cb }
+        }
+        // Same major.minor.patch: stable (nil prerelease) > prerelease; beta.2 > beta.1.
+        switch (va.pre, vb.pre) {
+        case (nil, nil): return false
+        case (nil, .some): return true
+        case (.some, nil): return false
+        case (.some(let pa), .some(let pb)):
+            return pa.localizedStandardCompare(pb) == .orderedDescending
+        }
     }
 
     nonisolated private static func run(_ launchPath: String, _ args: [String]) -> (status: Int32, output: String) {

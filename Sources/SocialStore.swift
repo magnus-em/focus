@@ -58,6 +58,8 @@ final class SocialStore: ObservableObject {
     @Published private(set) var myTodayRibbon: SocialDayRibbon?
     @Published private(set) var clockOffsetMs: Int64 = 0
     @Published private(set) var statusMessage: String?
+    @Published var pendingInviteCode: String?
+    @Published private(set) var hasCustomDisplayName: Bool = false
 
     private weak var timerManager: TimerManager?
     private weak var sessionStore: SessionStore?
@@ -95,6 +97,7 @@ final class SocialStore: ObservableObject {
            let decoded = Self.decoder.decodeOrNil(PersistedState.self, from: data) {
             self.userId = decoded.userId
             self.displayName = decoded.displayName
+            self.hasCustomDisplayName = true
             self.serverURL = decoded.serverURL
             self.authToken = decoded.authToken
             self.ghostUntil = decoded.ghostUntil
@@ -119,6 +122,7 @@ final class SocialStore: ObservableObject {
             let firstName = NSFullUserName().split(separator: " ").first.map(String.init) ?? "You"
             self.userId = uid
             self.displayName = firstName
+            self.hasCustomDisplayName = false
             self.serverURL = ""
             self.authToken = ""
             self.ghostUntil = nil
@@ -188,7 +192,7 @@ final class SocialStore: ObservableObject {
         }
 
         refreshMyRibbonAndPresence(forceEdge: true)
-        if !normalizedServerBaseURL.isEmpty {
+        if !normalizedServerBaseURL.isEmpty && settings.hasCompletedOnboarding {
             Task { [weak self] in
                 await self?.ensureRegisteredIfNeeded()
                 self?.connectAllSockets()
@@ -289,10 +293,23 @@ final class SocialStore: ObservableObject {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         displayName = trimmed
+        hasCustomDisplayName = true
         refreshMyRibbonAndPresence(forceEdge: true)
         save()
         if !normalizedServerBaseURL.isEmpty {
             Task { [weak self] in await self?.registerProfile() }
+        }
+    }
+
+    func updateDisplayNameAndSync(_ name: String) async {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        displayName = trimmed
+        hasCustomDisplayName = true
+        refreshMyRibbonAndPresence(forceEdge: true)
+        save()
+        if !normalizedServerBaseURL.isEmpty {
+            await registerProfile()
         }
     }
 
@@ -402,13 +419,14 @@ final class SocialStore: ObservableObject {
         }
     }
 
-    func joinPod(inviteCode: String) async {
+    @discardableResult
+    func joinPod(inviteCode: String) async -> SocialPod? {
         let code = inviteCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        guard !code.isEmpty else { return }
+        guard !code.isEmpty else { return nil }
         if let existing = pods.first(where: { $0.inviteCode.caseInsensitiveCompare(code) == .orderedSame }) {
             selectedPodId = existing.id
             statusMessage = "Already in \(existing.name)"
-            return
+            return existing
         }
 
         if !normalizedServerBaseURL.isEmpty {
@@ -419,6 +437,7 @@ final class SocialStore: ObservableObject {
                 pods.removeAll { $0.isLocalPreview }
                 pods.insert(pod, at: 0)
                 selectedPodId = pod.id
+                pendingInviteCode = nil
                 statusMessage = "Joined \(pod.name)"
                 save()
                 connectSocket(for: pod.id)
@@ -426,8 +445,10 @@ final class SocialStore: ObservableObject {
                     await postRibbon(ribbon, podId: pod.id)
                 }
                 await fetchPodState(podId: pod.id)
-                return
+                return pods.first(where: { $0.id == pod.id }) ?? pod
             }
+            statusMessage = "No pod found for code \(code) — check the code and try again."
+            return nil
         }
 
         let myMember = myLivePresence ?? SocialPresence(userId: userId, displayName: displayName)
@@ -443,10 +464,10 @@ final class SocialStore: ObservableObject {
         )
         pods.insert(pod, at: 0)
         selectedPodId = pod.id
-        statusMessage = normalizedServerBaseURL.isEmpty
-            ? "Saved invite \(code) — deploy your Cloudflare Worker to sync live."
-            : "Could not find code \(code); check the code and try again."
+        pendingInviteCode = nil
+        statusMessage = "Joined \(pod.name)"
         save()
+        return pod
     }
 
     func removePod(_ podId: String) {

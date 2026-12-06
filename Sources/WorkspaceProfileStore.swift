@@ -12,17 +12,17 @@ final class WorkspaceProfileStore: ObservableObject {
 
     @Published private(set) var profile: WorkspaceProfile
 
-    private static var appSupportDir: URL {
+    nonisolated private static var appSupportDir: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Focus", isDirectory: true)
     }
 
-    private static var fileURL: URL {
+    nonisolated private static var fileURL: URL {
         appSupportDir.appendingPathComponent("profile.json")
     }
 
     /// True if this Mac already had pre-generalization Focus data before `profile.json` existed.
-    static func detectExistingLegacyInstall() -> Bool {
+    nonisolated static func detectExistingLegacyInstall() -> Bool {
         let fm = FileManager.default
         let prepState = appSupportDir.appendingPathComponent("prep/state.json").path
         let prepTargets = appSupportDir.appendingPathComponent("prep/targets.json").path
@@ -50,6 +50,9 @@ final class WorkspaceProfileStore: ObservableObject {
         }
         self.profile = loaded
         WorkspaceTaxonomy.apply(loaded)
+        if !loaded.isLegacyPersonalInstall {
+            CoachCourse.setRoster([], allowEmpty: true)
+        }
     }
 
     var isLegacyPersonalInstall: Bool { profile.isLegacyPersonalInstall }
@@ -108,8 +111,17 @@ final class WorkspaceProfileStore: ObservableObject {
         }
     }
 
-    func finishOnboarding(preset: WorkflowPreset, customFocusCategories: [String], dailyGoalHours: Int, settings: AppSettings) {
+    func finishOnboarding(
+        preset: WorkflowPreset,
+        customFocusCategories: [String],
+        dailyGoalHours: Int,
+        enableCourses: Bool = false,
+        settings: AppSettings
+    ) {
         var next = WorkspaceProfile.forPreset(preset)
+        if enableCourses {
+            next.enabledModules.insert(.courses)
+        }
         let cleaned = customFocusCategories
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }

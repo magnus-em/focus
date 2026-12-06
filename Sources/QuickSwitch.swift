@@ -30,6 +30,8 @@ final class QuickSwitch {
     private static let testPanel = AwayPanel()
     var openDashboard: (() -> Void)?
     var openSection: ((DashboardDestination) -> Void)?
+    var openOnboarding: (() -> Void)?
+    var commitmentEnabled: Bool { settings.commitmentEnabled }
 
     /// Right-hand keys for categories, in `settings.tags` order.
     static let categoryKeys: [(key: Character, code: Int)] = [
@@ -175,8 +177,15 @@ final class QuickSwitch {
         case "pod":
             if pathArg?.lowercased() == "join", let code = param("code") {
                 Task { @MainActor in
-                    await SocialStore.shared.joinPod(inviteCode: code)
-                    openSection?(.circle)
+                    let cleaned = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                    guard !cleaned.isEmpty else { return }
+                    if !settings.hasCompletedOnboarding {
+                        SocialStore.shared.pendingInviteCode = cleaned
+                        openOnboarding?()
+                    } else {
+                        await SocialStore.shared.joinPod(inviteCode: cleaned)
+                        openSection?(.circle)
+                    }
                 }
             } else {
                 Task { @MainActor in openSection?(.circle) }
@@ -395,42 +404,62 @@ private struct SwitcherView: View {
         if quick.isActive, !quick.isOnBreak {
             out.append(Item(title: "Wrong?", detail: "what's in front is…", color: nil, icon: "questionmark.circle", hint: "⌃⌥⌘'") {})
         }
+        let profile = WorkspaceProfileStore.shared
         out.append(Item(title: "Today", detail: "Focus window", color: nil, icon: "calendar.day.timeline.left") {
             if let open = quick.openSection { open(.day) } else { quick.openDashboard?() }
         })
         out.append(Item(title: "Week", detail: "7-day review", color: nil, icon: "calendar") {
             if let open = quick.openSection { open(.week) } else { quick.openDashboard?() }
         })
-        out.append(Item(title: "Courses", detail: "course pages & finals drill", color: nil, icon: "books.vertical") {
-            Task { @MainActor in quick.openSection?(.courses) }
+        out.append(Item(title: "Circle", detail: "live desks & pods", color: nil, icon: "person.2.fill") {
+            Task { @MainActor in quick.openSection?(.circle) }
         })
-        out.append(Item(title: "Interview Prep", detail: "SWE · Quant · ML", color: nil, icon: "chevron.left.forwardslash.chevron.right") {
-            if let open = quick.openSection { open(.prep) } else { quick.openPrep?() }
-        })
-        out.append(Item(title: "Recruiting", detail: "pipeline & applications", color: nil, icon: "briefcase") {
-            Task { @MainActor in quick.openSection?(.recruiting) }
-        })
+        if profile.isEnabled(.courses) {
+            out.append(Item(title: "Courses", detail: "course pages & exams", color: nil, icon: "books.vertical") {
+                Task { @MainActor in quick.openSection?(.courses) }
+            })
+        }
+        if profile.isEnabled(.interviewPrep) {
+            out.append(Item(title: "Interview Prep", detail: "SWE · Quant · ML", color: nil, icon: "chevron.left.forwardslash.chevron.right") {
+                if let open = quick.openSection { open(.prep) } else { quick.openPrep?() }
+            })
+        }
+        if profile.isEnabled(.recruiting) {
+            out.append(Item(title: "Recruiting", detail: "pipeline & applications", color: nil, icon: "briefcase") {
+                Task { @MainActor in quick.openSection?(.recruiting) }
+            })
+        }
         out.append(Item(title: "Insights", detail: "goals & focus stretches", color: nil, icon: "chart.line.uptrend.xyaxis", hint: "⌃⌥⌘G") {
             Task { @MainActor in
                 if let open = quick.openSection { open(.insights) } else { InsightsWindowController.shared.open() }
             }
         })
-        out.append(Item(title: "Reading List", color: nil, icon: "book") {
-            Task { @MainActor in
-                if let open = quick.openSection { open(.reader) } else { ReaderWindowController.shared.open() }
-            }
-        })
-        out.append(Item(title: "Notes", detail: "scratchpad", color: nil, icon: "square.and.pencil") {
-            Task { @MainActor in quick.openSection?(.notes) }
-        })
+        if profile.isEnabled(.reader) {
+            out.append(Item(title: "Reading List", color: nil, icon: "book") {
+                Task { @MainActor in
+                    if let open = quick.openSection { open(.reader) } else { ReaderWindowController.shared.open() }
+                }
+            })
+        }
+        if profile.isEnabled(.notes) {
+            out.append(Item(title: "Notes", detail: "scratchpad", color: nil, icon: "square.and.pencil") {
+                Task { @MainActor in quick.openSection?(.notes) }
+            })
+        }
         out.append(Item(title: "Settings", color: nil, icon: "gearshape") {
             Task { @MainActor in quick.openSection?(.settings) }
         })
-        out.append(Item(title: "Math Sprint", detail: "arithmetic · quant flash · 90% CI", color: nil, icon: "plus.forwardslash.minus") { quick.openZetamac?() })
-        out.append(Item(title: "Wake-up plan", detail: "optimal next block by window", color: nil, icon: "sun.horizon") {
-            Task { @MainActor in WakeUpCardController.shared.show(awayMinutes: nil) }
-        })
-        out.append(Item(title: "End day", detail: "review", color: nil, icon: "moon") { quick.openReview?() })
+        if profile.isEnabled(.interviewPrep) {
+            out.append(Item(title: "Math Sprint", detail: "arithmetic · quant flash · 90% CI", color: nil, icon: "plus.forwardslash.minus") { quick.openZetamac?() })
+        }
+        if profile.isEnabled(.strategist) || profile.isLegacyPersonalInstall {
+            out.append(Item(title: "Wake-up plan", detail: "optimal next block by window", color: nil, icon: "sun.horizon") {
+                Task { @MainActor in WakeUpCardController.shared.show(awayMinutes: nil) }
+            })
+        }
+        if quick.commitmentEnabled || profile.isLegacyPersonalInstall {
+            out.append(Item(title: "End day", detail: "review", color: nil, icon: "moon") { quick.openReview?() })
+        }
         return out
     }
 

@@ -15,6 +15,7 @@ public enum FocusModelContainer {
     /// `CKContainer(identifier:)` without it traps asynchronously (`SIGTRAP`).
     public static let hasCloudKitEntitlement: Bool = {
         #if os(macOS)
+        if ProcessInfo.processInfo.environment["FOCUS_SANDBOX"] == "1" { return false }
         guard let task = SecTaskCreateFromSelf(nil) else { return false }
         let containers = SecTaskCopyValueForEntitlement(
             task,

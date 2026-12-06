@@ -1,5 +1,11 @@
 # Focus implementation work log
 
+## 3-Tier Generalization Overhaul, Rethought Onboarding & Beta Channels (v2.1.0) — 2026-12-06
+
+- Fixed the fresh-install onboarding-skip race in `AppSettings.swift`, cleared static Yale `CoachCourse.roster` on non-legacy startups in `WorkspaceProfileStore.swift`, gated `PrepStore` nudges/BrowserBridge/AgentHarnessBridge, and added `SocialStore.pendingInviteCode` + `updateDisplayNameAndSync` so `focus://pod/join` never registers under the macOS username before onboarding finishes.
+- Partitioned Focus cleanly into Core (`Today · Week · Circle · Insights · Settings`), Opt-In Add-Ons (`General` + collapsed `Specialized packs`), and Legacy Power Tools across `WorkspaceProfile.swift`, `DashboardView.swift`, `DayCalendarView.swift`, `InsightsView.swift`, `InsightsStore.swift`, `QuickSwitch.swift`, and `SettingsView.swift`.
+- Rebuilt `OnboardingView.swift` (blank required display name, 5 universal workflows + Student courses opt-in, live twin-ring preview, real `CGPreflightScreenCaptureAccess` permission flow, live Pod join landing on Circle), added `Stable`/`Beta` channels in `AppUpdater.swift` + `scripts/publish.sh --beta`, added `scripts/test-fresh-user.sh`, and published Apple-notarized `v2.1.0`.
+
 ## Live Circle Backend, Move-to-Applications & v2.0.0 Beta Release — 2026-12-06
 
 - Provisioned remote Cloudflare D1 (`focus-social`, `0c6aa735-bf5f-46f2-9f39-d8a8f999fe4d`), applied `schema.sql`, locked `ALLOW_DEV_AUTH = "false"` with 256-bit `AUTH_SECRET`, deployed `https://focus-social-worker.melbournemagnus.workers.dev`, and baked the URL into `config/social-url.txt` (verified `/health`, `/download`, `/v1/auth/register`).

@@ -77,4 +77,23 @@ final class WorkspaceProfileTests: XCTestCase {
         XCTAssertEqual(decoded?.enabledModules, profile.enabledModules)
         XCTAssertEqual(decoded?.bucketNames, profile.bucketNames)
     }
+
+    func testAllOnboardingPresetsStartCleanWithZeroSpecializedModulesOrPersonalTags() {
+        XCTAssertFalse(WorkflowPreset.onboardingChoices.contains(.techInterviewPrep))
+        for preset in WorkflowPreset.onboardingChoices {
+            let p = WorkspaceProfile.forPreset(preset)
+            XCTAssertTrue(p.enabledModules.isEmpty, "\(preset) should start with clean Core sidebar")
+            XCTAssertFalse(p.isLegacyPersonalInstall)
+            XCTAssertFalse(p.enableFocusProjectAdminRule)
+            let tags = Set(p.tagNames)
+            XCTAssertFalse(tags.contains("LeetCode"))
+            XCTAssertFalse(tags.contains("Quant"))
+            XCTAssertFalse(tags.contains("Recruiting"))
+            XCTAssertFalse(tags.contains("HW"))
+        }
+
+        CoachCourse.setRoster([], allowEmpty: true)
+        XCTAssertTrue(CoachCourse.roster.isEmpty)
+        CoachCourse.resetRosterToDefault()
+    }
 }

@@ -84,6 +84,7 @@ struct InsightsContent: View {
     var embedded = false
     @ObservedObject private var store = InsightsStore.shared
     @ObservedObject private var goals = GoalsStore.shared
+    @ObservedObject private var profileStore = WorkspaceProfileStore.shared
     @State private var editing = false
 
     var body: some View {
@@ -93,12 +94,18 @@ struct InsightsContent: View {
                 hero(s)
                 goalsSection(s)
                 attentionSection(s).id("insights-attention")
-                if let u = store.aiUse { aiSection(u).id("insights-ai") }
-                reportSection.id("insights-report")
+                if profileStore.isEnabled(.aiUsage), let u = store.aiUse { aiSection(u).id("insights-ai") }
+                if InsightsWriter.available != nil || store.latest != nil || profileStore.isLegacyPersonalInstall {
+                    reportSection.id("insights-report")
+                }
                 timerSection(s)
-                accuracySection.id("insights-accuracy")
+                if profileStore.isLegacyPersonalInstall {
+                    accuracySection.id("insights-accuracy")
+                }
                 daysSection(s).id("insights-days")
-                studySection(s)
+                if profileStore.isLegacyPersonalInstall || profileStore.isEnabled(.courses) {
+                    studySection(s)
+                }
             } else {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 200)
             }
@@ -134,23 +141,40 @@ struct InsightsContent: View {
     private func hero(_ s: Insights.Summary) -> some View {
         let avoided = goals.avoided.map(\.title)
         let total = s.avoidedMinutes + s.otherGoalMinutes + s.noGoalMinutes
+        let trackedTotal = s.days.reduce(0.0) { $0 + $1.trackedFocus }
+        let activeDays = s.days.filter { $0.trackedFocus > 0 || $0.confirmedStudy > 0 }.count
         let a = s.attention
         return HStack(alignment: .top, spacing: 40) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(pct(s.avoidedShare)).font(.system(size: 46, weight: .semibold)).monospacedDigit()
-                Text("of your focus went to \(avoided.isEmpty ? "the goals you put off" : avoided.joined(separator: " and "))")
-                    .font(.system(size: 15, weight: .medium))
-                Text("\(hm(s.avoidedMinutes)) of \(hm(total)) of focus work the screen saw. First block of the day went there on \(s.avoidedFirstDays) of \(s.days.filter { $0.firstFocus != nil }.count) days.")
-                    .font(.system(size: 13)).foregroundStyle(Color.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+            if !avoided.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(pct(s.avoidedShare)).font(.system(size: 46, weight: .semibold)).monospacedDigit()
+                    Text("of your focus went to \(avoided.joined(separator: " and "))")
+                        .font(.system(size: 15, weight: .medium))
+                    Text("\(hm(s.avoidedMinutes)) of \(hm(total)) of focus work the screen saw. First block of the day went there on \(s.avoidedFirstDays) of \(s.days.filter { $0.firstFocus != nil }.count) days.")
+                        .font(.system(size: 13)).foregroundStyle(Color.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(trackedTotal > 0 ? hm(trackedTotal) : (total > 0 ? hm(total) : "0 min"))
+                        .font(.system(size: 46, weight: .semibold)).monospacedDigit()
+                    Text("focused over the last \(store.days) days")
+                        .font(.system(size: 15, weight: .medium))
+                    Text(activeDays > 0
+                         ? "Active on \(activeDays) of \(s.days.count) days · \(hm(total)) verified on screen."
+                         : "Start a focus block to build your verified focus history.")
+                        .font(.system(size: 13)).foregroundStyle(Color.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 6) {
                 Text(a.longestStretchMinutes > 0 ? hm(a.longestStretchMinutes) : "–")
                     .font(.system(size: 46, weight: .semibold)).monospacedDigit()
-                Text("your longest study without a distraction").font(.system(size: 15, weight: .medium))
+                Text("your longest stretch without a distraction").font(.system(size: 15, weight: .medium))
                 Text(a.longestStretchMinutes > 0
-                     ? "Half your study time came in stretches of \(hm(a.halfTimeMinutes)) or more. \(a.distractors.first.map { "\($0.name) ended the most (\($0.count)×)." } ?? "")"
+                     ? "Half your focus time came in stretches of \(hm(a.halfTimeMinutes)) or more. \(a.distractors.first.map { "\($0.name) ended the most (\($0.count)×)." } ?? "")"
                      : "Nothing yet in focus blocks the Mac saw.")
                     .font(.system(size: 13)).foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -554,8 +578,9 @@ struct InsightsContent: View {
     }
 
     private func aiFootnote(_ u: AIUsage.Summary, before: AIUsage.Summary?) -> String {
-        var t = "Words back are replies in Claude Code, the ChatGPT app (its chats and Codex) and Claude app chats. † Claude app chats count replies from Nov 14, read off its window while it's in front. Gemini: only time on screen. Worked for you: time Claude or ChatGPT spent answering, thinking or running tools, often while you did something else; in All tools, tools working at once count once."
-        if let windowLog = Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 10)),
+        var t = "Measures active screen time and replies across AI coding and chat tools. Tools working concurrently count once in All tools."
+        if profileStore.isLegacyPersonalInstall,
+           let windowLog = Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 10)),
            (before?.period.start ?? u.period.start) < windowLog {
             t += " Before Nov 10, time on screen comes from 15-second readings that miss AI websites in Chrome, so earlier days" + (before != nil ? " and the comparison" : "") + " undercount it."
         }
@@ -565,11 +590,19 @@ struct InsightsContent: View {
     // MARK: Days
 
     private func daysSection(_ s: Insights.Summary) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionTitle("Day by day", subtitle: "When the put-off work started, and how long you stayed focused")
+        let showAvoided = !goals.avoided.isEmpty
+        let showAI = profileStore.isEnabled(.aiUsage)
+        var headers = ["Day", "Timer focus", "Verified"]
+        if showAvoided { headers.append("Put-off goals") }
+        headers.append("First focus")
+        if showAvoided { headers.append("First put-off") }
+        headers.append(contentsOf: ["Longest stretch", "Distractions / h"])
+        if showAI { headers.append("AI msgs") }
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionTitle("Day by day", subtitle: showAvoided ? "When the put-off work started, and how long you stayed focused" : "Your daily focus rhythm and longest unbroken stretches")
             Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 6) {
                 GridRow {
-                    ForEach(["Day", "Timer focus", "On screen", "Put-off goals", "First focus", "First put-off work", "Longest stretch", "Distractions / h", "AI msgs"], id: \.self) {
+                    ForEach(headers, id: \.self) {
                         Text($0).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.secondaryText)
                     }
                 }
@@ -578,13 +611,19 @@ struct InsightsContent: View {
                         Text(d.date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
                         Text(hm(d.trackedFocus)).monospacedDigit()
                         Text(hm(d.confirmedStudy)).monospacedDigit()
-                        Text(d.avoidedMinutes > 0 ? hm(d.avoidedMinutes) : "none").monospacedDigit()
-                            .foregroundStyle(d.avoidedMinutes > 0 ? Color.primary : Color.orange)
+                        if showAvoided {
+                            Text(d.avoidedMinutes > 0 ? hm(d.avoidedMinutes) : "none").monospacedDigit()
+                                .foregroundStyle(d.avoidedMinutes > 0 ? Color.primary : Color.orange)
+                        }
                         Text(d.firstFocus.map { $0.formatted(date: .omitted, time: .shortened) } ?? "–")
-                        Text(d.firstAvoided.map { $0.formatted(date: .omitted, time: .shortened) } ?? "–")
+                        if showAvoided {
+                            Text(d.firstAvoided.map { $0.formatted(date: .omitted, time: .shortened) } ?? "–")
+                        }
                         Text(d.longestStretch.map { hm($0) } ?? "–").monospacedDigit()
                         Text(d.distractionsPerHour.map { String(format: "%.1f", $0) } ?? "–").monospacedDigit()
-                        Text(d.aiMessages > 0 ? "\(d.aiMessages)" : "–").monospacedDigit()
+                        if showAI {
+                            Text(d.aiMessages > 0 ? "\(d.aiMessages)" : "–").monospacedDigit()
+                        }
                     }.font(.system(size: 13))
                 }
             }

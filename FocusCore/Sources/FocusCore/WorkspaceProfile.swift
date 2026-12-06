@@ -53,6 +53,9 @@ public enum FocusModule: String, Codable, CaseIterable, Hashable, Identifiable, 
         case .siteBlocker: "hand.raised"
         }
     }
+
+    public static let generalAddOns: [FocusModule] = [.notes, .courses, .reader, .siteBlocker, .aiUsage]
+    public static let specializedAddOns: [FocusModule] = [.interviewPrep, .recruiting]
 }
 
 /// Starter templates presented during onboarding and switchable in Settings → Workspace.
@@ -104,7 +107,7 @@ public enum WorkflowPreset: String, Codable, CaseIterable, Identifiable, Sendabl
     }
 
     public static var onboardingChoices: [WorkflowPreset] {
-        [.general, .student, .softwareEngineer, .financeConsulting, .researcher, .techInterviewPrep]
+        [.general, .student, .softwareEngineer, .financeConsulting, .researcher]
     }
 }
 
@@ -317,7 +320,7 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
             ]
             return WorkspaceProfile(
                 preset: preset,
-                enabledModules: [.notes, .reader],
+                enabledModules: [],
                 bucketNames: ["Deep Work", "Projects", "Learning"],
                 categories: focus + standardLifeCategories,
                 personaSummary: "A focused knowledge worker building consistent, distraction-free deep work habits.",
@@ -337,7 +340,7 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
                     appPriors: ["anki", "quizlet", "goodnotes", "notability", "preview", "canvas"]
                 ),
                 CategoryDefinition(
-                    name: "HW", role: .deepWork(bucket: 0), icon: "pencil.and.list.clipboard",
+                    name: "Assignments", role: .deepWork(bucket: 0), icon: "pencil.and.list.clipboard",
                     classifierHint: "assignments, problem sets, essays, and graded coursework",
                     appPriors: ["gradescope", "overleaf", "docs.google.com", "word", "edstem"]
                 ),
@@ -347,19 +350,14 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
                     appPriors: ["xcode", "visual studio code", "cursor", "jupyter", "colab"]
                 ),
                 CategoryDefinition(
-                    name: "Recruiting", role: .deepWork(bucket: 1), icon: "briefcase.fill",
-                    classifierHint: "internship or job applications, resume editing, and career prep",
-                    appPriors: ["handshake", "greenhouse.io", "lever.co", "linkedin.com/jobs"]
-                ),
-                CategoryDefinition(
                     name: "Class", role: .scheduled, icon: "graduationcap.fill",
                     classifierHint: "attending a scheduled lecture, seminar, or section"
                 ),
             ]
             return WorkspaceProfile(
                 preset: .student,
-                enabledModules: [.courses, .notes, .reader],
-                bucketNames: ["School", "Career", "Projects"],
+                enabledModules: [],
+                bucketNames: ["School", "Focus", "Projects"],
                 categories: focus + standardLifeCategories,
                 personaSummary: "A university student balancing coursework, exams, and deep focus stretches.",
                 defaultDailyGoalHours: 5,
@@ -395,7 +393,7 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
             ]
             return WorkspaceProfile(
                 preset: .softwareEngineer,
-                enabledModules: [.notes, .reader, .aiUsage],
+                enabledModules: [],
                 bucketNames: ["Engineering", "Design & Planning", "Learning"],
                 categories: focus + standardLifeCategories,
                 personaSummary: "A software engineer optimizing for long, uninterrupted deep coding blocks.",
@@ -432,7 +430,7 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
             ]
             return WorkspaceProfile(
                 preset: .financeConsulting,
-                enabledModules: [.notes, .reader],
+                enabledModules: [],
                 bucketNames: ["Analysis", "Deliverables", "Research"],
                 categories: focus + standardLifeCategories,
                 personaSummary: "A finance/consulting professional focused on high-output analytical and client work.",
@@ -469,7 +467,7 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
             ]
             return WorkspaceProfile(
                 preset: .researcher,
-                enabledModules: [.notes, .reader, .aiUsage],
+                enabledModules: [],
                 bucketNames: ["Writing", "Experiments", "Literature"],
                 categories: focus + standardLifeCategories,
                 personaSummary: "A researcher balancing deep manuscript writing, experiments, and reading literature.",

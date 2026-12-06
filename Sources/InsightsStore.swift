@@ -132,7 +132,8 @@ final class InsightsStore: ObservableObject {
     func gather(period: DateInterval) async -> Insights.Input {
         let settings = ScreenCoach.shared?.appSettings
         let lifeSet = Set(settings?.lifeTags ?? []).union(["Break", "Sleep", "Meals", "Leisure", "Admin", "Social"])
-        let study: Set<String> = Set((settings?.tags ?? ["Math", "SWE", "AI", "HW", "LeetCode", "Quant"]).filter { !lifeSet.contains($0) && $0 != "Recruiting" })
+        let fallbackFocus = WorkspaceProfileStore.shared.profile.focusTagNames
+        let study: Set<String> = Set((settings?.tags ?? fallbackFocus).filter { !lifeSet.contains($0) && $0 != "Recruiting" })
         let sessions = sessionsProvider().compactMap { s -> Insights.Session? in
             let end = s.startTime.addingTimeInterval(s.durationMinutes * 60)
             guard end > period.start, s.startTime < period.end else { return nil }

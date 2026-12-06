@@ -2142,6 +2142,7 @@ final class PrepStore: ObservableObject {
     private func scheduleNudge() {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [Self.nudgeID, "leetcode-nudge"])
+        guard WorkspaceProfileStore.shared.isEnabled(.interviewPrep) else { return }
         let minGoal = Double(state.config.dailyMinMinutes)
         guard settings.leetCodeNudge, todayPrepMinutes < minGoal else { return }
 

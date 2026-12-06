@@ -149,7 +149,7 @@ struct FocusApp: App {
                 openReview: {
                     EveningReviewWindowController.shared.open(store: store, days: days, settings: appSettings, timer: timer, recall: recall)
                 },
-                openOnboarding: { onboarding.open(settings: appSettings, onFinish: { FocusAppDelegate.onReopen?() }) }
+                openOnboarding: { onboarding.open(settings: appSettings, onFinish: { dest in FocusAppDelegate.onOpenSection?(dest) }) }
             )
         }
         prep.openPrepHub = { openMain(.prep) }
@@ -183,7 +183,10 @@ struct FocusApp: App {
         BrowserBridge.shared.onReaderSave = { page in
             await ReaderStore.shared.save(page, label: timer.isOnBreak ? "Break" : timer.currentLabel, wasFocus: timer.isFocusRunning)
         }
-        BrowserBridge.shared.onLeetCodeHistory = { prep.importHistory($0) }
+        BrowserBridge.shared.onLeetCodeHistory = { data in
+            guard WorkspaceProfileStore.shared.isEnabled(.interviewPrep) else { return }
+            prep.importHistory(data)
+        }
         BrowserBridge.shared.observeDarkPages(appSettings)
         BrowserBridge.shared.start()
 
@@ -206,7 +209,7 @@ struct FocusApp: App {
                 }
                 let isQuietLaunch = CommandLine.arguments.contains("--quiet")
                 if !appSettings.hasCompletedOnboarding {
-                    onboarding.open(settings: appSettings, onFinish: { openMain(nil) })
+                    onboarding.open(settings: appSettings, onFinish: { dest in openMain(dest) })
                 } else if !isQuietLaunch && WorkspaceProfileStore.shared.profile.openWindowOnLaunch {
                     openMain(nil)
                 }
@@ -225,6 +228,7 @@ struct FocusApp: App {
         QuickSwitch.shared = QuickSwitch(timer: timer, settings: appSettings, days: days)
         QuickSwitch.shared?.openDashboard = { openMain(.day) }
         QuickSwitch.shared?.openSection = { openMain($0) }
+        QuickSwitch.shared?.openOnboarding = { onboarding.open(settings: appSettings, onFinish: { dest in openMain(dest) }) }
         QuickSwitch.shared?.openZetamac = {
             zetamacCtrl.open(store: zetamac)
         }
@@ -265,7 +269,9 @@ struct FocusApp: App {
             StrategistStore.shared.openZetamac = { zetamacCtrl.open(store: zetamac) }
             StrategistStore.shared.start(sessionStore: store, settings: appSettings, timerManager: timer, prepStore: prep)
         }
-        AgentHarnessBridge.shared.start(sessionStore: store, settings: appSettings, timerManager: timer, prepStore: prep)
+        if profileStore.isLegacyPersonalInstall {
+            AgentHarnessBridge.shared.start(sessionStore: store, settings: appSettings, timerManager: timer, prepStore: prep)
+        }
         QuickSwitch.shared?.openGallery = { name, dark in
             // "dashboard-calendar@2026-11-04~day-calendar": that day, in that layout, scrolled to that section.
             let scrollParts = name.split(separator: "~", maxSplits: 1).map(String.init)
@@ -353,7 +359,7 @@ struct FocusApp: App {
                     WhereWasIRow(line: .init(text: "Last time on SWE (Tue 4:50 PM): Two Sum with a hash map", url: URL(string: "https://leetcode.com/problems/two-sum/"), bundle: "com.google.Chrome", topic: "Two Sum with a hash map", end: Date().addingTimeInterval(-3600)), color: categoryColor("SWE"))
                 }.padding(16), name: name, dark: dark, size: NSSize(width: 360, height: 160))
             case "onboarding":
-                DesignGallery.show(OnboardingView(settings: appSettings, onFinish: {}),
+                DesignGallery.show(OnboardingView(settings: appSettings, onFinish: { _ in }),
                                    name: name, dark: dark, size: NSSize(width: 640, height: 580))
             case "reader":
                 DesignGallery.show(ReaderView(), name: name, dark: dark, size: NSSize(width: 1180, height: 800))

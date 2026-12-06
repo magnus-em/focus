@@ -23,9 +23,19 @@ struct SettingsView: View {
     @ObservedObject private var updater = AppUpdater.shared
     @ObservedObject private var social = SocialStore.shared
     @State private var showSocialAdvanced = false
+    @State private var showSpecializedPacks = false
+    @State private var draftDisplayName = ""
     @State private var customSocialURL = ""
     @State private var customSocialToken = ""
     @AppStorage("settingsTab") private var selectedTab: SettingsTab = .general
+
+    private var visibleTabs: [SettingsTab] {
+        let hasTools = profileStore.isLegacyPersonalInstall
+            || profileStore.isEnabled(.interviewPrep)
+            || profileStore.isEnabled(.siteBlocker)
+            || profileStore.isEnabled(.reader)
+        return hasTools ? SettingsTab.allCases : [.general, .tracking, .sync]
+    }
     @State private var readerToken = ""
     @State private var showCourseRoster = false
     var openOnboarding: (() -> Void)? = nil
@@ -84,7 +94,9 @@ struct SettingsView: View {
     var body: some View {
         VStack(spacing: 0) {
             Picker("", selection: $selectedTab) {
-                ForEach(SettingsTab.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(visibleTabs) { tab in
+                    Text(tab == .sync && !FocusModelContainer.hasCloudKitEntitlement ? "Circle & Updates" : tab.rawValue).tag(tab)
+                }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -106,6 +118,13 @@ struct SettingsView: View {
                 .padding(.horizontal, 18)
             }
         }
+        .onAppear {
+            draftDisplayName = social.displayName
+            if !visibleTabs.contains(selectedTab) { selectedTab = .general }
+        }
+        .onChange(of: visibleTabs) { _, tabs in
+            if !tabs.contains(selectedTab) { selectedTab = .general }
+        }
         .onChange(of: settings.workMinutes)       { _, _ in timer.applySettings() }
         .onChange(of: settings.shortBreakMinutes) { _, _ in timer.applySettings() }
         .sheet(isPresented: $showCourseRoster) {
@@ -115,7 +134,21 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var generalTab: some View {
-        SettingsCard("Workspace & workflow") {
+        SettingsCard("Workspace & add-ons") {
+            HStack(spacing: 8) {
+                Text("Display name")
+                    .font(.system(size: 12, weight: .medium))
+                Spacer()
+                TextField("Your name", text: $draftDisplayName)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12))
+                    .frame(width: 150)
+                    .onSubmit { social.updateDisplayName(draftDisplayName) }
+                Button("Save") { social.updateDisplayName(draftDisplayName) }
+                    .controlSize(.small)
+                    .disabled(draftDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                              || draftDisplayName.trimmingCharacters(in: .whitespacesAndNewlines) == social.displayName)
+            }
             HStack {
                 Text("Workflow preset")
                     .font(.system(size: 12, weight: .medium))
@@ -127,6 +160,9 @@ struct SettingsView: View {
                     ForEach(WorkflowPreset.onboardingChoices) { p in
                         Text(p.title).tag(p)
                     }
+                    if profileStore.profile.preset == .techInterviewPrep || profileStore.isLegacyPersonalInstall {
+                        Text(WorkflowPreset.techInterviewPrep.title).tag(WorkflowPreset.techInterviewPrep)
+                    }
                     if profileStore.profile.preset == .custom {
                         Text("Custom").tag(WorkflowPreset.custom)
                     }
@@ -134,6 +170,10 @@ struct SettingsView: View {
                 .labelsHidden()
                 .controlSize(.small)
                 .fixedSize()
+                if let openOnboarding {
+                    Button("Setup…") { openOnboarding() }
+                        .controlSize(.small)
+                }
             }
             ToggleRow(
                 label: "Open main Focus window on launch",
@@ -153,22 +193,46 @@ struct SettingsView: View {
                 zeroLabel: "45m"
             )
             Divider().opacity(0.4)
-            Text("Optional sidebar modules")
+            Text("Optional add-ons")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(Color.secondaryText)
-            ForEach(FocusModule.allCases) { mod in
-                ToggleRow(
-                    label: mod.title,
-                    isOn: Binding(
-                        get: { profileStore.isEnabled(mod) },
-                        set: { profileStore.setModule(mod, enabled: $0) }
+            ForEach(FocusModule.generalAddOns) { mod in
+                VStack(alignment: .leading, spacing: 2) {
+                    ToggleRow(
+                        label: mod.title,
+                        isOn: Binding(
+                            get: { profileStore.isEnabled(mod) },
+                            set: { profileStore.setModule(mod, enabled: $0) }
+                        )
                     )
-                )
+                    Text(mod.subtitle)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            Text("Turn off modules you don't use (like Interview Prep or Courses) to keep Focus clean for your workflow.")
-                .font(.system(size: 11))
-                .foregroundStyle(Color.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+            DisclosureGroup("Specialized packs (Interview Prep, Recruiting)", isExpanded: $showSpecializedPacks) {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(FocusModule.specializedAddOns + (profileStore.isLegacyPersonalInstall ? [.strategist] : [])) { mod in
+                        VStack(alignment: .leading, spacing: 2) {
+                            ToggleRow(
+                                label: mod.title,
+                                isOn: Binding(
+                                    get: { profileStore.isEnabled(mod) },
+                                    set: { profileStore.setModule(mod, enabled: $0) }
+                                )
+                            )
+                            Text(mod.subtitle)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Color.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .padding(.top, 6)
+            }
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(Color.secondaryText)
         }
 
         SettingsCard("Focus") {
@@ -298,8 +362,10 @@ struct SettingsView: View {
             AutopilotSettingsView()
         }
 
-        SettingsCard("Cloud AI") {
-            CoachSettings()
+        if profileStore.isLegacyPersonalInstall || Coach.client != nil {
+            SettingsCard("Cloud AI") {
+                CoachSettings()
+            }
         }
 
         SettingsCard("Focus modes & scenes") {
@@ -391,7 +457,8 @@ struct SettingsView: View {
             }
         }
 
-        SettingsCard("Dark pages") {
+        if profileStore.isLegacyPersonalInstall {
+            SettingsCard("Dark pages") {
             HStack {
                 Text("Darken bright sites in Chrome")
                     .font(.system(size: 12, weight: .medium))
@@ -430,6 +497,7 @@ struct SettingsView: View {
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                 chromeExtensionRow
+            }
             }
         }
 
@@ -483,18 +551,21 @@ struct SettingsView: View {
             }
         }
 
-        SettingsCard("YouTube feed compiler") {
-            YouTubeCompilerSettings()
+        if profileStore.isLegacyPersonalInstall {
+            SettingsCard("YouTube feed compiler") {
+                YouTubeCompilerSettings()
+            }
         }
 
         if !profileStore.isEnabled(.interviewPrep) || !profileStore.isEnabled(.siteBlocker) || !profileStore.isEnabled(.reader) {
-            Text("Enable Interview prep, Site blocking, or Reading list anytime in General → Workspace & workflow.")
+            Text("Enable additional packs anytime under General → Workspace & add-ons.")
                 .font(.system(size: 11))
                 .foregroundStyle(Color.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
 
-        DisclosureGroup("Optional modules (Commitment, Morning review, Claude key)", isExpanded: $showOptionalModules) {
+        if profileStore.isLegacyPersonalInstall {
+            DisclosureGroup("Optional modules (Commitment, Morning review, Claude key)", isExpanded: $showOptionalModules) {
             VStack(alignment: .leading, spacing: 14) {
                 SettingsCard("Commitment") {
                     ToggleRow(label: "Daily commitment prompt", isOn: $settings.commitmentEnabled)
@@ -545,6 +616,7 @@ struct SettingsView: View {
         }
         .font(.system(size: 12, weight: .medium))
         .foregroundStyle(Color.secondaryText)
+        }
     }
 
     @ViewBuilder
@@ -579,6 +651,24 @@ struct SettingsView: View {
             }
             if updater.isReleaseInstall {
                 ToggleRow(label: "Install updates automatically when idle", isOn: $updater.autoInstallEnabled)
+                HStack {
+                    Text("Release channel")
+                        .font(.system(size: 12, weight: .medium))
+                    Spacer()
+                    Picker("", selection: $updater.releaseChannel) {
+                        ForEach(AppUpdater.ReleaseChannel.allCases) { ch in
+                            Text(ch.rawValue).tag(ch)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: 140)
+                }
+                Text("Stable receives polished releases. Beta opts in to early experimental builds.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
 
@@ -617,41 +707,43 @@ struct SettingsView: View {
             }
         }
 
-        SettingsCard("iCloud sync") {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Circle().fill(cloudStatusColor).frame(width: 8, height: 8)
-                    Text(cloudStatus)
-                        .font(.system(size: 12, weight: .medium))
-                    Spacer()
-                    Button { probeSync() } label: {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 11))
-                            .iconTarget()
-                    }
-                    .buttonStyle(.plainHit)
-                    .padding(-12)
-                    .foregroundStyle(.secondary)
-                    .help("Check iCloud reachability")
-                    .accessibilityLabel("Check iCloud reachability")
-                }
-                if !cloudDetail.isEmpty {
-                    Text(cloudDetail)
-                        .font(.system(size: 10))
+        if FocusModelContainer.hasCloudKitEntitlement {
+            SettingsCard("iCloud sync") {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Circle().fill(cloudStatusColor).frame(width: 8, height: 8)
+                        Text(cloudStatus)
+                            .font(.system(size: 12, weight: .medium))
+                        Spacer()
+                        Button { probeSync() } label: {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 11))
+                                .iconTarget()
+                        }
+                        .buttonStyle(.plainHit)
+                        .padding(-12)
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .help("Check iCloud reachability")
+                        .accessibilityLabel("Check iCloud reachability")
+                    }
+                    if !cloudDetail.isEmpty {
+                        Text(cloudDetail)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                    SyncHealthRows()
+                    Text("Container: \(FocusModelContainer.cloudKitContainerID)")
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(.tertiary)
                         .textSelection(.enabled)
                 }
-                SyncHealthRows()
-                Text("Container: \(FocusModelContainer.cloudKitContainerID)")
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    .textSelection(.enabled)
+                .padding(.horizontal, 8).padding(.vertical, 6)
+                .background(Color.secondary.opacity(0.05))
+                .cornerRadius(7)
+                .onAppear { probeSync() }
             }
-            .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(Color.secondary.opacity(0.05))
-            .cornerRadius(7)
-            .onAppear { probeSync() }
         }
 
         SettingsCard("Log manual session") {

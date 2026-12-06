@@ -909,7 +909,7 @@ struct DashboardView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Settings").font(.system(size: 24, weight: .semibold))
-                        Text("Timer, screen tracking, interview prep, site blocking, and iCloud sync.")
+                        Text("Timer, screen tracking, Circle, and optional add-ons.")
                             .font(.system(size: 13)).foregroundStyle(Color.secondaryText)
                     }
                     .padding(.horizontal, 28).padding(.top, 18).padding(.bottom, 10)
@@ -1171,7 +1171,7 @@ struct DashboardView: View {
         if layout == "classic" {
             classicDayContent
         } else {
-            if isSelectedDayToday {
+            if isSelectedDayToday && (profileStore.isEnabled(.strategist) || profileStore.isLegacyPersonalInstall) {
                 LiveBriefingCard(sessionStore: sessionStore, settings: settings,
                                  timerManager: timerManager, openAsk: openAskPrompt)
             }
@@ -1186,7 +1186,9 @@ struct DashboardView: View {
                 openCoach: { openAskPrompt("Give me an honest briefing on today's Focus data and what I should work on next using focus_briefing.", context: nil) },
                 prep: prepStore,
                 openPrep: { destination = .prep })
-            if isSelectedDayToday { NextBlockSummary(day: selectedDay) }
+            if isSelectedDayToday && (profileStore.isEnabled(.strategist) || profileStore.isLegacyPersonalInstall) {
+                NextBlockSummary(day: selectedDay)
+            }
             Button { showTimeline.toggle() } label: {
                 HStack(spacing: 10) {
                     SectionTitle("Screen details",

@@ -248,12 +248,12 @@ class AppSettings: ObservableObject {
 
     init() {
         let d = UserDefaults.standard
+        let isLegacy = WorkspaceProfileStore.detectExistingLegacyInstall()
 
         if !d.bool(forKey: "hasCompletedOnboarding") {
-            let priorState = (d.stringArray(forKey: "tags")?.isEmpty == false)
+            let priorState = isLegacy
                 || d.double(forKey: "lastCommitmentDateEpoch") > 0
                 || (d.string(forKey: "todayCommitment")?.isEmpty == false)
-                || d.double(forKey: "workMinutes") > 0
             if priorState { d.set(true, forKey: "hasCompletedOnboarding") }
         }
 
@@ -280,15 +280,15 @@ class AppSettings: ObservableObject {
             "leetCodeDailyGoal": 1,
             "leetCodeMinutesGoal": 0,
             "leetCodeTarget": 150,
-            "leetCodeNudge": true,
+            "leetCodeNudge": false,
             "leetCodeNudgeMinutes": 20 * 60,
             "commitmentReviewMinutes": 21 * 60,
             "quantGoal": 0,
             "quantWeeklyGoal": 0,
             "sweGoal": 0,
             "sweWeeklyGoal": 0,
-            "homeworkDailyGoal": 10,
-            "problemSources": ["QuantGuide", "LeetCode"],
+            "homeworkDailyGoal": 0,
+            "problemSources": [String](),
             "recallAfterSession": false,
             "recallMinMinutes": 20,
             "morningRecall": false,
@@ -330,7 +330,7 @@ class AppSettings: ObservableObject {
         darkPagesContrast = d.integer(forKey: "darkPagesContrast")
         tags = d.stringArray(forKey: "tags") ?? []
         lifeTags = d.stringArray(forKey: FocusCategories.lifeTagsKey) ?? []
-        quickStartTag = d.string(forKey: "quickStartTag") ?? "HW"
+        quickStartTag = d.string(forKey: "quickStartTag") ?? (isLegacy ? "HW" : "Deep Work")
         pauseGraceMinutes = d.integer(forKey: "pauseGraceMinutes")
         autoBreakEnabled = d.bool(forKey: "autoBreakEnabled")
         commitmentEnabled = d.bool(forKey: "commitmentEnabled")
@@ -350,7 +350,7 @@ class AppSettings: ObservableObject {
         sweGoal = d.integer(forKey: "sweGoal")
         sweWeeklyGoal = d.integer(forKey: "sweWeeklyGoal")
         homeworkDailyGoal = d.integer(forKey: "homeworkDailyGoal")
-        problemSources = d.stringArray(forKey: "problemSources") ?? ["QuantGuide", "LeetCode"]
+        problemSources = d.stringArray(forKey: "problemSources") ?? []
         recallAfterSession = d.bool(forKey: "recallAfterSession")
         recallMinMinutes = d.integer(forKey: "recallMinMinutes")
         morningRecall = d.bool(forKey: "morningRecall")
@@ -377,27 +377,23 @@ class AppSettings: ObservableObject {
         interviewDate = epoch > 0 ? Date(timeIntervalSince1970: epoch) : nil
         hasCompletedOnboarding = d.bool(forKey: "hasCompletedOnboarding")
 
-        let isFreshInstall = !hasCompletedOnboarding && tags.isEmpty
-        if isFreshInstall {
+        let isFreshInstall = !hasCompletedOnboarding && !isLegacy
+        if isFreshInstall || tags.isEmpty {
             let starter = WorkspaceProfile.forPreset(.general)
-            tags = starter.tagNames
-            lifeTags = starter.lifeTagNames
-            quickStartTag = starter.focusTagNames.first ?? "Deep Work"
-            d.set(true, forKey: "didAddHWChoresTags")
-            d.set(true, forKey: "didAddLifeCategories")
-            d.set(true, forKey: "didAddJournalingCategory")
-            d.set(true, forKey: "didAddWellbeingGroup")
-            d.set(true, forKey: "didAddRecruitingCategory")
-            d.set(true, forKey: "didAddLeetCodeSubcategory")
+            if tags.isEmpty { tags = starter.tagNames }
+            if lifeTags.isEmpty { lifeTags = starter.lifeTagNames }
+            if d.string(forKey: "quickStartTag") == nil {
+                quickStartTag = starter.focusTagNames.first ?? "Deep Work"
+            }
         }
 
-        if !d.bool(forKey: "didAddHWChoresTags") {
+        if isLegacy && !d.bool(forKey: "didAddHWChoresTags") {
             for t in ["HW", "Chores"] where !tags.contains(t) { tags.append(t) }
             sd.set(tags, forKey: "tags")
             d.set(true, forKey: "didAddHWChoresTags")
         }
 
-        if !d.bool(forKey: "didAddLifeCategories") {
+        if isLegacy && !d.bool(forKey: "didAddLifeCategories") {
             let order = ["Quant", "SWE", "AI", "HW", "Class", "Meals", "Leisure", "Sleep", "Chores",
                          "Exercise", "Social", "Commute", "Admin"]
             tags = order.filter { tags.contains($0) || !["Quant", "SWE", "AI", "HW"].contains($0) }
@@ -405,30 +401,32 @@ class AppSettings: ObservableObject {
             lifeTags = FocusCategories.defaultLifeTags
             d.set(true, forKey: "didAddLifeCategories")
         }
-        if !d.bool(forKey: "didAddJournalingCategory") {
+        if isLegacy && !d.bool(forKey: "didAddJournalingCategory") {
             if !tags.contains("Journaling") { tags.append("Journaling") }
             d.set(true, forKey: "didAddJournalingCategory")
         }
-        if !d.bool(forKey: "didAddWellbeingGroup") {
+        if isLegacy && !d.bool(forKey: "didAddWellbeingGroup") {
             for tag in FocusCategories.wellbeingTags {
                 if !tags.contains(tag) { tags.append(tag) }
                 if !lifeTags.contains(tag) { lifeTags.append(tag) }
             }
             d.set(true, forKey: "didAddWellbeingGroup")
         }
-        if !d.bool(forKey: "didAddRecruitingCategory") {
+        if isLegacy && !d.bool(forKey: "didAddRecruitingCategory") {
             if !tags.contains(FocusCategories.recruiting) { tags.append(FocusCategories.recruiting) }
             lifeTags.removeAll { $0 == FocusCategories.recruiting }
             d.set(true, forKey: "didAddRecruitingCategory")
         }
         // didSet doesn't fire in init, so the migrations above only wrote locally.
-        if !d.bool(forKey: "didAddLeetCodeSubcategory") {
+        if isLegacy && !d.bool(forKey: "didAddLeetCodeSubcategory") {
             if !tags.contains(FocusCategories.leetCode) { tags.append(FocusCategories.leetCode) }
             lifeTags.removeAll { $0 == FocusCategories.leetCode }
             d.set(true, forKey: "didAddLeetCodeSubcategory")
         }
-        sd.set(tags, forKey: "tags")
-        sd.set(lifeTags, forKey: FocusCategories.lifeTagsKey)
+        if !isFreshInstall {
+            sd.set(tags, forKey: "tags")
+            sd.set(lifeTags, forKey: FocusCategories.lifeTagsKey)
+        }
 
         // Paused 11/3 (user: never used the morning commitment, the morning
         // recall of yesterday or the recall card after focus). Code and Settings
