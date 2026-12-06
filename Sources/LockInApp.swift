@@ -32,8 +32,7 @@ private let focusContainer: ModelContainer = {
 }()
 
 private func runOneShotMigration() {
-    let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-    let appDir = appSupport.appendingPathComponent("Focus")
+    let appDir = FocusModelContainer.appSupportFocusDir
     try? FileManager.default.createDirectory(at: appDir, withIntermediateDirectories: true)
     let result = FocusMigration.migrateIfNeeded(container: focusContainer, appSupportDir: appDir)
     if !result.alreadyMigrated {
@@ -75,6 +74,9 @@ struct FocusApp: App {
     @StateObject private var recallStore: RecallStore
 
     init() {
+        // Initialize WorkspaceProfileStore first so fresh installs persist `isLegacyPersonalInstall = false`
+        // before any other store initializes or writes disk state.
+        _ = WorkspaceProfileStore.shared
         // Must observe before focusContainer (lazy) starts mirroring, or the setup event is missed.
         if FocusModelContainer.hasCloudKitEntitlement {
             CloudSyncMonitor.shared.start()
@@ -209,7 +211,9 @@ struct FocusApp: App {
                 }
                 let isQuietLaunch = CommandLine.arguments.contains("--quiet")
                 if !appSettings.hasCompletedOnboarding {
-                    onboarding.open(settings: appSettings, onFinish: { dest in openMain(dest) })
+                    if !isQuietLaunch {
+                        onboarding.open(settings: appSettings, onFinish: { dest in openMain(dest) })
+                    }
                 } else if !isQuietLaunch && WorkspaceProfileStore.shared.profile.openWindowOnLaunch {
                     openMain(nil)
                 }

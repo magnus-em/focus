@@ -294,46 +294,11 @@ struct OnboardingView: View {
                 Text("Pick a starting workflow")
                     .font(.system(size: 13, weight: .semibold))
 
+                presetCard(.general, fullWidth: true)
+
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    ForEach(WorkflowPreset.onboardingChoices) { preset in
-                        let isSelected = selectedPreset == preset
-                        Button {
-                            selectedPreset = preset
-                            loadPresetDraft(preset)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack(spacing: 7) {
-                                    Image(systemName: preset.symbol)
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(isSelected ? accent : Color.secondaryText)
-                                    Text(preset.title)
-                                        .font(.system(size: 13.5, weight: .semibold))
-                                        .foregroundStyle(Color.primary)
-                                    Spacer(minLength: 0)
-                                    if isSelected {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.system(size: 13))
-                                            .foregroundStyle(accent)
-                                    }
-                                }
-                                Text(preset.subtitle)
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(Color.secondaryText)
-                                    .multilineTextAlignment(.leading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .padding(12)
-                            .frame(maxWidth: .infinity, minHeight: 74, alignment: .topLeading)
-                            .background(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(isSelected ? accent.opacity(0.10) : Color.primary.opacity(0.04))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(isSelected ? accent.opacity(0.55) : Color.primary.opacity(0.08), lineWidth: isSelected ? 1.5 : 1)
-                            )
-                        }
-                        .buttonStyle(.plainHit)
+                    ForEach(WorkflowPreset.onboardingChoices.filter { $0 != .general }) { preset in
+                        presetCard(preset, fullWidth: false)
                     }
                 }
             }
@@ -349,6 +314,47 @@ struct OnboardingView: View {
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
             }
         }
+    }
+
+    private func presetCard(_ preset: WorkflowPreset, fullWidth: Bool) -> some View {
+        let isSelected = selectedPreset == preset
+        return Button {
+            selectedPreset = preset
+            loadPresetDraft(preset)
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 7) {
+                    Image(systemName: preset.symbol)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(isSelected ? accent : Color.secondaryText)
+                    Text(preset.title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(Color.primary)
+                    Spacer(minLength: 0)
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(accent)
+                    }
+                }
+                Text(preset.subtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.secondaryText)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: fullWidth ? 60 : 74, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(isSelected ? accent.opacity(0.10) : Color.primary.opacity(0.04))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(isSelected ? accent.opacity(0.55) : Color.primary.opacity(0.08), lineWidth: isSelected ? 1.5 : 1)
+            )
+        }
+        .buttonStyle(.plainHit)
     }
 
     // MARK: - Step 1: Categories & Twin Rings

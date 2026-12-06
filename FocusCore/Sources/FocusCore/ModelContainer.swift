@@ -33,6 +33,16 @@ public enum FocusModelContainer {
         #endif
     }()
 
+    /// Base Focus data directory (`~/Library/Application Support/Focus`), overridable via
+    /// `FOCUS_SANDBOX_DIR` for isolated fresh-user testing without touching real data.
+    public static var appSupportFocusDir: URL {
+        if let sandbox = ProcessInfo.processInfo.environment["FOCUS_SANDBOX_DIR"], !sandbox.isEmpty {
+            return URL(fileURLWithPath: sandbox, isDirectory: true)
+        }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("Focus", isDirectory: true)
+    }
+
     /// The Mac app isn't sandboxed, so SwiftData's default store is
     /// ~/Library/Application Support/default.store, the same path every other
     /// unsandboxed process using SwiftData's defaults gets. On 11/11
@@ -40,8 +50,7 @@ public enum FocusModelContainer {
     /// dropped every Focus table. iOS stores live in the app's own container.
     public static var storeURL: URL? {
         #if os(macOS)
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return base.appendingPathComponent("Focus/Focus.store")
+        return appSupportFocusDir.appendingPathComponent("Focus.store")
         #else
         return nil
         #endif

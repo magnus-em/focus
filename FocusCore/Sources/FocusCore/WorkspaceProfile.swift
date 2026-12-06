@@ -84,13 +84,13 @@ public enum WorkflowPreset: String, Codable, CaseIterable, Identifiable, Sendabl
 
     public var subtitle: String {
         switch self {
-        case .general: "Clean focus timer, automatic tracking, calendar story, and Circle"
-        case .student: "Study, homework, essays, plus course pages and exam radar"
-        case .softwareEngineer: "Coding, architecture, reviews, deep learning, and AI usage"
+        case .general: "Clean focus timer, automatic verification, 24-hour day story, and Circle"
+        case .student: "Study, assignments, projects, and optional calendar class tracking"
+        case .softwareEngineer: "Coding, architecture, reviews, and long uninterrupted deep blocks"
         case .financeConsulting: "Models, decks, research, writing, and scheduled calls"
-        case .researcher: "Writing, experiments, literature, and PDF/arXiv reading list"
+        case .researcher: "Writing, experiments, literature, and uninterrupted deep blocks"
         case .techInterviewPrep: "Full SWE/Quant/ML interview prep hub, recruiting pipeline, and courses"
-        case .custom: "Tailor your own categories and enabled modules"
+        case .custom: "Tailor your own categories and enabled add-ons"
         }
     }
 

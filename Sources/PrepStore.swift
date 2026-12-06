@@ -80,13 +80,13 @@ final class PrepStore: ObservableObject {
     private var alertedSyncIDs: Set<String> = []
     private var cancellables = Set<AnyCancellable>()
 
-    private static let stateURL: URL = FileManager.default
-        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Focus/prep/state.json")
+    private static var stateURL: URL {
+        FocusModelContainer.appSupportFocusDir.appendingPathComponent("prep/state.json")
+    }
 
-    private static let targetsURL: URL = FileManager.default
-        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Focus/prep/targets.json")
+    private static var targetsURL: URL {
+        FocusModelContainer.appSupportFocusDir.appendingPathComponent("prep/targets.json")
+    }
 
     init(lcCatalog: LeetCodeCatalog, problemStore: ProblemStore, sessionStore: SessionStore, settings: AppSettings) {
         self.lcCatalog = lcCatalog
@@ -173,6 +173,7 @@ final class PrepStore: ObservableObject {
     }
 
     private func saveState() {
+        guard WorkspaceProfileStore.shared.isEnabled(.interviewPrep) else { return }
         let dir = Self.stateURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(state) {

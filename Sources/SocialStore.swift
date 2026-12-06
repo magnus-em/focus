@@ -87,8 +87,8 @@ final class SocialStore: ObservableObject {
     private var connectedPods: Set<String> = []
 
     private static var fileURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Focus/social/state.json")
+        FocusModelContainer.appSupportFocusDir
+            .appendingPathComponent("social/state.json")
     }
 
     private init() {

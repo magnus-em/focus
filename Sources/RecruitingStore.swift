@@ -25,18 +25,15 @@ final class RecruitingStore: ObservableObject {
     }
 
     nonisolated static var fileURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Focus/recruiting/applications.jsonl")
+        FocusModelContainer.appSupportFocusDir.appendingPathComponent("recruiting/applications.jsonl")
     }
 
     nonisolated static var pipelineURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Focus/recruiting/pipeline.json")
+        FocusModelContainer.appSupportFocusDir.appendingPathComponent("recruiting/pipeline.json")
     }
 
     nonisolated static var invitesURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Focus/recruiting/pending-invites.json")
+        FocusModelContainer.appSupportFocusDir.appendingPathComponent("recruiting/pending-invites.json")
     }
 
     private init() {

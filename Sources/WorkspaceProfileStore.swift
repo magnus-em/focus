@@ -13,8 +13,7 @@ final class WorkspaceProfileStore: ObservableObject {
     @Published private(set) var profile: WorkspaceProfile
 
     nonisolated private static var appSupportDir: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Focus", isDirectory: true)
+        FocusModelContainer.appSupportFocusDir
     }
 
     nonisolated private static var fileURL: URL {
@@ -24,9 +23,13 @@ final class WorkspaceProfileStore: ObservableObject {
     /// True if this Mac already had pre-generalization Focus data before `profile.json` existed.
     nonisolated static func detectExistingLegacyInstall() -> Bool {
         let fm = FileManager.default
-        let prepState = appSupportDir.appendingPathComponent("prep/state.json").path
+        if fm.fileExists(atPath: fileURL.path),
+           let data = try? Data(contentsOf: fileURL),
+           let existing = WorkspaceProfile.decode(data) {
+            return existing.isLegacyPersonalInstall
+        }
         let prepTargets = appSupportDir.appendingPathComponent("prep/targets.json").path
-        if fm.fileExists(atPath: prepState) || fm.fileExists(atPath: prepTargets) {
+        if fm.fileExists(atPath: prepTargets) {
             return true
         }
         let d = UserDefaults.standard
@@ -47,6 +50,7 @@ final class WorkspaceProfileStore: ObservableObject {
             Self.saveToDisk(loaded)
         } else {
             loaded = WorkspaceProfile.forPreset(.general)
+            Self.saveToDisk(loaded)
         }
         self.profile = loaded
         WorkspaceTaxonomy.apply(loaded)
