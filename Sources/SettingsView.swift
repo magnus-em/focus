@@ -855,6 +855,12 @@ struct SettingsView: View {
     // MARK: - iCloud probe
 
     private func probeSync() {
+        guard FocusModelContainer.hasCloudKitEntitlement else {
+            cloudStatus = "Local storage"
+            cloudDetail = "Direct Mac release build (device iCloud sync is off; Circle Pods sync via Focus Cloud)."
+            cloudStatusColor = .secondary
+            return
+        }
         cloudStatus = "checking…"
         cloudDetail = ""
         cloudStatusColor = .secondary

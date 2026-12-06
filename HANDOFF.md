@@ -11,7 +11,10 @@ Last touched: 2026-12-06 (Live Cloudflare Worker deployed at `https://focus-soci
   - `AppUpdater.promptMoveToApplicationsIfNeeded()` prompts release installs (`com.seismos.focus`) launched from a DMG, Downloads, Desktop, or App Translocation to move to `/Applications` (or `~/Applications`) and relaunch cleanly.
   - Polls GitHub Releases every 30 min (ETag `304`) + wake, stages verified (`codesign --strict` + `MUR9TJXP6S` + `com.seismos.focus`) updates in Application Support, and silently swaps + relaunches (`--args --quiet`) when idle or on quit (never overwrites dev installs on `com.magnus.focus`).
   - `./scripts/publish.sh` auto-bumps the patch version from the latest GitHub tag and publishes canonical `Focus.dmg`.
-- **Optional future upgrade**: Add Apple notarization (`xcrun notarytool store-credentials focus-notary ...` + `NOTARY_PROFILE=focus-notary ./scripts/publish.sh`) to eliminate the one-time Day-1 Gatekeeper "Open Anyway" prompt on brand-new Macs.
+- **Runtime CloudKit Entitlement Guard (Release Crash Fix)** (`FocusCore/ModelContainer.swift`, `DeviceActivity.swift`, `ReadingSync.swift`, `Sources/LockInApp.swift`, `Sources/SettingsView.swift`, `Sources/AppUpdater.swift`):
+  - Fixed immediate `SIGTRAP` on launch inside `PFCloudKitContainerProvider` on direct Developer ID Mac releases (`com.seismos.focus`) that lack an embedded CloudKit provisioning profile by checking `com.apple.developer.icloud-container-identifiers` + `CloudKit` via `SecTaskCopyValueForEntitlement` at runtime (`FocusModelContainer.hasCloudKitEntitlement`). Dev builds (`com.magnus.focus`) keep full iCloud Mac ↔ iPad sync unchanged; release builds stay cleanly local-only for SwiftData while syncing Circle Pods via Focus Cloud.
+  - Also taught `AppUpdater.promptMoveToApplicationsIfNeeded()` to prefer `~/Applications` if `/Applications/Focus.app` already exists with a different bundle ID (so same-Mac testing never clobbers the dev install).
+- **Notarized Release Pipeline**: Stored Apple `focus-notary` Keychain profile, wired `scripts/publish.sh` to auto-use it, added `codesign --timestamp` retries in `scripts/release.sh`, and published Apple-notarized + stapled `Focus.dmg` (`source=Notarized Developer ID`).
 
 ## Circle Sync Completion, Weekly Pod Goal & Generalization Cleanup — 12/04
 

@@ -34,6 +34,7 @@ public enum DeviceActivityCloud {
 
     /// Upserts by `id`, so a block can be re-sent as its notes grow.
     public static func save(_ a: DeviceActivity) async throws {
+        guard FocusModelContainer.hasCloudKitEntitlement else { return }
         if !zoneReady {
             _ = try await database.modifyRecordZones(saving: [CKRecordZone(zoneID: zoneID)], deleting: [])
             zoneReady = true
@@ -52,6 +53,7 @@ public enum DeviceActivityCloud {
 
     /// Everything changed since `token` (nil = all). Returns the new token.
     public static func changes(since token: CKServerChangeToken?) async throws -> ([DeviceActivity], CKServerChangeToken?) {
+        guard FocusModelContainer.hasCloudKitEntitlement else { return ([], token) }
         var out: [DeviceActivity] = []
         var token = token
         var more = true

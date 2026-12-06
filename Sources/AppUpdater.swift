@@ -100,8 +100,11 @@ final class AppUpdater: ObservableObject {
         guard alert.runModal() == .alertFirstButtonReturn else { return false }
 
         let fm = FileManager.default
+        let systemFocusPath = "/Applications/Focus.app"
+        let existingSystemBundleID = Bundle(path: systemFocusPath)?.bundleIdentifier
+        let systemHasOtherBuild = existingSystemBundleID != nil && existingSystemBundleID != Self.releaseBundleID
         let destDir: String
-        if fm.isWritableFile(atPath: "/Applications") {
+        if fm.isWritableFile(atPath: "/Applications") && !systemHasOtherBuild {
             destDir = "/Applications"
         } else {
             let userApps = (NSHomeDirectory() as NSString).appendingPathComponent("Applications")

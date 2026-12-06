@@ -1,10 +1,36 @@
 import Foundation
 import SwiftData
+#if os(macOS)
+import Security
+#endif
 
 public enum FocusModelContainer {
     /// CloudKit container identifier — must match the iCloud entitlement
     /// configured in App Store Connect / the Xcode project settings.
     public static let cloudKitContainerID = "iCloud.com.magnus.focustracker"
+
+    /// True when the running binary actually carries the CloudKit container entitlement.
+    /// Direct Developer ID Mac builds without an embedded CloudKit provisioning profile
+    /// lack this entitlement; initializing `NSPersistentCloudKitContainer` or
+    /// `CKContainer(identifier:)` without it traps asynchronously (`SIGTRAP`).
+    public static let hasCloudKitEntitlement: Bool = {
+        #if os(macOS)
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        let containers = SecTaskCopyValueForEntitlement(
+            task,
+            "com.apple.developer.icloud-container-identifiers" as CFString,
+            nil
+        ) as? [String] ?? []
+        let services = SecTaskCopyValueForEntitlement(
+            task,
+            "com.apple.developer.icloud-services" as CFString,
+            nil
+        ) as? [String] ?? []
+        return containers.contains(cloudKitContainerID) && services.contains("CloudKit")
+        #else
+        return true
+        #endif
+    }()
 
     /// The Mac app isn't sandboxed, so SwiftData's default store is
     /// ~/Library/Application Support/default.store, the same path every other
@@ -20,13 +46,12 @@ public enum FocusModelContainer {
         #endif
     }
 
-    /// Build the SwiftData container. When `cloudKitSync` is true, data syncs
-    /// to the user's iCloud private database. Requires the iCloud entitlement
-    /// to be present in the host app's signing.
+    /// Build the SwiftData container. When `cloudKitSync` is true AND the host binary
+    /// carries the CloudKit entitlement, data syncs to the user's iCloud private database.
     public static func make(cloudKitSync: Bool) throws -> ModelContainer {
         let schema = Schema(FocusSchema.allModels)
         let cloud: ModelConfiguration.CloudKitDatabase =
-            cloudKitSync ? .private(cloudKitContainerID) : .none
+            (cloudKitSync && hasCloudKitEntitlement) ? .private(cloudKitContainerID) : .none
 
         let config: ModelConfiguration
         if let url = storeURL {

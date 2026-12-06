@@ -164,4 +164,15 @@ final class SocialCoreTests: XCTestCase {
         )
         XCTAssertEqual(verified, 35)
     }
+
+    func testUnentitledProcessSkipsCloudKitWithoutTrapping() async throws {
+        #if os(macOS)
+        XCTAssertFalse(FocusModelContainer.hasCloudKitEntitlement)
+        let (deviceChanges, _) = try await DeviceActivityCloud.changes(since: nil)
+        XCTAssertTrue(deviceChanges.isEmpty)
+        let (upserts, deleted, _) = try await ReadingListCloud.changes(since: nil)
+        XCTAssertTrue(upserts.isEmpty)
+        XCTAssertTrue(deleted.isEmpty)
+        #endif
+    }
 }

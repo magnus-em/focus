@@ -50,8 +50,10 @@ private func runOneShotMigration() {
     // Recover any local rows that lack CloudKit metadata — these are
     // invisible to NSPersistentCloudKit and won't sync. Re-inserts them
     // through the SwiftData API so the export pipeline picks them up.
-    let recovered = FocusMigration.recoverOrphanSessions(container: focusContainer)
-    if recovered > 0 { print("[FocusMigration] startup recovered \(recovered) orphan session(s) for CK sync") }
+    if FocusModelContainer.hasCloudKitEntitlement {
+        let recovered = FocusMigration.recoverOrphanSessions(container: focusContainer)
+        if recovered > 0 { print("[FocusMigration] startup recovered \(recovered) orphan session(s) for CK sync") }
+    }
 }
 
 @main
@@ -74,7 +76,9 @@ struct FocusApp: App {
 
     init() {
         // Must observe before focusContainer (lazy) starts mirroring, or the setup event is missed.
-        CloudSyncMonitor.shared.start()
+        if FocusModelContainer.hasCloudKitEntitlement {
+            CloudSyncMonitor.shared.start()
+        }
         runOneShotMigration()
         StoreBackup.runDailyIfNeeded(container: focusContainer)
         // Menu-bar apps can stay open for days; re-check so each day still gets a backup.

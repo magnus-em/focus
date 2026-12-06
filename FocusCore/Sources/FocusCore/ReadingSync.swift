@@ -30,6 +30,7 @@ public enum ReadingListCloud {
         #if targetEnvironment(simulator)
         return
         #else
+        guard FocusModelContainer.hasCloudKitEntitlement else { return }
         try await ensureZone()
         let recordID = CKRecord.ID(recordName: item.id.uuidString, zoneID: zoneID)
         let record = CKRecord(recordType: recordType, recordID: recordID)
@@ -49,6 +50,7 @@ public enum ReadingListCloud {
         #if targetEnvironment(simulator)
         return
         #else
+        guard FocusModelContainer.hasCloudKitEntitlement else { return }
         try await ensureZone()
         let recordID = CKRecord.ID(recordName: id.uuidString, zoneID: zoneID)
         _ = try await database.modifyRecords(saving: [], deleting: [recordID])
@@ -59,6 +61,7 @@ public enum ReadingListCloud {
         #if targetEnvironment(simulator)
         return ([], [], token)
         #else
+        guard FocusModelContainer.hasCloudKitEntitlement else { return ([], [], token) }
         var upserts: [SyncedPayload] = []
         var deleted: [UUID] = []
         var current = token
