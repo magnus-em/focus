@@ -1,5 +1,11 @@
 # Focus implementation work log
 
+## Live Circle Backend, Move-to-Applications & v2.0.0 Beta Release — 2026-12-06
+
+- Provisioned remote Cloudflare D1 (`focus-social`, `0c6aa735-bf5f-46f2-9f39-d8a8f999fe4d`), applied `schema.sql`, locked `ALLOW_DEV_AUTH = "false"` with 256-bit `AUTH_SECRET`, deployed `https://focus-social-worker.melbournemagnus.workers.dev`, and baked the URL into `config/social-url.txt` (verified `/health`, `/download`, `/v1/auth/register`).
+- Upgraded `Sources/AppUpdater.swift` to true zero-click silent beta auto-updates (30-min ETag polling, background download + strict Developer ID/TeamID/bundleID verification, idle/on-quit atomic swap with rollback and `--args --quiet` relaunch, dev-build protection) plus a native 1-click **Move to Applications** prompt on launch when run from a DMG/Downloads/AppTranslocation (`Sources/LockInApp.swift`), and auto-patch-bumping `scripts/publish.sh`.
+- Published signed `v2.0.0` `Focus.dmg` to GitHub Releases (`magnus-em/focus`) and updated local `/Applications/Focus.app` via `./deploy.sh`.
+
 ## End-to-End Circle Sync, Weekly Pod Goal & Generalization Cleanup — 2026-12-04
 
 - Added `GET /v1/pods/:podId/state`, `GET/POST /v1/pods/:podId/wagers`, and `PATCH /v1/pods/:podId/member` + WebSocket `PRIVACY_UPDATE` to `backend/social-worker/` (`7/7` tests passing including `computeWeeklyPodGoal`).

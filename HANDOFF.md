@@ -2,7 +2,16 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-12-04 (End-to-end Circle sync, Weekly Pod Goal replacing Boss Fight, true screen-verified overlap, multi-Pod sockets, zero-friction onboarding/popover polish, and sealed generalization leaks across Today/Week/Dashboard/Settings).
+Last touched: 2026-12-06 (Live Cloudflare Worker deployed at `https://focus-social-worker.melbournemagnus.workers.dev` with remote D1 + `AUTH_SECRET`, baked into `config/social-url.txt`, zero-click silent beta updater + Move-to-Applications launch prompt in `AppUpdater.swift`, and `v2.0.0` `Focus.dmg` published to GitHub Releases).
+
+## Live Circle Backend, Silent Beta Auto-Updater & v2.0.0 Release — 12/06
+
+- **Live Cloudflare Backend**: Created remote D1 `focus-social` (`0c6aa735-bf5f-46f2-9f39-d8a8f999fe4d`), applied `schema.sql`, set `ALLOW_DEV_AUTH = "false"` + 256-bit `AUTH_SECRET`, deployed `https://focus-social-worker.melbournemagnus.workers.dev`, and baked the URL into `config/social-url.txt` (smoke-tested `/health`, `/download`, `/v1/auth/register`).
+- **Zero-Click Beta Auto-Updater + Move-to-Applications Guard** (`Sources/AppUpdater.swift`, `Sources/LockInApp.swift`, `Sources/SettingsView.swift`, `Sources/DashboardView.swift`, `scripts/publish.sh`):
+  - `AppUpdater.promptMoveToApplicationsIfNeeded()` prompts release installs (`com.seismos.focus`) launched from a DMG, Downloads, Desktop, or App Translocation to move to `/Applications` (or `~/Applications`) and relaunch cleanly.
+  - Polls GitHub Releases every 30 min (ETag `304`) + wake, stages verified (`codesign --strict` + `MUR9TJXP6S` + `com.seismos.focus`) updates in Application Support, and silently swaps + relaunches (`--args --quiet`) when idle or on quit (never overwrites dev installs on `com.magnus.focus`).
+  - `./scripts/publish.sh` auto-bumps the patch version from the latest GitHub tag and publishes canonical `Focus.dmg`.
+- **Optional future upgrade**: Add Apple notarization (`xcrun notarytool store-credentials focus-notary ...` + `NOTARY_PROFILE=focus-notary ./scripts/publish.sh`) to eliminate the one-time Day-1 Gatekeeper "Open Anyway" prompt on brand-new Macs.
 
 ## Circle Sync Completion, Weekly Pod Goal & Generalization Cleanup — 12/04
 

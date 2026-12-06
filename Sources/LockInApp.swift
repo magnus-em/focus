@@ -197,6 +197,9 @@ struct FocusApp: App {
             object: nil, queue: .main
         ) { _ in
             Task { @MainActor in
+                if AppUpdater.shared.promptMoveToApplicationsIfNeeded() {
+                    return
+                }
                 let isQuietLaunch = CommandLine.arguments.contains("--quiet")
                 if !appSettings.hasCompletedOnboarding {
                     onboarding.open(settings: appSettings, onFinish: { openMain(nil) })

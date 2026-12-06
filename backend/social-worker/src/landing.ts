@@ -198,7 +198,7 @@ export function renderLandingHTML(opts: LandingOptions): string {
 </head>
 <body>
   <main class="card">
-    <div class="badge"><span class="dot"></span>macOS 14+ · Native Apple Silicon &amp; Intel</div>
+    <div class="badge"><span class="dot"></span>macOS 14+ · Native Apple Silicon</div>
     <h1>${headline}</h1>
     <p class="sub">${subheadline}</p>
 

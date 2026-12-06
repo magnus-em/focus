@@ -73,6 +73,112 @@ final class AppUpdater: ObservableObject {
         isReleaseInstall && autoInstallEnabled && writableBundlePath != nil
     }
 
+    var isInstalledInApplications: Bool {
+        let currentPath = URL(fileURLWithPath: Bundle.main.bundlePath).standardizedFileURL.path
+        let userApps = (NSHomeDirectory() as NSString).appendingPathComponent("Applications") + "/"
+        return currentPath.hasPrefix("/Applications/") || currentPath.hasPrefix(userApps)
+    }
+
+    /// Offers a 1-click move to Applications when a release build is launched directly from
+    /// a mounted DMG, Downloads, or macOS App Translocation so silent auto-updates work reliably.
+    /// Returns `true` when the app is terminating to relaunch from Applications.
+    @discardableResult
+    func promptMoveToApplicationsIfNeeded() -> Bool {
+        guard isReleaseInstall,
+              !CommandLine.arguments.contains("--quiet"),
+              !isInstalledInApplications else {
+            return false
+        }
+
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Move Focus to Applications?"
+        alert.informativeText = "Focus updates itself automatically in the background when it runs from your Applications folder."
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: "Move to Applications")
+        alert.addButton(withTitle: "Not Now")
+        guard alert.runModal() == .alertFirstButtonReturn else { return false }
+
+        let fm = FileManager.default
+        let destDir: String
+        if fm.isWritableFile(atPath: "/Applications") {
+            destDir = "/Applications"
+        } else {
+            let userApps = (NSHomeDirectory() as NSString).appendingPathComponent("Applications")
+            try? fm.createDirectory(atPath: userApps, withIntermediateDirectories: true)
+            guard fm.isWritableFile(atPath: userApps) else {
+                let err = NSAlert()
+                err.messageText = "Couldn't move Focus automatically"
+                err.informativeText = "Drag Focus.app into your Applications folder manually to enable automatic updates."
+                err.runModal()
+                return false
+            }
+            destDir = userApps
+        }
+
+        let sourcePath = URL(fileURLWithPath: Bundle.main.bundlePath).standardizedFileURL.path
+        let targetApp = (destDir as NSString).appendingPathComponent("Focus.app")
+        let stagingApp = "\(targetApp).installing"
+
+        let verify = Self.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", sourcePath])
+        let info = Self.run("/usr/bin/codesign", ["-dvv", sourcePath])
+        guard verify.status == 0,
+              info.output.contains("TeamIdentifier=\(Self.expectedTeamID)"),
+              info.output.contains("Identifier=\(Self.releaseBundleID)") else {
+            return false
+        }
+
+        try? fm.removeItem(atPath: stagingApp)
+        let copy = Self.run("/usr/bin/ditto", [sourcePath, stagingApp])
+        guard copy.status == 0 else {
+            try? fm.removeItem(atPath: stagingApp)
+            let err = NSAlert()
+            err.messageText = "Couldn't copy Focus to Applications"
+            err.informativeText = "Drag Focus.app into your Applications folder manually to enable automatic updates."
+            err.runModal()
+            return false
+        }
+
+        _ = Self.run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", stagingApp])
+
+        let downloadsPrefix = (NSHomeDirectory() as NSString).appendingPathComponent("Downloads") + "/"
+        let desktopPrefix = (NSHomeDirectory() as NSString).appendingPathComponent("Desktop") + "/"
+        let shouldCleanSource = sourcePath.hasPrefix(downloadsPrefix) || sourcePath.hasPrefix(desktopPrefix)
+
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let backupApp = "\(targetApp).previous"
+        let q = { (s: String) -> String in "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let cleanupCmd = shouldCleanSource ? "rm -rf \(q(sourcePath)) 2>/dev/null || true" : "true"
+
+        let script = """
+        while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done
+        rm -rf \(q(backupApp))
+        if [ -e \(q(targetApp)) ]; then
+            mv \(q(targetApp)) \(q(backupApp)) || exit 1
+        fi
+        if mv \(q(stagingApp)) \(q(targetApp)); then
+            rm -rf \(q(backupApp))
+            \(cleanupCmd)
+            open \(q(targetApp))
+        else
+            if [ -e \(q(backupApp)) ]; then mv \(q(backupApp)) \(q(targetApp)) 2>/dev/null || true; fi
+        fi
+        """
+
+        let handoff = Process()
+        handoff.executableURL = URL(fileURLWithPath: "/bin/sh")
+        handoff.arguments = ["-c", script]
+        do {
+            try handoff.run()
+            swapLaunched = true
+            NSApplication.shared.terminate(nil)
+            return true
+        } catch {
+            try? fm.removeItem(atPath: stagingApp)
+            return false
+        }
+    }
+
     func startBackgroundChecks(isBusy: @escaping () -> Bool = { false }) {
         self.isBusyProvider = isBusy
         guard checkTimer == nil else { return }
