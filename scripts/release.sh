@@ -117,8 +117,20 @@ ditto --norsrc --noextattr --noacl "$APP" "$STAGED"
 rm -rf "$APP"
 mv "$STAGED" "$APP"
 
+codesign_retry() {
+    local attempt
+    for attempt in 1 2 3; do
+        if codesign "$@"; then
+            return 0
+        fi
+        echo "codesign attempt $attempt failed (retrying)..." >&2
+        sleep 2
+    done
+    return 1
+}
+
 echo "── Signing with Developer ID: $SIGN_IDENTITY ──"
-codesign --force --deep --timestamp --options runtime \
+codesign_retry --force --deep --timestamp --options runtime \
     --entitlements "$ENTITLEMENTS" \
     --sign "$SIGN_IDENTITY" \
     "$APP"
@@ -133,7 +145,7 @@ ln -s /Applications "$DMG_ROOT/Applications"
 hdiutil create -volname "Focus $VERSION" -srcfolder "$DMG_ROOT" -ov -format UDZO "$DMG" > /dev/null
 rm -rf "$DMG_ROOT"
 
-codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
+codesign_retry --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$APP" 2>/dev/null || true
 rm -rf "$APP"
 
