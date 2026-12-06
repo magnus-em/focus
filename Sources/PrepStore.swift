@@ -73,6 +73,7 @@ final class PrepStore: ObservableObject {
     private var lastLeetCodeActivityAt: Date?
     private var lastAutoSyncAt: Date = .distantPast
     private var ticker: Timer?
+    nonisolated(unsafe) private var livePrepActivity: NSObjectProtocol?
     private var syncTimer: Timer?
     private var redoWakeTimer: Timer?
     private var firedMockCheckpoints: Set<String> = []
@@ -876,9 +877,19 @@ final class PrepStore: ObservableObject {
         if state.running == nil && (activeMock == nil || activeMock?.finishedAt != nil) {
             ticker?.invalidate()
             ticker = nil
+            if let token = livePrepActivity {
+                ProcessInfo.processInfo.endActivity(token)
+                livePrepActivity = nil
+            }
             return
         }
         guard ticker == nil else { return }
+        if livePrepActivity == nil {
+            livePrepActivity = ProcessInfo.processInfo.beginActivity(
+                options: .userInitiatedAllowingIdleSystemSleep,
+                reason: "Live prep stopwatch timer"
+            )
+        }
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -888,6 +899,7 @@ final class PrepStore: ObservableObject {
                 self.checkMockCheckpoints(at: now)
             }
         }
+        t.tolerance = 0.05
         RunLoop.main.add(t, forMode: .common)
         ticker = t
     }

@@ -1,5 +1,11 @@
 # Focus implementation work log
 
+## Fix Menu Bar Timer 1 Hz Ticking & App Nap Throttling — 2026-12-06
+
+- Root-caused erratic/30s menu bar timer jumps: `TimerTicking` wrapped `MenuBarTitle` (and `MenuBarTitleWithStreak`) whose stored properties were unchanged `@ObservedObject` references, so SwiftUI view-diffing skipped `MenuBarTitle.body` on every `TimerClock` tick and only refreshed on the 30s `TimerManager.objectWillChange` pulse or unrelated store changes.
+- Added `@Published private(set) var tick: UInt64` + `pulse()` to `TimerClock` (`Sources/TimerManager.swift`), extended `TimerTicking` (`Sources/TimerView.swift`) to pass `clock.tick` into child views, and threaded `clockTick` through `MenuBarTitle` and `MenuBarTitleWithStreak` (`Sources/LockInApp.swift`) while preserving 0 Hz overhead in `.iconOnly`.
+- Held `ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, ...)` with `0.05s` timer tolerance while `TimerManager` or `PrepStore` timers run so macOS App Nap does not coalesce menu bar ticks when the main Focus window is closed/hidden; tightened `TimerManager.tick()` to exact 1 Hz when `menuBarStreak` is off.
+
 ## Persistent Working Context Graph & 12/06 Screen-Tracking Fixes — 2026-12-06
 
 - Diagnosed from `screen.json`, `episodes/2026-12-06.jsonl`, `screen-cloud-disagreements.jsonl`, `screen-notes.json`, and `presence.json` why CPSC 3231 PSet 8 setup in VS Code (`README.md — 08_PSet_Shell [SSH: node.zoo.cs.yale.edu]`) stayed `Admin` and `(805) The Weird Way Linux Creates Processes - YouTube` stayed `Leisure`, plus why a 6s ChatGPT glance titled an SWE block `"Caesar Salad Recipe"`.

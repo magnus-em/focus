@@ -459,8 +459,8 @@ struct FocusApp: App {
                 if settings.menuBarStyle == .iconOnly {
                     MenuBarTitle(timer: timerManager, settings: settings, prep: prepStore)
                 } else {
-                    TimerTicking(clock: timerManager.clock) {
-                        MenuBarTitle(timer: timerManager, settings: settings, prep: prepStore)
+                    TimerTicking(clock: timerManager.clock) { tick in
+                        MenuBarTitle(timer: timerManager, settings: settings, prep: prepStore, clockTick: tick)
                     }
                 }
             } else {
@@ -494,8 +494,11 @@ struct MenuBarTitle: View {
     @ObservedObject var timer: TimerManager
     @ObservedObject var settings: AppSettings
     @ObservedObject var prep: PrepStore
+    /// Value-type tick token so SwiftUI does not diff-skip `MenuBarTitle.body` when only `TimerClock` fires.
+    var clockTick: UInt64 = 0
 
     var body: some View {
+        let _ = clockTick
         if let m = prep.activeMock, m.finishedAt == nil {
             let elapsed = PrepClock.format(m.elapsedTotal(at: prep.now))
             let alert = m.activeCheckpointAlert(at: prep.now)
@@ -516,7 +519,7 @@ struct MenuBarTitle: View {
             )
             render(p, colorKey: "prep-\(r.track.rawValue)", color: r.track.color)
         } else if settings.menuBarStreak && settings.menuBarStyle != .iconOnly && timer.isRunning && !timer.isOnBreak {
-            MenuBarTitleWithStreak(timer: timer, settings: settings)
+            MenuBarTitleWithStreak(timer: timer, settings: settings, clockTick: clockTick)
         } else {
             let (p, key, color) = Self.timerPresentation(timer: timer, settings: settings, streak: nil)
             render(p, colorKey: key, color: color)
@@ -691,8 +694,10 @@ private struct MenuBarTitleWithStreak: View {
     @ObservedObject var timer: TimerManager
     @ObservedObject var settings: AppSettings
     @ObservedObject private var streak = FocusStreakStore.shared
+    var clockTick: UInt64 = 0
 
     var body: some View {
+        let _ = clockTick
         let (p, key, color) = MenuBarTitle.timerPresentation(timer: timer, settings: settings, streak: streak)
         MenuBarTitle.renderedView(p, colorKey: key, color: color)
     }

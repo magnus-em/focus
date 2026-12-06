@@ -1057,10 +1057,23 @@ struct FocusTransportControls: View {
 /// Floating glass capsule at the bottom of big windows, like Podcasts' Now
 /// Playing bar: what's running, for how long, and the three controls.
 /// Re-renders `content` on every timer tick; keep what's inside small.
+/// Child `View` structs inside `content` must accept the `UInt64` tick value
+/// (or observe `clock` directly), otherwise SwiftUI view-diffing skips their `body`.
 struct TimerTicking<Content: View>: View {
     @ObservedObject var clock: TimerClock
-    @ViewBuilder let content: () -> Content
-    var body: some View { content() }
+    private let content: (UInt64) -> Content
+
+    init(clock: TimerClock, @ViewBuilder content: @escaping (UInt64) -> Content) {
+        self.clock = clock
+        self.content = content
+    }
+
+    init(clock: TimerClock, @ViewBuilder content: @escaping () -> Content) {
+        self.clock = clock
+        self.content = { _ in content() }
+    }
+
+    var body: some View { content(clock.tick) }
 }
 
 struct NowPlayingBar: View {

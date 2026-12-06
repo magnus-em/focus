@@ -4,9 +4,15 @@ import Combine
 import UserNotifications
 import AppKit
 
-/// Fires on every tick. Only the views that show the running clock observe
-/// it, so the rest of the popover doesn't re-render twice a second.
-final class TimerClock: ObservableObject {}
+/// Fires on every whole-second tick. Only views that show the running clock
+/// observe it, so the rest of the popover doesn't re-render every second.
+final class TimerClock: ObservableObject {
+    @Published private(set) var tick: UInt64 = 0
+
+    func pulse() {
+        tick &+= 1
+    }
+}
 
 /// The Mac's timer: `LiveTimerCore` (the logic, shared with the phone) plus
 /// the clock, site blocking, the completion panel, pause grace and the two
@@ -19,7 +25,7 @@ class TimerManager: ObservableObject {
         set {
             guard newValue != remaining else { return }
             remaining = newValue
-            clock.objectWillChange.send()
+            clock.pulse()
             objectWillChange.send()
         }
     }
@@ -45,6 +51,7 @@ class TimerManager: ObservableObject {
     }
 
     private var timer: AnyCancellable?
+    private var liveTimerActivity: NSObjectProtocol?
     @Published private(set) var sessionStartTime: Date?
     private var core = LiveTimerCore(deviceID: TimerStateSync.persistedDeviceID())
     private var settingsSubscriptions = Set<AnyCancellable>()
@@ -102,6 +109,12 @@ class TimerManager: ObservableObject {
         self.totalTime = 25 * 60
         self.remaining = 25 * 60
         requestNotificationPermission()
+    }
+
+    deinit {
+        if let token = liveTimerActivity {
+            ProcessInfo.processInfo.endActivity(token)
+        }
     }
 
     func applySettings() {
@@ -418,7 +431,7 @@ class TimerManager: ObservableObject {
             let nextRemaining = max(0, b.remaining(at: now))
             if remaining != nextRemaining {
                 remaining = nextRemaining
-                clock.objectWillChange.send()
+                clock.pulse()
             }
             if sessionStartTime != b.start { sessionStartTime = b.start }
             if isRunning != b.isRunning { isRunning = b.isRunning }
@@ -435,12 +448,24 @@ class TimerManager: ObservableObject {
             tickCount = 0
             lastClockSecond = -1
             lastClockText = ""
-            timer = Timer.publish(every: 0.5, on: .main, in: .common)
+            // Focus is a regular Dock app, so App Nap throttles RunLoop timers to ~10s+
+            // whenever the main window is closed/occluded unless an activity token is held.
+            if liveTimerActivity == nil {
+                liveTimerActivity = ProcessInfo.processInfo.beginActivity(
+                    options: .userInitiatedAllowingIdleSystemSleep,
+                    reason: "Live menu bar timer"
+                )
+            }
+            timer = Timer.publish(every: 0.5, tolerance: 0.05, on: .main, in: .common)
                 .autoconnect()
                 .sink { [weak self] _ in self?.tick() }
         } else if !isRunning {
             timer?.cancel()
             timer = nil
+            if let token = liveTimerActivity {
+                ProcessInfo.processInfo.endActivity(token)
+                liveTimerActivity = nil
+            }
         }
         updateBlocking()
     }
@@ -504,10 +529,11 @@ class TimerManager: ObservableObject {
         // display whole seconds; suppress duplicate redraws within the same second.
         let sec = Int(now.timeIntervalSince1970)
         let text = timeString
-        if sec != lastClockSecond || text != lastClockText {
+        let needsWallSecond = settings?.menuBarStreak == true
+        if text != lastClockText || (needsWallSecond && sec != lastClockSecond) {
             lastClockSecond = sec
             lastClockText = text
-            clock.objectWillChange.send()
+            clock.pulse()
         }
         tickCount += 1
         // Live day totals elsewhere read the running block; refreshing them
