@@ -117,10 +117,11 @@ final class CoachEpisodeStore: ObservableObject {
                     guard !Task.isCancelled, token == generation, allowed(source.row) else { return }
                     let prefixes = ClassCalendar.shared.coursePrefixes
                     let categories = ScreenWatcher.shared.checkChoices
-                    let text = try CoachEpisode.prompt(row: source.row, text: source.text, coursePrefixes: prefixes, categories: categories)
+                    let workCtx = WorkContextStore.shared.promptSummary()
+                    let text = try CoachEpisode.prompt(row: source.row, text: source.text, coursePrefixes: prefixes, categories: categories, workContext: workCtx)
                     if dryRun {
                         try await queue.preview(job.id, payload: CoachEpisode.preview(row: source.row, text: source.text, image: source.image,
-                                                                                      coursePrefixes: prefixes, categories: categories))
+                                                                                      coursePrefixes: prefixes, categories: categories, workContext: workCtx))
                         status = "Dry run: payload ready, nothing sent"
                         continue
                     }
@@ -155,6 +156,7 @@ final class CoachEpisodeStore: ObservableObject {
                     }
                     guard !Task.isCancelled, token == generation, allowed(source.row) else { return }
                     try await queue.finish(.init(source: source.row, understanding: understanding, model: model, usage: usage, needsReview: needsReview))
+                    WorkContextStore.shared.ingestEpisode(source: source.row, understanding: understanding, allowedCategories: categories)
                     if let c = understanding.category, categories.contains(c), understanding.confidence != .low, !understanding.unreadable {
                         ScreenWatcher.shared.cloudLabel(c, for: source.row)
                     }

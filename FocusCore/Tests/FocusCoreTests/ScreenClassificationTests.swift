@@ -349,10 +349,25 @@ final class SocialFeedPolicyTests: XCTestCase {
             XCTAssertNil(ScreenClassificationPolicy.evaluate(category: "SWE", app: "Code", title: title,
                 text: "Explorer\npaper1_von_Oswald_2023.pdf\npaper2_Garg_2022.pdf").category, title)
         }
-        for title in ["main.c — pset3", "● server.py — api", "Solution.java"] {
+        for title in ["main.c — pset3", "● server.py — api", "Solution.java",
+                      "README.md — 08_PSet_Shell [SSH: node.zoo.cs.yale.edu]", "Makefile — 08_PSet_Shell"] {
             XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "SWE", app: "Code", title: title, text: "").category, "SWE", title)
         }
         XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Math", app: "Code", title: "hw1.ipynb — Math", text: "").category, "Math")
+        let psetAdmin = ScreenClassificationPolicy.evaluate(
+            category: "Admin", app: "Code",
+            title: "README.md — 08_PSet_Shell [SSH: node.zoo.cs.yale.edu]",
+            text: "This PSET consists of part0 and part2 mini-shell using fork() and exec()."
+        )
+        XCTAssertNil(psetAdmin.category)
+        XCTAssertTrue(psetAdmin.uncertain)
+        let techVideoAdmin = ScreenClassificationPolicy.evaluate(
+            category: "Admin", app: "Google Chrome",
+            title: "(805) The Weird Way Linux Creates Processes - YouTube",
+            text: "Linux parent and child processes"
+        )
+        XCTAssertNil(techVideoAdmin.category)
+        XCTAssertTrue(techVideoAdmin.uncertain)
     }
 
     func testCodeThreadsStaySWEAndOldFeedReadingNeedsFreshLabel() {

@@ -197,6 +197,27 @@ public enum AgentHarness {
             }
         }
 
+        public struct WorkingThreadDigest: Codable, Equatable, Sendable {
+            public var id: String
+            public var title: String
+            public var category: String
+            public var course: String?
+            public var state: String
+            public var priority: Int
+            public var pinned: Bool
+            public var artifacts: [String]
+            public var keywords: [String]
+            public var lastSeenAt: Date
+
+            public init(id: String, title: String, category: String, course: String? = nil,
+                        state: String, priority: Int, pinned: Bool = false,
+                        artifacts: [String] = [], keywords: [String] = [], lastSeenAt: Date = Date()) {
+                self.id = id; self.title = title; self.category = category; self.course = course
+                self.state = state; self.priority = priority; self.pinned = pinned
+                self.artifacts = artifacts; self.keywords = keywords; self.lastSeenAt = lastSeenAt
+            }
+        }
+
         public var generatedAt: Date
         public var timer: TimerState
         public var today: TodaySummary
@@ -209,17 +230,20 @@ public enum AgentHarness {
         public var courses: [CourseDigest]
         public var recruiting: RecruitingDigest
         public var topDistractors7d: [String]
+        public var workingContext: [WorkingThreadDigest]?
 
         public init(generatedAt: Date = Date(), timer: TimerState, today: TodaySummary,
                     calendar: Strategist.CalendarWindow, lifeContext: Strategist.LifeContext,
                     northStar: Strategist.NorthStar, strategistPlan: Strategist.ContingencyPlan?,
                     goals: [GoalStatus], prep: PrepDigest, courses: [CourseDigest],
-                    recruiting: RecruitingDigest, topDistractors7d: [String]) {
+                    recruiting: RecruitingDigest, topDistractors7d: [String],
+                    workingContext: [WorkingThreadDigest]? = nil) {
             self.generatedAt = generatedAt; self.timer = timer; self.today = today
             self.calendar = calendar; self.lifeContext = lifeContext
             self.northStar = northStar; self.strategistPlan = strategistPlan
             self.goals = goals; self.prep = prep; self.courses = courses
             self.recruiting = recruiting; self.topDistractors7d = topDistractors7d
+            self.workingContext = workingContext
         }
     }
 
@@ -232,6 +256,8 @@ public enum AgentHarness {
             case setLifeContext = "set_life_context"
             case publishPlan = "publish_plan"
             case updateTargetList = "update_target_list"
+            case paintSessions = "paint_sessions"
+            case updateWorkContext = "update_work_context"
         }
 
         public struct LogPrepPayload: Codable, Equatable, Sendable {
@@ -358,6 +384,52 @@ public enum AgentHarness {
             }
         }
 
+        public struct PaintSessionsPayload: Codable, Equatable, Sendable {
+            public struct Span: Codable, Equatable, Sendable {
+                public var start: Date
+                public var end: Date
+                public var label: String?
+                public var course: String?
+                public var relabelScreenSpans: Bool?
+
+                public init(start: Date, end: Date, label: String?, course: String? = nil, relabelScreenSpans: Bool? = true) {
+                    self.start = start; self.end = end; self.label = label; self.course = course
+                    self.relabelScreenSpans = relabelScreenSpans
+                }
+            }
+
+            public var spans: [Span]
+            public var clearBadNoteTitles: [String]?
+            public var rewriteDayDate: String?
+            public var note: String?
+
+            public init(spans: [Span], clearBadNoteTitles: [String]? = nil,
+                        rewriteDayDate: String? = nil, note: String? = nil) {
+                self.spans = spans; self.clearBadNoteTitles = clearBadNoteTitles
+                self.rewriteDayDate = rewriteDayDate; self.note = note
+            }
+        }
+
+        public struct UpdateWorkContextPayload: Codable, Equatable, Sendable {
+            public var action: String // "upsert" | "pin" | "unpin" | "complete" | "remove"
+            public var threadID: String?
+            public var title: String?
+            public var category: String?
+            public var course: String?
+            public var priority: Int?
+            public var keywords: [String]?
+            public var artifacts: [String]?
+            public var nextActions: [String]?
+
+            public init(action: String, threadID: String? = nil, title: String? = nil, category: String? = nil,
+                        course: String? = nil, priority: Int? = nil, keywords: [String]? = nil,
+                        artifacts: [String]? = nil, nextActions: [String]? = nil) {
+                self.action = action; self.threadID = threadID; self.title = title; self.category = category
+                self.course = course; self.priority = priority; self.keywords = keywords
+                self.artifacts = artifacts; self.nextActions = nextActions
+            }
+        }
+
         public var id: String
         public var at: Date
         public var sourceAgent: String
@@ -367,17 +439,23 @@ public enum AgentHarness {
         public var lifeContext: LifeContextPayload?
         public var plan: Strategist.ContingencyPlan?
         public var updateTargetList: UpdateTargetListPayload?
+        public var paintSessions: PaintSessionsPayload?
+        public var updateWorkContext: UpdateWorkContextPayload?
 
         public init(id: String = UUID().uuidString, at: Date = Date(), sourceAgent: String = "Neon",
                     kind: Kind, logPrep: LogPrepPayload? = nil,
                     addFundamental: AddFundamentalPayload? = nil,
                     lifeContext: LifeContextPayload? = nil,
                     plan: Strategist.ContingencyPlan? = nil,
-                    updateTargetList: UpdateTargetListPayload? = nil) {
+                    updateTargetList: UpdateTargetListPayload? = nil,
+                    paintSessions: PaintSessionsPayload? = nil,
+                    updateWorkContext: UpdateWorkContextPayload? = nil) {
             self.id = id; self.at = at; self.sourceAgent = sourceAgent; self.kind = kind
             self.logPrep = logPrep; self.addFundamental = addFundamental
             self.lifeContext = lifeContext; self.plan = plan
             self.updateTargetList = updateTargetList
+            self.paintSessions = paintSessions
+            self.updateWorkContext = updateWorkContext
         }
     }
 

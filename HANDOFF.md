@@ -2,7 +2,22 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-12-06 (sandbox/dev `AppUpdater` gate fix, category-labeled Circle timelines + rich peer visibility across `FocusCore`, Cloudflare Worker, `SocialStore`, and `CircleView`, and notarized `v2.2.0` release).
+Last touched: 2026-12-06 (Persistent Working Context Graph + 12/06 screen-tracking root-cause fixes across `WorkContext`, `ScreenClassificationPolicy`, `ScreenLabeler`, `CoachEpisode`, `ScreenWatcher`, `ScreenActivityView`, `AgentHarness`, and today's timeline repair).
+
+## Persistent Working Context Graph & Screen-Tracking Root-Cause Fixes — 12/06
+
+- **Root-Cause Autopsy (from `2026-12-06` `screen.json`, `episodes`, `screen-cloud-disagreements.jsonl`, `screen-notes.json`, `presence.json`)**:
+  1. `model-swe-editor-source-file` vetoed `.md` / bare SSH workspaces (`Code :: README.md — 08_PSet_Shell [SSH: node.zoo.cs.yale.edu]`) for both the 3B model AND kNN.
+  2. `ScreenLabeler` passed `runningCategory = "Admin"` to the 3B model, anchoring it onto `Admin` for 35m of PSet 8 setup.
+  3. Checking `Messages` (`privateApps`) called `taskContext.clear()` and `sessionContinuity.clear()`, wiping all short-term context on every text glance; screen lock wiped everything else.
+  4. Neither `ScreenLabeler`, `CoachEpisode`, nor `SessionContinuity` carried context from planning/review sessions (e.g. finals catch-up identifying CPSC 3231 PSet 8 as #1 priority) into subsequent work, so `(805) The Weird Way Linux Creates Processes - YouTube` (Core Dumped: `fork`/`exec`/`pstree`/parent-child PIDs) was labeled `Leisure` by both local 3B and Grok.
+  5. `CoachEpisode.enforceDepth` stripped `course` and `concepts` whenever local 3B + stale timer said `Admin`/`Leisure` even when Grok returned `SWE`, and `ScreenWatcher.cloudLabel` refused to upgrade weak `model` life guesses.
+  6. A 6-second ChatGPT glance (`Caesar Salad Recipe`) hijacked the study-note title of a 14m `CPSC 3231 PSet 8` block in `updateNotes()`.
+- **Implementation**:
+  - Added pure `WorkContext` graph (`FocusCore/WorkContext.swift`) + persisted `WorkContextStore` (`Sources/WorkContextStore.swift`, `Focus/working-context.json`) with 7-day episode cold-start backfill, planning-to-execution `.planned` thread extraction, artifact/course/keyword matching + conservative life-label rescue (respecting all hard invariants), exponential recency decay, and Pin/Done/Forget UI in `Sources/ScreenActivityView.swift`.
+  - Wired `activeWorkContext` across `ScreenLabeler`, `CoachEpisode`, `SessionContinuity`, `LiveBriefingStore`, `StrategistStore`, `AgentHarnessBridge`, and `scripts/focus-mcp.py`; added idempotent `paint_sessions` & `update_work_context` inbox commands so timeline repairs go strictly through Focus's own SwiftData `ModelContext`.
+  - Fixed all 6 root causes in `ScreenClassificationPolicy`, `ScreenLabeler`, `CoachEpisode`, and `ScreenWatcher`.
+- **Verified**: 481/481 `FocusCore` tests (`WorkContextTests`, `ScreenClassificationPolicyTests`, `CoachEpisodeTests`), both local (`-DFOCUS_LOCAL`) and public release builds clean, deployed locally, and repaired today's (`2026-12-06`) mislabeled CPSC 3231 / Reading / Linux Processes blocks via `ModelContext`.
 
 ## Circle Peer Visibility Overhaul & Sandbox Updater Fix (v2.2.0) — 12/06
 

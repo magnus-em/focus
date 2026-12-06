@@ -174,7 +174,8 @@ public struct SessionContinuity: Sendable {
     ]
 
     public static func visionPrompt(app: String, title: String, url: String?, categories: [String],
-                                    running: String?, thread: Thread?, ocrExcerpt: String) -> String {
+                                    running: String?, thread: Thread?, ocrExcerpt: String,
+                                    workContext: String = "") -> String {
         var lines = [
             "Allowed categories: \(categories.joined(separator: ", "))",
             "App: \(app)",
@@ -184,6 +185,9 @@ public struct SessionContinuity: Sendable {
         if let running { lines.append("Currently running timer: \(running)") }
         if let thread {
             lines.append("Recent 15m work thread: \(thread.category)\(thread.course.map { " (\($0))" } ?? "") · keywords: \(thread.terms.sorted().prefix(10).joined(separator: ", "))")
+        }
+        if !workContext.isEmpty {
+            lines.append("Persisted active working context:\n\(String(workContext.prefix(650)))")
         }
         let cleanOCR = String(ocrExcerpt.prefix(900)).trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanOCR.isEmpty { lines.append("OCR excerpt:\n\(cleanOCR)") }

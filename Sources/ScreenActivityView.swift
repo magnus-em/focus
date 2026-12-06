@@ -6,11 +6,13 @@ import FocusCore
 struct ScreenActivitySection: View {
     @ObservedObject var watcher: ScreenWatcher
     @ObservedObject private var inspectorState = ScreenWatcher.shared.inspector
+    @ObservedObject private var workContext = WorkContextStore.shared
     let day: Date
     let sessions: [WorkSession]
 
     @State private var expanded: Set<Date> = []
     @State private var showAll = false
+    @State private var showWorkContext = false
 
     private var dayEnd: Date { Calendar.current.date(byAdding: .day, value: 1, to: day)! }
 
@@ -70,6 +72,7 @@ struct ScreenActivitySection: View {
             }
 
             if let live { nowPanel(live) }
+            workingContextPanel
             inspector
 
             if list.isEmpty {
@@ -98,6 +101,120 @@ struct ScreenActivitySection: View {
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
+    }
+
+    // MARK: - Working context
+
+    @ViewBuilder
+    private var workingContextPanel: some View {
+        let threads = workContext.activeThreads
+        if !threads.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Button {
+                    showWorkContext.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: showWorkContext ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 8, weight: .bold))
+                        Text("Working context")
+                        Text("· \(threads.count) active")
+                            .foregroundStyle(Color.secondaryText)
+                        Spacer()
+                        if let top = threads.first {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(categoryColor(top.category))
+                                    .frame(width: 6, height: 6)
+                                Text(top.title)
+                                    .lineLimit(1)
+                                    .foregroundStyle(Color.secondaryText)
+                            }
+                        }
+                    }
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plainHit)
+
+                if showWorkContext {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let plan = workContext.recentPlanningSummary, !plan.isEmpty {
+                            Text("From planning: \(plan)")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                        ForEach(threads.prefix(6)) { t in
+                            HStack(alignment: .top, spacing: 8) {
+                                Circle()
+                                    .fill(categoryColor(t.category))
+                                    .frame(width: 7, height: 7)
+                                    .padding(.top, 4)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 5) {
+                                        Text(t.title)
+                                            .font(.system(size: 11, weight: .medium))
+                                            .lineLimit(1)
+                                        Text(t.category)
+                                            .font(.system(size: 9.5, weight: .medium))
+                                            .foregroundStyle(categoryColor(t.category))
+                                        Text(t.pinned ? "Pinned" : (t.state == .planned ? "Planned" : "Active"))
+                                            .font(.system(size: 9, weight: .medium))
+                                            .foregroundStyle(.secondary)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Capsule().fill(Color.primary.opacity(0.06)))
+                                    }
+                                    let details = (t.artifacts.prefix(2) + t.keywords.prefix(4)).joined(separator: " · ")
+                                    if !details.isEmpty {
+                                        Text(details)
+                                            .font(.system(size: 9.5))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer(minLength: 4)
+                                HStack(spacing: 6) {
+                                    Button {
+                                        workContext.togglePin(t.id)
+                                    } label: {
+                                        Image(systemName: t.pinned ? "pin.fill" : "pin")
+                                            .font(.system(size: 9.5))
+                                            .foregroundStyle(t.pinned ? Color.accentColor : Color.secondary)
+                                    }
+                                    .buttonStyle(.plainHit)
+                                    .help(t.pinned ? "Unpin thread" : "Pin as top priority")
+
+                                    Button {
+                                        workContext.markCompleted(t.id)
+                                    } label: {
+                                        Image(systemName: "checkmark.circle")
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(Color.secondary)
+                                    }
+                                    .buttonStyle(.plainHit)
+                                    .help("Mark done")
+
+                                    Button {
+                                        workContext.forget(t.id)
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 8.5, weight: .semibold))
+                                            .foregroundStyle(Color.secondary)
+                                    }
+                                    .buttonStyle(.plainHit)
+                                    .help("Forget thread")
+                                }
+                            }
+                            .padding(.vertical, 3)
+                        }
+                    }
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.035)))
+                }
+            }
+        }
     }
 
     // MARK: - What it sees

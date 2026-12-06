@@ -34,6 +34,7 @@ EPISODES_DIR = FOCUS_DIR / "episodes"
 COURSES_DIR = FOCUS_DIR / "courses"
 RECRUITING_DIR = FOCUS_DIR / "recruiting"
 COACH_DIR = FOCUS_DIR / "coach"
+WORK_CONTEXT_PATH = FOCUS_DIR / "working-context.json"
 INSIGHTS_REPORTS_DIR = FOCUS_DIR / "insights" / "reports"
 
 
@@ -183,10 +184,18 @@ def tool_focus_briefing(args: dict[str, Any]) -> dict[str, Any]:
             "tips": (report.get("tips") or [])[:4],
         }
 
+    work_ctx_raw = read_json(WORK_CONTEXT_PATH)
+    work_ctx = None
+    if isinstance(snap, dict) and snap.get("workingContext"):
+        work_ctx = snap.get("workingContext")
+    elif isinstance(work_ctx_raw, dict):
+        work_ctx = work_ctx_raw.get("threads", [])[:8]
+
     return {
         "asOfLocal": dt.datetime.now().isoformat(timespec="seconds"),
         "snapshotFresh": snap is not None,
         "snapshot": snap,
+        "workingContext": work_ctx,
         "northStar": north_star or (snap.get("northStar") if isinstance(snap, dict) else None),
         "lifeContext": life_context or (snap.get("lifeContext") if isinstance(snap, dict) else None),
         "strategistPlan": plan or (snap.get("strategistPlan") if isinstance(snap, dict) else None),

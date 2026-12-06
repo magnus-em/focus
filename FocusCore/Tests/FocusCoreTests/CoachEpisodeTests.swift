@@ -154,6 +154,19 @@ final class CoachEpisodeTests: XCTestCase {
         XCTAssertEqual(admin.concepts, [])
         XCTAssertEqual(admin.askedByUser, ["Which direction?"])
         XCTAssertEqual(admin.onScreenPrompts, ["p"])
+
+        // When Grok explicitly recognizes study work (`category: "SWE"`) despite a misclassified local Admin row,
+        // `enforceDepth` preserves course, activity, and concepts.
+        let cloudStudy = CoachEpisode.Understanding(
+            topic: "CPSC 3231 Shell PSET: fork() and exec()", course: "CPSC 3231", activity: "reading",
+            concepts: ["fork", "exec", "processes"], summary: "Reading 08_PSet_Shell README over SSH",
+            notes: [], askedByUser: [], onScreenPrompts: [], transcription: nil,
+            diagram: false, unreadable: false, struggle: nil, confidence: .high, category: "SWE"
+        )
+        let preserved = CoachEpisode.enforceDepth(cloudStudy, row: chatRow(bundle: "com.microsoft.VSCode", app: "Code", title: "README.md — 08_PSet_Shell [SSH: node.zoo.cs.yale.edu]", category: "Admin"))
+        XCTAssertEqual(preserved.course, "CPSC 3231")
+        XCTAssertEqual(preserved.activity, "reading")
+        XCTAssertEqual(preserved.concepts, ["fork", "exec", "processes"])
     }
 
     func testPaymentCardsAreSecrets() {

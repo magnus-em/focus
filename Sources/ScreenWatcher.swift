@@ -278,6 +278,7 @@ final class ScreenWatcher: ObservableObject {
 
     func start(settings: AppSettings) {
         self.settings = settings
+        WorkContextStore.shared.start(settings: settings)
         CoachEpisodeStore.shared.start()
         WindowTimelineRecorder.shared.start(settings: settings)
         AIChatStore.shared.start(settings: settings)
@@ -381,6 +382,11 @@ final class ScreenWatcher: ObservableObject {
             let keys = Set(a.spans.filter { !Self.isGeneric(title: $0.title, app: $0.app) }
                 .map { Self.memoryKey(bundle: $0.bundleID, title: $0.title) })
             Self.learn(keys, as: label)
+            if !FocusCategories.isLife(label), let topSpan = a.spans.first(where: { !Self.isGeneric(title: $0.title, app: $0.app) }) {
+                WorkContextStore.shared.ingestUserCorrection(
+                    app: topSpan.app, title: topSpan.title, category: label, course: topSpan.course, at: Date()
+                )
+            }
         }
     }
 
@@ -419,6 +425,7 @@ final class ScreenWatcher: ObservableObject {
         }
         d["memory"] = Self.memory
         d["recentTasks"] = taskContext.promptContext()
+        d["workingContext"] = WorkContextStore.shared.debugSnapshot()
         if let data = try? JSONSerialization.data(withJSONObject: d, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: fileURL.deletingLastPathComponent().appendingPathComponent("screen-debug.json"))
         }
@@ -503,8 +510,8 @@ final class ScreenWatcher: ObservableObject {
 
         if Self.privateApps.contains(bundle) {
             practiceObservations.send(.init(at: now, slug: nil))
-            taskContext.clear()
-            sessionContinuity.clear()
+            // Keep taskContext and sessionContinuity intact across brief Messages/private glances;
+            // they expire naturally on TTL and reset on away/sleep/lock (`resetEvidence()`).
             record(ScreenSample(date: now, app: appName, bundleID: bundle, title: "", summary: "Private", category: nil,
                                 active: idle < 90))
             return
@@ -602,6 +609,7 @@ final class ScreenWatcher: ObservableObject {
         let source: String? = labelSource.hasPrefix("your earlier answer") ? "you"
             : labelSource == "your Focus project rule" ? "rule"
             : ["LeetCode practice site", "coding practice site", "journal app", "visible ML study rule"].contains(labelSource) ? "hard-rule"
+            : labelSource.hasPrefix("working context") ? "context"
             : labelSource.hasPrefix("active work thread") ? "thread"
             : labelSource.hasPrefix("learned classifier") ? "knn"
             : labelSource.hasPrefix("kept") ? "held"
@@ -625,6 +633,15 @@ final class ScreenWatcher: ObservableObject {
         let resolvedCourseBasis = course?.basis.rawValue ?? (continuityCourseHint != nil ? "window" : nil)
         if let category, !labelUncertain, PresenceMonitor.idleSeconds < 90 {
             sessionContinuity.observeConfirmed(category: category, course: resolvedCourse, title: title, text: text, at: now)
+        }
+        if PresenceMonitor.idleSeconds < 90, privacy != .incognito {
+            WorkContextStore.shared.ingestLocalSample(
+                app: appName, title: title, url: privacy == .incognito ? nil : url,
+                text: text, summary: summary,
+                category: labelUncertain ? nil : category,
+                course: resolvedCourse, at: now,
+                allowedCategories: candidateCategories()
+            )
         }
         if ScreenClassificationPolicy.showsInterviewProblem(app: appName, title: title, text: text) {
             codingProblemWindows[Self.memoryKey(bundle: bundle, title: title)] = now
@@ -927,10 +944,21 @@ final class ScreenWatcher: ObservableObject {
         stage = "Writing notes for \(b.category ?? "this block")"
         defer { noting = false; if stage.hasPrefix("Writing notes") { stage = "" } }
         let previous = notes(for: b)
+        // Filter out stray <20s glanced windows when dominant windows exist in the block
+        // (12/6: a 6s ChatGPT "Caesar Salad Recipe" glance hijacked the title of a 14m CPSC 3231 PSet block).
+        let spanDurations: [String: TimeInterval] = b.spans.reduce(into: [:]) { acc, sp in
+            let w = sp.title.isEmpty ? sp.app : "\(sp.app): \(sp.title)"
+            acc[w, default: 0] += max(0, sp.end.timeIntervalSince(sp.start))
+        }
+        let dominantPages = pages.filter { (spanDurations[$0.window] ?? 30) >= 20 }
+        let selectedPages = dominantPages.isEmpty ? pages : dominantPages
+        let blockCourse = b.spans.compactMap(\.course).first
+        let contextHint = WorkContextStore.shared.activeThreadTitle(forCategory: b.category, course: blockCourse)
         if let (title, bullets) = await ScreenLabeler.studyNotes(
             category: b.category ?? "Unlabeled", windows: b.distinctTitles,
             previous: previous.map { ($0.title, $0.bullets) },
-            pages: pages.map { ($0.window, $0.text) }
+            pages: selectedPages.map { ($0.window, $0.text) },
+            contextHint: contextHint
         ) {
             for (k, n) in activityNotes {
                 let s = n.start ?? k, e = n.end ?? k
@@ -1362,7 +1390,16 @@ final class ScreenWatcher: ObservableObject {
             UserDefaults.standard.set(m, forKey: Self.courseMemoryKey)
             for k in teachable { windowCourses[k] = nil }
         }
-        if let category { Self.learn(teachable, as: category) }
+        if let category {
+            Self.learn(teachable, as: category)
+            if !FocusCategories.isLife(category) {
+                WorkContextStore.shared.ingestUserCorrection(
+                    app: app, title: title, category: category,
+                    course: course.flatMap { $0 == ScreenCourse.notAClass ? nil : $0 },
+                    at: Date()
+                )
+            }
+        }
         let courseValue = course.flatMap { $0 == ScreenCourse.notAClass ? nil : $0 }
         let basis = ScreenCourse.Basis.you.rawValue
         for i in samples.indices where samples[i].date >= since && all.contains(samples[i].memoryKey) {
@@ -1504,22 +1541,41 @@ final class ScreenWatcher: ObservableObject {
         let key = "\(row.bundle)|\(row.title)"
         cloudLabels[key] = (category, Date())
         cloudLabels = cloudLabels.filter { Date().timeIntervalSince($0.value.at) < 1800 }
+        let cloudIsFocus = !FocusCategories.isLife(category) && category != "Break" && category != "Class"
         var filled = false
         for i in samples.indices where samples[i].bundleID == row.bundle && samples[i].title == row.title
             && samples[i].date >= row.at.addingTimeInterval(-1) {
+            let localWasWeakModelLife = samples[i].source == "model"
+                && (samples[i].category == "Admin" || samples[i].category == "Leisure")
+                && cloudIsFocus
             if samples[i].category == nil || samples[i].uncertain {
                 samples[i].category = category
                 samples[i].uncertain = false
                 samples[i].source = "cloud"
                 samples[i].reason = "Grok's reading of this window"
                 filled = true
-            } else if samples[i].category != category, samples[i].date.timeIntervalSince(row.at) < 2 {
-                Self.logDisagreement(row: row, local: samples[i].category ?? "", cloud: category)
+            } else if samples[i].category != category {
+                if samples[i].date.timeIntervalSince(row.at) < 2 {
+                    Self.logDisagreement(row: row, local: samples[i].category ?? "", cloud: category)
+                }
+                // Upgrade weak unconfirmed 3B model life-category guesses (Admin/Leisure) when Grok sees real focus work,
+                // while never overriding user-learned ("you") or deterministic ("rule"/"hard-rule") labels.
+                if localWasWeakModelLife {
+                    samples[i].category = category
+                    samples[i].uncertain = false
+                    samples[i].source = "cloud"
+                    samples[i].reason = "Grok corrected local \(row.category ?? "life") guess"
+                    filled = true
+                }
             }
         }
         for i in spans.indices.reversed() {
             guard spans[i].end > row.at else { break }
-            if spans[i].bundleID == row.bundle, spans[i].title == row.title, spans[i].category == nil || spans[i].uncertain == true {
+            let localWasWeakModelLife = spans[i].source == "model"
+                && (spans[i].category == "Admin" || spans[i].category == "Leisure")
+                && cloudIsFocus
+            if spans[i].bundleID == row.bundle, spans[i].title == row.title,
+               spans[i].category == nil || spans[i].uncertain == true || localWasWeakModelLife {
                 spans[i].category = category
                 spans[i].uncertain = false
                 spans[i].source = "cloud"
@@ -1527,6 +1583,41 @@ final class ScreenWatcher: ObservableObject {
             }
         }
         if filled, let last = samples.last { onSample?(last) }
+    }
+
+    /// Relabels saved screen spans overlapping `[start, end)` and clears mismatched study notes,
+    /// used when repairing misclassified intervals via Focus's own stores.
+    func relabelSpansAndNotes(start: Date, end: Date, category: String?, course: String?, clearBadNoteTitles: [String] = []) {
+        guard end > start else { return }
+        var dirty = false
+        for i in spans.indices where spans[i].end > start && spans[i].start < end {
+            guard spans[i].bundleID != Self.ownBundle, !Self.privateApps.contains(spans[i].bundleID) else { continue }
+            if let category {
+                spans[i].category = category
+                spans[i].uncertain = false
+                spans[i].source = "you"
+                spans[i].reason = "Corrected from screen evidence"
+                dirty = true
+            }
+            if let course, !course.isEmpty, category.map(CoachCourse.studyCategories.contains) ?? true {
+                spans[i].course = course
+                spans[i].courseBasis = ScreenCourse.Basis.you.rawValue
+                dirty = true
+            }
+        }
+        if !clearBadNoteTitles.isEmpty {
+            let needles = clearBadNoteTitles.map { $0.lowercased() }
+            for (k, n) in activityNotes {
+                if needles.contains(where: { n.title.lowercased().contains($0) }) {
+                    activityNotes[k] = nil
+                    dirty = true
+                }
+            }
+        }
+        if dirty {
+            save(sync: true)
+            objectWillChange.send()
+        }
     }
 
     private static func logDisagreement(row: ScreenJournal.Row, local: String, cloud: String) {
@@ -1544,18 +1635,47 @@ final class ScreenWatcher: ObservableObject {
         continuityCourseHint = nil
         let result = await classifyOnDevice(app: app, bundle: bundle, title: title, text: text, url: url)
         let candidates = candidateCategories()
-        if result.0 == nil || labelUncertain, !ScreenClassificationPolicy.showsNoTask(app: app, title: title),
+        let now = Date()
+        let onDevicePolicySource: ScreenClassificationPolicy.Source =
+            (labelSource.hasPrefix("your earlier answer") || labelSource == "your Focus project rule"
+             || ["LeetCode practice site", "coding practice site", "journal app", "visible ML study rule"].contains(labelSource)
+             || labelSource.hasPrefix("learned classifier"))
+            ? .learned
+            : (labelSource.hasPrefix("kept") ? .held : .model)
+
+        // 1. Persisted Working Context Graph: fills uncertain/blank windows AND rescues lazy 3B model
+        // `Admin`/`Leisure` false positives (e.g. a Linux processes YouTube video or `README.md — 08_PSet_Shell`
+        // in VS Code matching a planned/active CPSC 3231 PSet 8 thread).
+        if let ctxMatch = WorkContextStore.shared.match(
+            app: app, title: title, url: url, text: text,
+            proposedCategory: result.0, proposedUncertain: labelUncertain,
+            proposedSource: onDevicePolicySource, allowedCategories: candidates, at: now
+        ) {
+            continuityCourseHint = ctxMatch.course
+            labelSource = "working context (\(ctxMatch.threadTitle))"
+            labelReason = ctxMatch.reason
+            labelUncertain = false
+            return (ctxMatch.category, result.1)
+        }
+
+        // 2. Recent Grok cloud reading (fills uncertain/blank OR rescues weak model life-category guess).
+        let cloudCanUpgrade = result.0 == nil || labelUncertain
+            || (onDevicePolicySource == .model && (result.0 == "Admin" || result.0 == "Leisure"))
+        if cloudCanUpgrade, !ScreenClassificationPolicy.showsNoTask(app: app, title: title),
            !ScreenClassificationPolicy.isEmptyAssistantScreen(app: app, title: title, text: text),
            let cloud = cloudLabels["\(bundle)|\(title)"],
-           Date().timeIntervalSince(cloud.at) < 1800, candidates.contains(cloud.category),
+           now.timeIntervalSince(cloud.at) < 1800, candidates.contains(cloud.category),
+           (result.0 == nil || labelUncertain || !FocusCategories.isLife(cloud.category)),
            ScreenClassificationPolicy.cloudLabelFits(category: cloud.category, app: app, title: title, text: text) {
             labelSource = "cloud reading of this window"
             labelReason = "Grok's reading of this window"
             labelUncertain = false
             return (cloud.category, result.1)
         }
+
+        // 3. Short-term 15-minute SessionContinuity fallback for uncertain helper windows.
         if result.0 == nil || labelUncertain,
-           let inherited = sessionContinuity.infer(app: app, title: title, text: text, runningCategory: runningCategory(), at: Date()),
+           let inherited = sessionContinuity.infer(app: app, title: title, text: text, runningCategory: runningCategory(), at: now),
            candidates.contains(inherited.category) {
             continuityCourseHint = inherited.course
             labelSource = "active work thread (\(inherited.reason))"
@@ -1584,7 +1704,8 @@ final class ScreenWatcher: ObservableObject {
         let candidates = candidateCategories()
         let prompt = SessionContinuity.visionPrompt(
             app: app, title: title, url: url, categories: candidates,
-            running: running, thread: sessionContinuity.activeThread, ocrExcerpt: ocr
+            running: running, thread: sessionContinuity.activeThread, ocrExcerpt: ocr,
+            workContext: WorkContextStore.shared.promptSummary()
         )
         let estimate = XAIClient.estimateUSD(model: XAIClient.Model.fast, text: prompt, images: 1, maxOutputTokens: 320)
         let reply: XAIClient.Reply
@@ -1764,7 +1885,8 @@ final class ScreenWatcher: ObservableObject {
         if !shots.isEmpty { labelSource = "on-device model, with \(shots.count) of your labels as examples" }
         guard let classification = await ScreenLabeler.classifyDetailed(app: app, title: title, text: text, categories: candidates,
                                                         current: runningCategory(), examples: shots,
-                                                        taskContext: taskContext.promptContext(), url: url) else {
+                                                        taskContext: taskContext.promptContext(), url: url,
+                                                        workContext: WorkContextStore.shared.promptSummary()) else {
             // The model threw (often its rate limit for background apps): keep
             // this window's last label instead of leaving a hole in the log.
             let held = generic ? samples.last { $0.bundleID == bundle }?.category : windowLabel[window]?.category

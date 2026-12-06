@@ -115,8 +115,21 @@ public enum ScreenClassificationPolicy {
                 ? Decision(category: nil, reason: "A coding problem statement is interview practice, not an errand", uncertain: true) : nil
         },
         Rule(id: "model-video-not-admin", stage: .modelGuard) { i in
-            (i.source == .model && i.category == "Admin" && isVideo(title: i.title))
-                ? Decision(category: "Leisure", reason: "A video is not an errand", uncertain: false) : nil
+            guard i.source == .model, i.category == "Admin", isVideo(title: i.title) else { return nil }
+            if isTechnicalVideo(title: i.title, text: i.text) {
+                return Decision(category: nil, reason: "A technical video needs subject classification, not Admin", uncertain: true)
+            }
+            return Decision(category: "Leisure", reason: "A video is not an errand", uncertain: false)
+        },
+        // 12/6: `Code :: README.md — 08_PSet_Shell [SSH: node.zoo.cs.yale.edu]` was Admin 8× in a row
+        // while Admin ran; setting up or reading a course problem set in an editor/repo is coursework, not Admin.
+        Rule(id: "model-pset-editor-not-admin", stage: .modelGuard) { i in
+            guard i.source == .model, i.category == "Admin",
+                  !isFocusProjectWork(title: i.title, text: i.text),
+                  !showsCoursePlanning(title: i.title, text: i.text),
+                  (isCodeEditor(app: i.app) || browsers.contains(normalized(i.app))),
+                  isCourseworkCodeAssignment(title: i.title, text: i.text) else { return nil }
+            return Decision(category: nil, reason: "A course problem set or coding workspace is coursework, not Admin", uncertain: true)
         },
         Rule(id: "model-shopping-leisure", stage: .modelGuard) { i in
             (i.source == .model && i.category == "Admin" && isShopping(title: i.title, text: i.text))
@@ -168,7 +181,8 @@ public enum ScreenClassificationPolicy {
             return Decision(category: nil, reason: "Reading or watching something about programming is not coding", uncertain: true)
         },
         Rule(id: "model-swe-editor-source-file", stage: .modelGuard) { i in
-            (i.source == .model && i.category == "SWE" && isCodeEditor(app: i.app) && !editsSourceFile(title: i.title))
+            (i.source == .model && i.category == "SWE" && isCodeEditor(app: i.app)
+             && !editsSourceFile(title: i.title) && !isCodeWorkspaceOrAssignment(title: i.title, text: i.text))
                 ? Decision(category: nil, reason: "A code editor without a source file open does not show coding", uncertain: true) : nil
         },
         Rule(id: "model-math-language-course", stage: .modelGuard) { i in
@@ -471,6 +485,17 @@ public enum ScreenClassificationPolicy {
         return marks.filter(body.contains).count >= 2
     }
 
+    public static func isTechnicalVideo(title: String, text: String = "") -> Bool {
+        guard isVideo(title: title), !isYouTubeHome(title: title) else { return false }
+        let t = normalized(String(title.prefix(240)))
+        if ["saturday night live", "movie trailer", "i told my ai job interviewer", "caught with", "bodycam",
+            "comedy", "vlog", "prank", "podcast"].contains(where: t.contains) {
+            return false
+        }
+        return showsProgrammingSubject(title) || supportsMLStudy(title: title, text: "")
+            || showsMathSubject(title: title, text: "")
+    }
+
     public static func isVideo(title: String) -> Bool {
         let title = normalized(String(title.prefix(240))).trimmingCharacters(in: CharacterSet.alphanumerics.union(.punctuationCharacters).inverted)
         return title.hasSuffix("- youtube") || isYouTubeHome(title: title)
@@ -614,10 +639,48 @@ public enum ScreenClassificationPolicy {
     public static func editsSourceFile(title: String) -> Bool {
         let file = normalized(title).components(separatedBy: " — ").first?
             .trimmingCharacters(in: CharacterSet(charactersIn: "● ").union(.whitespaces)) ?? ""
+        if ["makefile", "dockerfile", "cmakelists.txt", "cargo.toml", "package.swift", "pyproject.toml", "package.json"].contains(file) {
+            return true
+        }
         guard let dot = file.lastIndex(of: "."), dot != file.startIndex else { return false }
         let ext = String(file[file.index(after: dot)...])
         guard !ext.isEmpty, ext.count <= 6, ext.allSatisfy({ $0.isLetter || $0.isNumber }) else { return false }
         return !["md", "markdown", "txt", "rtf", "pdf", "docx", "doc", "tex", "bib", "csv", "log"].contains(ext)
+    }
+
+    /// A remote SSH workspace or course PSet / engineering repo open in a code editor
+    /// (e.g. `README.md — 08_PSet_Shell [SSH: node.zoo.cs.yale.edu]` or `08_PSet_Shell [SSH: ...]`).
+    /// Keeps standalone prose docs (`von_oswald_review.md — Presentation`, `● notes.txt — hw`) excluded.
+    public static func isCodeWorkspaceOrAssignment(title: String, text: String = "") -> Bool {
+        let t = normalized(String(title.prefix(240)))
+        if t.contains("[ssh:") || t.contains("[wsl:") || t.contains("[dev container:") || t.contains("[codespaces:") {
+            return true
+        }
+        if t.range(of: #"(?:\d{1,2}_pset|pset[_ -]?\d|monorepo|xv6|minishell|mini-shell)"#, options: .regularExpression) != nil {
+            return true
+        }
+        let parts = t.components(separatedBy: " — ")
+        if parts.count >= 2, parts[0].hasPrefix("readme") {
+            let ws = parts[1]
+            if ws.contains("pset") || ws.contains("lab") || ws.contains("shell") || ws.contains("repo") || ws.contains("systems") {
+                return true
+            }
+            let body = normalized(String(text.prefix(1200)))
+            let codeMarks = ["makefile", "gcc", "clang", "fork(", "exec(", "ulimit", "git status", "git pull", "cargo ", "pytest", "npm "]
+            if codeMarks.filter(body.contains).count >= 2 { return true }
+        }
+        return false
+    }
+
+    /// Course problem-set repo or editor workspace that must not be mislabeled `Admin`.
+    public static func isCourseworkCodeAssignment(title: String, text: String) -> Bool {
+        let t = normalized(String(title.prefix(240)))
+        if isCodeWorkspaceOrAssignment(title: title, text: text) { return true }
+        if t.contains("monorepo") && t.contains("pset") { return true }
+        if t.range(of: #"\b\d{1,2}_pset_[a-z0-9_]+\b"#, options: .regularExpression) != nil { return true }
+        let body = normalized(String(text.prefix(1400)))
+        let psetMarks = ["pset", "problem set", "rubric", "starter code", "fork()", "makefile", "part0", "part2", "zoo.cs."]
+        return psetMarks.filter(body.contains).count >= 3 && (t.contains("github") || t.contains("pset") || t.contains("ssh:"))
     }
 
     private static let browsers = ["google chrome", "safari", "arc", "firefox", "microsoft edge", "brave browser", "chromium"]

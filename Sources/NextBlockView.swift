@@ -21,6 +21,11 @@ final class NextBlockStore: ObservableObject {
         let keys = plans.keys.sorted().suffix(60)
         plans = plans.filter { keys.contains($0.key) }
         if let data = try? JSONEncoder().encode(plans) { UserDefaults.standard.set(data, forKey: Self.key) }
+        if let cat = copy.category, !cat.isEmpty {
+            Task { @MainActor in
+                WorkContextStore.shared.ingestCommitment(action: copy.action, category: cat, at: day)
+            }
+        }
     }
 
     @MainActor

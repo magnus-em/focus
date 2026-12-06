@@ -1,5 +1,13 @@
 # Focus implementation work log
 
+## Persistent Working Context Graph & 12/06 Screen-Tracking Fixes — 2026-12-06
+
+- Diagnosed from `screen.json`, `episodes/2026-12-06.jsonl`, `screen-cloud-disagreements.jsonl`, `screen-notes.json`, and `presence.json` why CPSC 3231 PSet 8 setup in VS Code (`README.md — 08_PSet_Shell [SSH: node.zoo.cs.yale.edu]`) stayed `Admin` and `(805) The Weird Way Linux Creates Processes - YouTube` stayed `Leisure`, plus why a 6s ChatGPT glance titled an SWE block `"Caesar Salad Recipe"`.
+- Built pure `WorkContext` graph engine (`FocusCore/Sources/FocusCore/WorkContext.swift`) and persisted `WorkContextStore` (`Sources/WorkContextStore.swift`, `Focus/working-context.json`, 7-day episode cold-start backfill) that bridges planning/review chats, cloud episodes, offline screen samples, course exams, commitments, and user corrections into active/planned workstreams surviving Messages glances, locks, and relaunches.
+- Fixed `ScreenClassificationPolicy` (`isCodeWorkspaceOrAssignment`, `model-pset-editor-not-admin`, `isTechnicalVideo`), `ScreenLabeler` (stopped passing life categories as anchoring `runningCategory`; added `activeWorkContext` + `studyNotes` context hint), `CoachEpisode` (`enforceDepth` respects Grok's own study category; injects `activeWorkContext`), and `ScreenWatcher` (stopped clearing `taskContext`/`sessionContinuity` on Messages glances; added `WorkContext` match + lazy life-label rescue; allowed `cloudLabel` to upgrade weak `model` life guesses; filtered `<20s` stray pages in `updateNotes`).
+- Added collapsible **Working context** UI with Pin/Done/Forget controls in `ScreenActivityView.swift`, injected working context into `LiveBriefingStore`, `StrategistStore`, `AgentHarnessBridge`, and `scripts/focus-mcp.py`, and added idempotent `paint_sessions` / `update_work_context` inbox commands for safe `ModelContext` repairs.
+- Verified 481/481 `FocusCore` tests (`WorkContextTests`, `ScreenClassificationPolicyTests`, `CoachEpisodeTests`), both local (`-DFOCUS_LOCAL`) and public non-local builds, deployed locally, and repaired today's (`2026-12-06`) mislabeled CPSC 3231 / Reading / Linux Processes blocks + rewrote today's Day Record.
+
 ## Removed Put-Off Goal Corner Nudges — 2026-12-06
 
 - Removed `ScreenCoach.startGoalNudges`, `goalNudgeTick`, `minutesToday`, and `showGoalNudge` from `Sources/ScreenWatcher.swift` (keeping the 30s `checkClassExpiry` timer as `startClassExpiryChecks()`), updated Goals toggle copy in `Sources/InsightsView.swift`, and deployed locally.

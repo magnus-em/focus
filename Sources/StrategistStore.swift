@@ -417,6 +417,7 @@ final class StrategistStore: ObservableObject {
         let todayDoneLine = inputs.todayLoggedTitles.isEmpty
             ? "Logged today: none yet"
             : "Already logged today (DO NOT re-assign today): \(inputs.todayLoggedTitles.joined(separator: "; "))"
+        let activeWork = WorkContextStore.shared.promptSummary(limit: 5, characterBudget: 550)
 
         return """
         Trigger: \(reason) · Local time: \(inputs.now.formatted(date: .abbreviated, time: .shortened))
@@ -432,7 +433,7 @@ final class StrategistStore: ObservableObject {
         Calendar window: \(calendarWindow.summaryLine) (recommended bucket: \(calendarWindow.recommendedBucketMinutes)m)
         Consecutive prior off-days (<20m focus): \(inputs.zeroStudyStreakDays)
         Today so far: \(Int(inputs.focusMinutesToday.rounded()))m focus, \(Int(inputs.adminMinutesToday.rounded()))m Admin (Focus tinkering), Cold-unassisted rate (28d): \(coldPct)
-
+        \(activeWork.isEmpty ? "" : "\nACTIVE WORKING CONTEXT (recent planning priorities & live workstreams):\n\(activeWork)\n")
         GOALS:
         \(goals)
 

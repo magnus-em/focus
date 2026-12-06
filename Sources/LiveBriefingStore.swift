@@ -139,6 +139,7 @@ final class LiveBriefingStore: ObservableObject {
         let courses = CourseHubStore.shared.courses.prefix(4).map { c in
             "\(c.entry.code): \(c.daysUntilExam.map { "exam in \($0)d" } ?? "no exam"), \(c.openShakyCount) shaky"
         }.joined(separator: "; ")
+        let activeWork = WorkContextStore.shared.promptSummary(limit: 5, characterBudget: 500)
 
         let prompt = """
         Time now: \(Date().formatted(date: .abbreviated, time: .shortened))
@@ -149,6 +150,7 @@ final class LiveBriefingStore: ObservableObject {
         \(goals)
 
         Courses: \(courses)
+        \(activeWork.isEmpty ? "" : "\nPersisted active working context (from recent planning & work):\n\(activeWork)\n")
         \(recruiting)
         \(prep)
 

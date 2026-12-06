@@ -283,7 +283,8 @@ final class AgentHarnessBridge {
             prep: prepDigest,
             courses: courses,
             recruiting: recDigest,
-            topDistractors7d: topDist
+            topDistractors7d: topDist,
+            workingContext: WorkContextStore.shared.agentDigests(at: now)
         )
 
         let url = Self.snapshotURL
@@ -359,6 +360,44 @@ final class AgentHarnessBridge {
                         detail: "Synced by \(cmd.sourceAgent)",
                         accent: .accentColor
                     )
+                }
+            case .paintSessions:
+                if let payload = cmd.paintSessions {
+                    let clearNotes = payload.clearBadNoteTitles ?? []
+                    for span in payload.spans {
+                        sessionStore?.paint(start: span.start, end: span.end, label: span.label)
+                        if span.relabelScreenSpans ?? true {
+                            ScreenWatcher.shared.relabelSpansAndNotes(
+                                start: span.start, end: span.end,
+                                category: span.label, course: span.course,
+                                clearBadNoteTitles: clearNotes
+                            )
+                        }
+                    }
+                    if !clearNotes.isEmpty && payload.spans.isEmpty {
+                        ScreenWatcher.shared.relabelSpansAndNotes(
+                            start: Date.distantPast, end: Date.distantFuture,
+                            category: nil, course: nil, clearBadNoteTitles: clearNotes
+                        )
+                    }
+                    SocialStore.shared.refreshMyRibbonAndPresence(forceEdge: true)
+                    if let dayStr = payload.rewriteDayDate {
+                        let f = DateFormatter()
+                        f.dateFormat = "yyyy-MM-dd"
+                        if let day = f.date(from: dayStr) {
+                            CoachDayWorker.shared.ensure(day, force: true)
+                        }
+                    }
+                    SyncLog.event("agentPaintSessions", ["count": payload.spans.count, "agent": cmd.sourceAgent])
+                    AutopilotToast.shared.showNotice(
+                        title: "Updated today's timeline",
+                        detail: payload.note ?? "\(payload.spans.count) blocks repaired",
+                        accent: .good
+                    )
+                }
+            case .updateWorkContext:
+                if let payload = cmd.updateWorkContext {
+                    WorkContextStore.shared.applyAgentUpdate(payload, at: cmd.at)
                 }
             }
         }
