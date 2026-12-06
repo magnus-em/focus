@@ -12,8 +12,13 @@ if [ -d /Applications/Xcode.app ]; then
     export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 fi
 
-echo "Building Focus..."
-swift build -c release
+if [ "${FOCUS_NO_LOCAL:-0}" = "1" ]; then
+    echo "Building Focus (public feature set)..."
+    swift build -c release
+else
+    echo "Building Focus (local build with FOCUS_LOCAL)..."
+    swift build -c release -Xswiftc -DFOCUS_LOCAL
+fi
 
 # Build the bundle under .build/*.noindex so Spotlight never indexes it —
 # otherwise a second "Focus" shows up next to /Applications/Focus.app.

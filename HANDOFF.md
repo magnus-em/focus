@@ -2,7 +2,18 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-12-06 (3-tier generalization overhaul, rethought 4-step onboarding landing on Circle, zero-leak fresh-install fixes, Stable/Beta release channels, `scripts/test-fresh-user.sh` sandbox, and Apple-notarized `v2.1.0` release).
+Last touched: 2026-12-06 (compile-time `#if FOCUS_LOCAL` local-only feature seam + `Words` integrated from `~/Code/words` into personal Focus builds only).
+
+## Local-Only Feature Architecture (`#if FOCUS_LOCAL`) & Words Integration — 12/06
+
+- **Compile-Time Local Feature Seam** (`build.sh`, `scripts/release.sh`, `Sources/Local/LocalFeatures.swift`):
+  - `./build.sh` / `./deploy.sh` now compile with `-Xswiftc -DFOCUS_LOCAL` (opt-out via `FOCUS_NO_LOCAL=1`).
+  - `./scripts/release.sh` / `./scripts/publish.sh` compile into an isolated `--scratch-path .build/public-release` **without** `-DFOCUS_LOCAL`, guaranteeing `Sources/Local/` code is completely excluded from distributed `Focus.dmg` binaries (and preventing cache thrash between local and release builds).
+  - `LocalFeatures.isEnabled` additionally checks `FOCUS_SANDBOX != "1"` so `./scripts/test-fresh-user.sh` still tests the exact public experience.
+- **Reference Local Feature — Words** (`Sources/Local/Words/`, `Sources/DashboardView.swift`, `Sources/QuickSwitch.swift`, `Sources/LockInApp.swift`):
+  - Combined `~/Code/words` into Focus's native Apple light/dark design: Library (search/add, Word of the Day, All/Focus/Due filters, 4-step Production Ladder, pronunciation, clickable synonyms/antonyms, bulk import), Practice (thought→word retrieval with progressive hints, dictation, AI sentence feedback, near-synonym discrimination), and 60s unprompted Talk (live transcript highlighting + AI usage verdicts + spontaneous-use mastery promotion).
+  - Reads/writes `~/Library/Application Support/Words/words.json` directly (preserving all 35 live words + practice history + `WidgetCenter` timeline reloads for the desktop widget).
+  - Accessible via Workspace sidebar (`Words`), `⌃⌥⌘J` palette (`Words`, `Practice Words`, `Words 60s Talk`), and `focus://words[/practice|/talk]`.
 
 ## 3-Tier Generalization Overhaul, Rethought Onboarding & Beta Channels (v2.1.0) — 12/06
 

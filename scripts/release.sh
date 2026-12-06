@@ -31,8 +31,10 @@ if [ -d /Applications/Xcode.app ]; then
     export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 fi
 
-echo "── Building release binary (Focus $VERSION build $BUILD_NUMBER · $BUNDLE_ID) ──"
-swift build -c release
+echo "── Building public release binary (Focus $VERSION build $BUILD_NUMBER · $BUNDLE_ID · no FOCUS_LOCAL) ──"
+# Isolated scratch path prevents local -DFOCUS_LOCAL objects from bleeding into or invalidating public releases.
+PUBLIC_SCRATCH="$PWD/.build/public-release"
+swift build -c release --scratch-path "$PUBLIC_SCRATCH"
 
 OUT_DIR="$PWD/.build/release-dist.noindex"
 APP="$OUT_DIR/Focus.app"
@@ -40,9 +42,9 @@ DMG="$OUT_DIR/Focus-$VERSION.dmg"
 rm -rf "$OUT_DIR"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-cp .build/release/Focus "$APP/Contents/MacOS/Focus"
-if [ -d ".build/release/Focus_Focus.bundle" ]; then
-    cp -R .build/release/Focus_Focus.bundle "$APP/Contents/Resources/"
+cp "$PUBLIC_SCRATCH/release/Focus" "$APP/Contents/MacOS/Focus"
+if [ -d "$PUBLIC_SCRATCH/release/Focus_Focus.bundle" ]; then
+    cp -R "$PUBLIC_SCRATCH/release/Focus_Focus.bundle" "$APP/Contents/Resources/"
 fi
 
 swift make_icon.swift > /dev/null

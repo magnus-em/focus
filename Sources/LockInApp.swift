@@ -286,7 +286,13 @@ struct FocusApp: App {
             switch base {
             case "dashboard", "dashboard-review", "dashboard-trends", "dashboard-week", "dashboard-calendar", "dashboard-classic",
                  "dashboard-circle", "dashboard-courses", "dashboard-recruiting",
-                 "dashboard-insights", "dashboard-prep", "dashboard-ask", "dashboard-reader", "dashboard-notes", "dashboard-settings":
+                 "dashboard-insights", "dashboard-prep", "dashboard-ask", "dashboard-reader", "dashboard-notes",
+                 "dashboard-words", "dashboard-words-practice", "dashboard-words-talk", "dashboard-settings":
+                #if FOCUS_LOCAL
+                if base == "dashboard-words" { WordsStore.shared.open(mode: .library) }
+                else if base == "dashboard-words-practice" { WordsStore.shared.open(mode: .practice) }
+                else if base == "dashboard-words-talk" { WordsStore.shared.open(mode: .talk) }
+                #endif
                 let dest: String = switch base {
                 case "dashboard-trends", "dashboard-week": "Week"
                 case "dashboard-circle": "Circle"
@@ -297,6 +303,7 @@ struct FocusApp: App {
                 case "dashboard-ask": "Ask Focus"
                 case "dashboard-reader": "Reading List"
                 case "dashboard-notes": "Notes"
+                case "dashboard-words", "dashboard-words-practice", "dashboard-words-talk": "Words"
                 case "dashboard-settings": "Settings"
                 default: "Today"
                 }

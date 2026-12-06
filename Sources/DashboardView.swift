@@ -16,10 +16,19 @@ enum DashboardDestination: String, CaseIterable, Identifiable {
     case insights = "Insights"
     case reader = "Reading List"
     case notes = "Notes"
+    #if FOCUS_LOCAL
+    case words = "Words"
+    #endif
     case settings = "Settings"
 
     static let coreItems: [DashboardDestination] = [.day, .week, .circle, .courses, .prep, .recruiting, .insights]
-    static let workspaceItems: [DashboardDestination] = [.reader, .notes]
+    static var workspaceItems: [DashboardDestination] {
+        #if FOCUS_LOCAL
+        LocalFeatures.isEnabled ? [.reader, .notes, .words] : [.reader, .notes]
+        #else
+        [.reader, .notes]
+        #endif
+    }
 
     var requiredModule: FocusModule? {
         switch self {
@@ -28,6 +37,9 @@ enum DashboardDestination: String, CaseIterable, Identifiable {
         case .recruiting: .recruiting
         case .reader: .reader
         case .notes: .notes
+        #if FOCUS_LOCAL
+        case .words: nil
+        #endif
         case .day, .week, .circle, .insights, .settings: nil
         }
     }
@@ -44,6 +56,9 @@ enum DashboardDestination: String, CaseIterable, Identifiable {
         case "Insights", "Goals": self = .insights
         case "Reader", "Reading List": self = .reader
         case "Notes", "Scratchpad": self = .notes
+        #if FOCUS_LOCAL
+        case "Words", "Vocab", "Vocabulary": self = .words
+        #endif
         case "Settings": self = .settings
         default: return nil
         }
@@ -62,6 +77,9 @@ enum DashboardDestination: String, CaseIterable, Identifiable {
         case .insights: "chart.line.uptrend.xyaxis"
         case .reader: "book"
         case .notes: "square.and.pencil"
+        #if FOCUS_LOCAL
+        case .words: "character.book.closed"
+        #endif
         case .settings: "gearshape"
         }
     }
@@ -77,6 +95,9 @@ enum DashboardDestination: String, CaseIterable, Identifiable {
         case .insights: "Goals, distraction-free focus stretches, AI usage, and accuracy"
         case .reader: "Saved articles, arXiv papers, PDFs, and highlights"
         case .notes: "Quick distraction dump and scratchpad"
+        #if FOCUS_LOCAL
+        case .words: "Local-only active vocabulary trainer (library, retrieval drills, 60s talk)"
+        #endif
         case .settings: "Workspace modules, timer, screen tracking, and sync"
         }
     }
@@ -315,6 +336,9 @@ struct DashboardView: View {
     @ObservedObject private var profileStore = WorkspaceProfileStore.shared
     @ObservedObject private var socialStore = SocialStore.shared
     @ObservedObject private var updater = AppUpdater.shared
+    #if FOCUS_LOCAL
+    @ObservedObject private var wordsStore = WordsStore.shared
+    #endif
     let openZetamac: () -> Void
     let openReview: () -> Void
     let openOnboarding: (() -> Void)?
@@ -798,6 +822,13 @@ struct DashboardView: View {
         case .notes:
             let count = scratchStore.items.filter { !$0.isChecked }.count
             return count > 0 ? ("\(count)", Color.secondaryText) : nil
+        #if FOCUS_LOCAL
+        case .words:
+            let due = wordsStore.dueWords.count
+            if due > 0 { return ("\(due) due", Color.secondaryText) }
+            let total = wordsStore.words.count
+            return total > 0 ? ("\(total)", Color.secondaryText) : nil
+        #endif
         default:
             return nil
         }
@@ -905,6 +936,10 @@ struct DashboardView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .padding(.top, 8)
                 }
+            #if FOCUS_LOCAL
+            case .words:
+                WordsHubView()
+            #endif
             case .settings:
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 2) {

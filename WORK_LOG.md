@@ -1,5 +1,11 @@
 # Focus implementation work log
 
+## Compile-Time Local Features (`#if FOCUS_LOCAL`) & Words Integration — 2026-12-06
+
+- Established the compile-time local-feature pattern (`Sources/Local/LocalFeatures.swift`, `-Xswiftc -DFOCUS_LOCAL` in `build.sh`, isolated `--scratch-path .build/public-release` without `-DFOCUS_LOCAL` in `scripts/release.sh`, runtime `FOCUS_SANDBOX != "1"` guard for `scripts/test-fresh-user.sh`).
+- Combined `~/Code/words` into `Sources/Local/Words/` (`VocabModels.swift`, `VocabCoach.swift`, `VocabSpeechInput.swift`, `WordsStore.swift`, `WordsHubView.swift`, `WordsPracticeAndTalkViews.swift`) sharing `~/Library/Application Support/Words/words.json` directly (preserving all 35 live words and desktop widget reloads) with Focus-native light/dark UI, on-device Apple Intelligence (`#if canImport(FoundationModels)` + `@available(macOS 26.0, *)` with dictionary fallbacks), Library, Practice (retrieval + near-synonym discrimination), and 60s Spontaneous Talk.
+- Wired `#if FOCUS_LOCAL` entry points in `DashboardView.swift`, `QuickSwitch.swift` (`focus://words`, `⌃⌥⌘J` palette), and `LockInApp.swift` (`dashboard-words` gallery shots). Verified both local (`-DFOCUS_LOCAL`) and public (`scripts/release.sh`, zero `Words` symbols/strings) builds, 476/476 `FocusCore` tests, hidden light/dark visual QA, and quiet local deploy.
+
 ## 3-Tier Generalization Overhaul, Rethought Onboarding & Beta Channels (v2.1.0) — 2026-12-06
 
 - Fixed the fresh-install onboarding-skip race in `AppSettings.swift`, cleared static Yale `CoachCourse.roster` on non-legacy startups in `WorkspaceProfileStore.swift`, gated `PrepStore` nudges/BrowserBridge/AgentHarnessBridge, and added `SocialStore.pendingInviteCode` + `updateDisplayNameAndSync` so `focus://pod/join` never registers under the macOS username before onboarding finishes.

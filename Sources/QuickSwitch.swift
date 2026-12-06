@@ -227,6 +227,18 @@ final class QuickSwitch {
             Task { @MainActor in openSection?(.settings) }
         case "notes":
             Task { @MainActor in openSection?(.notes) }
+        #if FOCUS_LOCAL
+        case "words", "vocab":
+            if LocalFeatures.isEnabled {
+                let sub = pathArg?.lowercased()
+                Task { @MainActor in
+                    if sub == "practice" { WordsStore.shared.open(mode: .practice) }
+                    else if sub == "talk" { WordsStore.shared.open(mode: .talk) }
+                    else { WordsStore.shared.open(mode: .library) }
+                    openSection?(.words)
+                }
+            }
+        #endif
         case "coach-day":
             // focus://coach-day?date=2026-10-15 writes (or rewrites) that day's record now.
             let f = DateFormatter()
@@ -446,6 +458,28 @@ private struct SwitcherView: View {
                 Task { @MainActor in quick.openSection?(.notes) }
             })
         }
+        #if FOCUS_LOCAL
+        if LocalFeatures.isEnabled {
+            out.append(Item(title: "Words", detail: "local vocabulary library", color: nil, icon: "character.book.closed") {
+                Task { @MainActor in
+                    WordsStore.shared.open(mode: .library)
+                    quick.openSection?(.words)
+                }
+            })
+            out.append(Item(title: "Practice Words", detail: "retrieval & near-synonym drills", color: nil, icon: "brain.head.profile") {
+                Task { @MainActor in
+                    WordsStore.shared.open(mode: .practice)
+                    quick.openSection?(.words)
+                }
+            })
+            out.append(Item(title: "Words 60s Talk", detail: "spontaneous speech drill", color: nil, icon: "waveform") {
+                Task { @MainActor in
+                    WordsStore.shared.open(mode: .talk)
+                    quick.openSection?(.words)
+                }
+            })
+        }
+        #endif
         out.append(Item(title: "Settings", color: nil, icon: "gearshape") {
             Task { @MainActor in quick.openSection?(.settings) }
         })
