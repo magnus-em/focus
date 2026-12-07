@@ -70,16 +70,16 @@ else
 fi
 
 echo "── Quitting ──────────────────────────────────"
-if pgrep -x Focus > /dev/null 2>&1; then
+if pgrep -u "$USER" -x Focus > /dev/null 2>&1; then
     # SIGTERM lets the app run willTerminateNotification (saves checkpoint + unblocks sites)
-    pkill -TERM -x Focus
+    pkill -u "$USER" -TERM -x Focus
     for i in $(seq 1 20); do
         sleep 0.2
-        pgrep -x Focus > /dev/null 2>&1 || break
+        pgrep -u "$USER" -x Focus > /dev/null 2>&1 || break
     done
-    if pgrep -x Focus > /dev/null 2>&1; then
+    if pgrep -u "$USER" -x Focus > /dev/null 2>&1; then
         echo "Still running — force killing"
-        pkill -9 -x Focus
+        pkill -u "$USER" -9 -x Focus
         sleep 0.3
     fi
     echo "Quit."
