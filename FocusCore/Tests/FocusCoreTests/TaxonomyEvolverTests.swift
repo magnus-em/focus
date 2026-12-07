@@ -218,4 +218,17 @@ final class TaxonomyEvolverTests: XCTestCase {
         XCTAssertEqual(updated.focusTagNames.count, 2)
         XCTAssertTrue(structural.isEmpty)
     }
+
+    func testMakeCustomPlanPreservesUserCategoriesAndFiltersReservedLifeNames() {
+        let desc = "Working on quantum chemistry simulations, taking QM classes, and writing a paper."
+        let plan = TaxonomyEvolver.makeCustomPlan(
+            categoryNames: ["Quantum Lab", "QM Psets", "Leisure", "Thesis Writing", "Quantum Lab"],
+            description: desc
+        )
+        XCTAssertEqual(plan.categories.map(\.name), ["Quantum Lab", "QM Psets", "Thesis Writing"])
+        XCTAssertEqual(plan.engine, "custom")
+        XCTAssertTrue(plan.enableCourses)
+        XCTAssertFalse(plan.categories[0].appPriors.isEmpty)
+        XCTAssertFalse(plan.categories[2].appPriors.isEmpty)
+    }
 }

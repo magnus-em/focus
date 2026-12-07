@@ -210,7 +210,7 @@ class TimerManager: ObservableObject {
         let last = sessionStore?.sessions.last(where: { $0.isFocus && focus.contains($0.label ?? "") })?.label
         if let last { return last }
         let quick = settings?.quickStartTag ?? ""
-        return focus.contains(quick) ? quick : (tags.first { focus.contains($0) } ?? "HW")
+        return focus.contains(quick) ? quick : (tags.first { focus.contains($0) } ?? (WorkspaceTaxonomy.active.isLegacyPersonalInstall ? "HW" : "Deep Work"))
     }
 
     func start() {

@@ -72,8 +72,15 @@ final class ScreenWatcher: ObservableObject {
     ]
     /// Time in Focus itself is logged (not read: its own text would feed the
     /// model "SWE 1:58:50"), labeled with what's running, and never counts as
-    /// evidence for a switch.
-    nonisolated static let ownBundle = "com.magnus.focus"
+    /// evidence for a switch. Includes both local dev and public release bundle IDs.
+    nonisolated static let ownBundle: String = Bundle.main.bundleIdentifier ?? "com.magnus.focus"
+    nonisolated static let ownBundles: Set<String> = Set([
+        "com.magnus.focus",
+        "com.seismos.focus",
+        "com.seismos.focus.sandbox",
+        Bundle.main.bundleIdentifier,
+    ].compactMap { $0 })
+    nonisolated static func isOwnBundle(_ bundle: String) -> Bool { ownBundles.contains(bundle) }
 
     /// Apps you've told it to skip (ATV Remote, a music player): never
     /// sampled, and dropped from the log, notes and off-task counts, past ones too.
@@ -146,7 +153,7 @@ final class ScreenWatcher: ObservableObject {
     func recentFocusLabel(in focus: Set<String>, within: TimeInterval = 180, now: Date = Date()) -> String? {
         for s in samples.reversed() {
             if now.timeIntervalSince(s.date) > within { return nil }
-            if s.bundleID == Self.ownBundle && s.source != "in-app" { continue }
+            if Self.isOwnBundle(s.bundleID) && s.source != "in-app" { continue }
             guard let c = s.category, !s.uncertain else { return nil }
             return focus.contains(c) ? c : nil
         }
@@ -480,6 +487,7 @@ final class ScreenWatcher: ObservableObject {
 
     private func sample() async {
         guard let settings, settings.screenWatch else { setStatus("Off"); taskContext.clear(); return }
+        guard settings.hasCompletedOnboarding else { setStatus("Finishing setup"); taskContext.clear(); return }
         guard !busy else { return }
         guard !PresenceMonitor.shared.isAway else { setStatus("Paused while you're away"); taskContext.clear(); return }
         let idle = PresenceMonitor.idleSeconds
@@ -511,7 +519,7 @@ final class ScreenWatcher: ObservableObject {
         let journalToken = ScreenJournalStore.shared.token
         let trackedAtCapture = runningCategory()
 
-        if bundle == Self.ownBundle {
+        if Self.isOwnBundle(bundle) {
             let window = NSApp.keyWindow?.title ?? ""
             lastSampleAt = now
             if let inApp = FocusActivityTracker.shared.active, idle < 90 {
@@ -1141,7 +1149,7 @@ final class ScreenWatcher: ObservableObject {
             guard let top = windows.first(where: { d.contains(center($0.bounds)) }),
                   let app = NSRunningApplication(processIdentifier: top.pid),
                   let bundle = app.bundleIdentifier,
-                  !privateApps.contains(bundle), !ignoredApps.contains(bundle), bundle != ownBundle else { continue }
+                  !privateApps.contains(bundle), !ignoredApps.contains(bundle), !isOwnBundle(bundle) else { continue }
             let name = app.localizedName ?? bundle
             guard !skipOthers.contains("\(name): \(top.name)"),
                   let shot = await shoot(top.id, in: content, fallbackTitle: top.name) else { continue }
@@ -1352,7 +1360,7 @@ final class ScreenWatcher: ObservableObject {
     /// so the next readings don't switch it straight back.
     @discardableResult
     func correct(from: String, to: String, since: Date) -> Set<String> {
-        let matching = samples.filter { $0.date >= since && $0.category == from && $0.bundleID != Self.ownBundle && !Self.privateApps.contains($0.bundleID) }
+        let matching = samples.filter { $0.date >= since && $0.category == from && !Self.isOwnBundle($0.bundleID) && !Self.privateApps.contains($0.bundleID) }
         let keys = Set(matching.filter { !Self.isGeneric(title: $0.title, app: $0.app) }.map(\.memoryKey))
         Self.learn(keys, as: to)
         let now = Date()
@@ -1465,7 +1473,7 @@ final class ScreenWatcher: ObservableObject {
                since: Date, category: String?, course: String?) -> Set<String> {
         let front = Self.memoryKey(bundle: bundle, title: title)
         var all: Set<String> = [front]
-        for s in samples where wholeBlock && s.date >= since && s.bundleID != Self.ownBundle && !Self.privateApps.contains(s.bundleID)
+        for s in samples where wholeBlock && s.date >= since && !Self.isOwnBundle(s.bundleID) && !Self.privateApps.contains(s.bundleID)
             && s.category == readAs.category && s.course == readAs.course {
             all.insert(s.memoryKey)
         }
@@ -1682,7 +1690,7 @@ final class ScreenWatcher: ObservableObject {
         guard end > start else { return }
         var dirty = false
         for i in spans.indices where spans[i].end > start && spans[i].start < end {
-            guard spans[i].bundleID != Self.ownBundle, !Self.privateApps.contains(spans[i].bundleID) else { continue }
+            guard !Self.isOwnBundle(spans[i].bundleID), !Self.privateApps.contains(spans[i].bundleID) else { continue }
             if let category {
                 spans[i].category = category
                 spans[i].uncertain = false
@@ -1888,7 +1896,8 @@ final class ScreenWatcher: ObservableObject {
         let generic = Self.isGeneric(title: title, app: app)
         labelReason = ""
         labelUncertain = false
-        if candidates.contains("Admin"), ScreenClassificationPolicy.isFocusProjectWork(title: title, text: text) {
+        if WorkspaceTaxonomy.enableFocusProjectAdminRule, candidates.contains("Admin"),
+           ScreenClassificationPolicy.isFocusProjectWork(title: title, text: text) {
             labelSource = "your Focus project rule"
             labelReason = "Your rule: work on the Focus project is Admin"
             return ("Admin", fallbackSummary)
@@ -2302,12 +2311,12 @@ final class ScreenCoach {
 
         let recentWindowFloor = now.addingTimeInterval(-60)
         let recentNonFocus = watcher.samples.filter {
-            $0.date >= recentWindowFloor && $0.bundleID != ScreenWatcher.ownBundle
+            $0.date >= recentWindowFloor && !ScreenWatcher.isOwnBundle($0.bundleID)
                 && !ScreenWatcher.privateApps.contains($0.bundleID) && $0.summary != "Private"
         }
         var anchorKeys = Set(recentNonFocus.filter { !ScreenWatcher.isGeneric(title: $0.title, app: $0.app) }.map(\.memoryKey))
         if let reading = FocusStreakStore.shared.reading, !reading.bundle.isEmpty,
-           reading.bundle != ScreenWatcher.ownBundle, reading.category != WindowTimeline.privateCategory,
+           !ScreenWatcher.isOwnBundle(reading.bundle), reading.category != WindowTimeline.privateCategory,
            !ScreenWatcher.isGeneric(title: reading.title, app: reading.app) {
             anchorKeys.insert(ScreenWatcher.memoryKey(bundle: reading.bundle, title: reading.title))
         }
@@ -2350,14 +2359,14 @@ final class ScreenCoach {
     /// skipped up to `maxConsecutiveUncertainSkips` without resetting a real run;
     /// two confident different-category samples in a row or a 90s hole end it.
     private func trailingRun(notBefore floor: Date?, running: String?) -> Run? {
-        let samples = watcher.samples.filter { ($0.bundleID != ScreenWatcher.ownBundle || $0.source == "in-app") && $0.summary != "Private" }
+        let samples = watcher.samples.filter { (!ScreenWatcher.isOwnBundle($0.bundleID) || $0.source == "in-app") && $0.summary != "Private" }
         guard let last = samples.last, last.active, !last.uncertain, let c = last.category else { return nil }
         var start = last.date, hits = 0, total = 0, missStreak = 0, uncertainSkips = 0
         var keyCounts: [String: Int] = [:]
         var allLearned = true
         var allHardRule = true
         var allHighConfidence = true
-        var allProjectAdmin = c == "Admin"
+        var allProjectAdmin = WorkspaceTaxonomy.enableFocusProjectAdminRule && c == "Admin"
         var allChat = true
         var allProblem = true
         var newer = last.date
@@ -2419,7 +2428,7 @@ final class ScreenCoach {
         let floor = timer.isActive ? timer.sessionStartTime : nil
         let recent = watcher.samples.filter { s in
             Date().timeIntervalSince(s.date) < 600 && s.date >= (floor ?? .distantPast)
-                && (s.bundleID != ScreenWatcher.ownBundle || s.source == "in-app") && s.summary != "Private"
+                && (!ScreenWatcher.isOwnBundle(s.bundleID) || s.source == "in-app") && s.summary != "Private"
         }
         guard let last = recent.last else { return "No snapshots since you picked \(running ?? "this")" }
         guard !last.uncertain else { return last.reason ?? "Not enough evidence to suggest a switch" }
@@ -2767,7 +2776,7 @@ final class ScreenCoach {
     private func dominantPostClassEvidence(from classEnd: Date, to now: Date) -> ClassAutopilotPolicy.ScreenEvidence? {
         let samples = watcher.samples.filter {
             $0.date >= classEnd && $0.date <= now && $0.active && !$0.uncertain && $0.category != nil
-                && ($0.bundleID != ScreenWatcher.ownBundle || $0.source == "in-app")
+                && (!ScreenWatcher.isOwnBundle($0.bundleID) || $0.source == "in-app")
                 && $0.summary != "Private"
         }
         guard !samples.isEmpty else { return nil }
@@ -2788,7 +2797,7 @@ final class ScreenCoach {
             if !ScreenWatcher.isGeneric(title: s.title, app: s.app) && s.source != "in-app" {
                 keysByCategory[cat, default: []].insert(s.memoryKey)
             }
-            allRuleByCategory[cat] = (allRuleByCategory[cat] ?? (cat == "Admin")) && (s.source == "rule")
+            allRuleByCategory[cat] = (allRuleByCategory[cat] ?? (WorkspaceTaxonomy.enableFocusProjectAdminRule && cat == "Admin")) && (s.source == "rule")
             total += dur
         }
         guard total >= 60,
@@ -2807,10 +2816,10 @@ final class ScreenCoach {
 
     private func nonLectureContradiction(notBefore floor: Date) -> ClassAutopilotPolicy.ScreenEvidence? {
         let samples = watcher.samples.filter {
-            ($0.bundleID != ScreenWatcher.ownBundle || $0.source == "in-app") && $0.summary != "Private"
+            (!ScreenWatcher.isOwnBundle($0.bundleID) || $0.source == "in-app") && $0.summary != "Private"
         }
         guard let last = samples.last, last.active, !last.uncertain, let c = last.category else { return nil }
-        let isProjectAdmin = c == "Admin" && last.source == "rule"
+        let isProjectAdmin = WorkspaceTaxonomy.enableFocusProjectAdminRule && c == "Admin" && last.source == "rule"
         guard isProjectAdmin || ClassAutopilotPolicy.nonLectureCategories.contains(c) else { return nil }
         var start = last.date, hits = 0, total = 0, missStreak = 0
         var keyCounts: [String: Int] = [:]

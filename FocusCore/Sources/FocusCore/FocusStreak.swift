@@ -46,7 +46,7 @@ public enum FocusStreak {
     }
 
     public static func name(app: String, title: String?, url: String?, category: String, labelSource: String?) -> String {
-        if labelSource == "rule" { return "Working on Focus" }
+        if labelSource == "rule", WorkspaceTaxonomy.enableFocusProjectAdminRule { return "Working on Focus" }
         let t = ((title ?? "") + " " + (url ?? "")).lowercased()
         for (mark, name) in [("youtube", "YouTube"), ("#shorts", "YouTube"), (" / x", "X"), ("x.com", "X"), ("twitter", "X"),
                              ("instagram", "Instagram"), ("reddit", "Reddit"), ("r/", "Reddit"), ("bluesky", "Bluesky"), ("bsky.app", "Bluesky"),

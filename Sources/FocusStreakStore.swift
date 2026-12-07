@@ -59,7 +59,7 @@ final class FocusStreakStore: ObservableObject {
         var kind: FocusStreak.Kind?
         var seen: Reading?
         if let front, let block = ScreenCoach.shared?.focusBlock, !PresenceMonitor.shared.isAway {
-            if front.bundle == ScreenWatcher.ownBundle {
+            if ScreenWatcher.isOwnBundle(front.bundle) {
                 if let inApp = FocusActivityTracker.shared.active {
                     let life = Set(ScreenCoach.shared?.appSettings.lifeTags ?? []).union(["Leisure", "Admin", "Social", "Meals"])
                     let isStudy = !life.subtracting([block]).contains(inApp.category)

@@ -25,7 +25,7 @@ struct TrustScorecardView: View {
         let checks = watcher.checks.filter { $0.end > from && $0.start < end && $0.disposition == nil }
             .map { TrustScorecard.Check(right: $0.right, mode: $0.testMode.map { $0 ? .test : .normal } ?? .unknown) }
         let observations = watcher.spans(from: from, to: end)
-            .filter { $0.active != false && $0.source != "focus" && $0.bundleID != ScreenWatcher.ownBundle
+            .filter { $0.active != false && $0.source != "focus" && !ScreenWatcher.isOwnBundle($0.bundleID)
                 && !ScreenWatcher.privateApps.contains($0.bundleID) }
             .map { TrustScorecard.Observation(start: $0.start, end: $0.end, category: $0.category,
                                               mode: $0.testMode.map { $0 ? .test : .normal } ?? .unknown) }

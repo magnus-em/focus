@@ -54,6 +54,6 @@ final class ScreenJournalStore: ObservableObject {
         Task { do { try await worker.delete(bundle: bundle); lastError = nil } catch { lastError = error.localizedDescription } }
     }
     private func allowed(_ bundle: String) -> Bool {
-        !ScreenWatcher.privateApps.contains(bundle) && ScreenWatcher.userIgnored[bundle] == nil && bundle != ScreenWatcher.ownBundle
+        !ScreenWatcher.privateApps.contains(bundle) && ScreenWatcher.userIgnored[bundle] == nil && !ScreenWatcher.isOwnBundle(bundle)
     }
 }

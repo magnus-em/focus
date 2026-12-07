@@ -2,7 +2,7 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-12-07 (Opinionated Natural-Language Onboarding, Continuous Living Adaptive Taxonomy Engine + `taxonomy-evolution.jsonl` Audit Log, and Simplified Option-Free Circle Sharing).
+Last touched: 2026-12-07 (Comprehensive Fresh-User Overhaul + Live-Log P0 Audit: instant non-blocking onboarding + editable custom categories + menu bar teaching, 1-click activity switcher pills in menu bar & sidebar, native in-app Ask Focus Grok chat + on-demand Daily Synthesis + End-of-Day Review Category Check-In synced via `WorkspaceProfileStore`, fixed P0 `ScreenWatcher.isOwnBundle` / onboarding-pause bug where `com.seismos.focus` screenshotted itself and started a timer during setup, generalized `InsightsReport` / `SessionContinuity` / `LiveBriefing` / `AwayPanel` prompts, guarded Day-1 empty `InsightsStore` Grok spend until >=30m tracked, fixed all `"School"`/`"Career"`/`"Learning"`/`"Working on Focus"` leaks, and polished every empty state across Today/Week/Insights/Circle/Settings).
 
 ## Next Up — Half-Day Fresh-User Self-Test & Brother Launch Roadmap (Tracked 12/07)
 

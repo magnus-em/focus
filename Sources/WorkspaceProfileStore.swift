@@ -131,6 +131,98 @@ final class WorkspaceProfileStore: ObservableObject {
         GoalsStore.shared.syncStarterGoalIfUnedited(for: next)
     }
 
+    /// Adds a user-created category to both `WorkspaceProfile` (`WorkspaceTaxonomy.active`) and `AppSettings`.
+    /// When `isLife` is false, inserts before life categories so focus pills stay grouped together.
+    @discardableResult
+    func addCategory(_ rawName: String, isLife: Bool = false, settings: AppSettings) -> Bool {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return false }
+        let existsInSettings = settings.tags.contains { $0.caseInsensitiveCompare(name) == .orderedSame }
+        let existsInProfile = profile.categories.contains { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        guard !existsInSettings else { return false }
+
+        if profile.isLegacyPersonalInstall {
+            settings.tags.append(name)
+            if isLife && !settings.lifeTags.contains(name) { settings.lifeTags.append(name) }
+            return true
+        }
+
+        var next = profile
+        if !existsInProfile {
+            let focusCount = next.categories.filter { $0.role.isFocus }.count
+            let def = CategoryDefinition(
+                name: name,
+                role: isLife ? .life : .deepWork(bucket: focusCount % 3),
+                icon: nil,
+                classifierHint: isLife ? "personal time: \(name)" : "focused work on \(name)",
+                appPriors: []
+            )
+            if isLife {
+                next.categories.append(def)
+            } else {
+                let insertIdx = next.categories.firstIndex(where: { !$0.role.isFocus }) ?? next.categories.endIndex
+                next.categories.insert(def, at: insertIdx)
+            }
+            next.updatedAt = Date()
+        }
+        applyEvolvedProfile(next, settings: settings)
+        return true
+    }
+
+    func removeCategory(_ name: String, settings: AppSettings) {
+        if profile.isLegacyPersonalInstall {
+            settings.tags.removeAll { $0 == name }
+            settings.lifeTags.removeAll { $0 == name }
+            return
+        }
+        var next = profile
+        next.categories.removeAll { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        next.updatedAt = Date()
+        applyEvolvedProfile(next, settings: settings)
+    }
+
+    func setCategoryIsLife(_ name: String, isLife: Bool, settings: AppSettings) {
+        if profile.isLegacyPersonalInstall {
+            if isLife {
+                if !settings.lifeTags.contains(name) { settings.lifeTags.append(name) }
+            } else {
+                settings.lifeTags.removeAll { $0 == name }
+            }
+            return
+        }
+        var next = profile
+        if let idx = next.categories.firstIndex(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+            let focusCount = next.categories.filter { $0.role.isFocus }.count
+            next.categories[idx].role = isLife ? .life : .deepWork(bucket: focusCount % 3)
+            next.updatedAt = Date()
+            applyEvolvedProfile(next, settings: settings)
+        } else {
+            if isLife {
+                if !settings.lifeTags.contains(name) { settings.lifeTags.append(name) }
+            } else {
+                settings.lifeTags.removeAll { $0 == name }
+            }
+        }
+    }
+
+    func swapCategories(at i: Int, with j: Int, settings: AppSettings) {
+        guard settings.tags.indices.contains(i), settings.tags.indices.contains(j), i != j else { return }
+        if profile.isLegacyPersonalInstall {
+            settings.tags.swapAt(i, j)
+            return
+        }
+        var ordered = settings.tags
+        ordered.swapAt(i, j)
+        var next = profile
+        let byName = Dictionary(uniqueKeysWithValues: next.categories.map { ($0.name, $0) })
+        var reordered = ordered.compactMap { byName[$0] }
+        let kept = Set(reordered.map(\.name))
+        reordered.append(contentsOf: next.categories.filter { !kept.contains($0.name) })
+        next.categories = reordered
+        next.updatedAt = Date()
+        applyEvolvedProfile(next, settings: settings)
+    }
+
     func finishOnboardingFromPlan(
         _ plan: TaxonomyEvolver.InitialPlan,
         userDescription: String,
@@ -147,6 +239,37 @@ final class WorkspaceProfileStore: ObservableObject {
         settings.hasCompletedOnboarding = true
         GoalsStore.shared.syncStarterGoalIfUnedited(for: next)
         TaxonomyEvolutionStore.shared.logOnboardingSynthesis(description: userDescription, plan: plan)
+    }
+
+    /// Silently merges background AI-enriched hints and appPriors onto existing focus categories
+    /// without altering the user's chosen category names.
+    func applyEnrichedHints(from plan: TaxonomyEvolver.InitialPlan) {
+        var next = profile
+        var changed = false
+        if !plan.personaSummary.isEmpty && next.personaSummary != plan.personaSummary {
+            next.personaSummary = plan.personaSummary
+            changed = true
+        }
+        for i in next.categories.indices where next.categories[i].role.isFocus {
+            guard let enriched = plan.categories.first(where: { $0.name.caseInsensitiveCompare(next.categories[i].name) == .orderedSame }) else {
+                continue
+            }
+            if !enriched.hint.isEmpty && enriched.hint != next.categories[i].classifierHint {
+                next.categories[i].classifierHint = enriched.hint
+                changed = true
+            }
+            let existing = Set(next.categories[i].appPriors.map { $0.lowercased() })
+            let extra = enriched.appPriors.filter { !existing.contains($0.lowercased()) }
+            if !extra.isEmpty {
+                next.categories[i].appPriors.append(contentsOf: extra)
+                changed = true
+            }
+        }
+        if changed {
+            next.updatedAt = Date()
+            commit(next)
+            TaxonomyEvolutionStore.shared.logOnboardingSynthesis(description: next.userLifeDescription, plan: plan)
+        }
     }
 
     func applyPreset(_ preset: WorkflowPreset, syncCategoriesTo settings: AppSettings? = nil, updateGoal: Bool = false) {

@@ -257,6 +257,123 @@ public enum TaxonomyEvolver {
         )
     }
 
+    /// Builds an instant `InitialPlan` preserving exact user-specified custom category names
+    /// while inferring smart starter hints and Tier-0 app priors from the description.
+    public static func makeCustomPlan(
+        categoryNames: [String],
+        description: String
+    ) -> InitialPlan {
+        let baseline = synthesizeHeuristic(description: description)
+        var out: [StarterCategory] = []
+        for raw in categoryNames {
+            let clean = sanitizeCategoryName(raw)
+            guard !clean.isEmpty,
+                  !reservedLifeNames.contains(clean.lowercased()),
+                  !out.contains(where: { $0.name.caseInsensitiveCompare(clean) == .orderedSame }) else {
+                continue
+            }
+            if let matched = baseline.categories.first(where: { $0.name.caseInsensitiveCompare(clean) == .orderedSame }) {
+                var copy = matched
+                copy.bucket = out.count % 3
+                out.append(copy)
+            } else {
+                let priors = inferPriorsForCategory(name: clean, hint: description, fallbackFrom: baseline.categories)
+                out.append(StarterCategory(
+                    name: clean,
+                    hint: "focused work on \(clean)",
+                    appPriors: priors,
+                    bucket: out.count % 3
+                ))
+            }
+            if out.count >= maxFocusCategories { break }
+        }
+        guard out.count >= minFocusCategories else { return baseline }
+        let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        return InitialPlan(
+            personaSummary: baseline.personaSummary,
+            categories: out,
+            bucketNames: normalizedBucketNames(from: out),
+            dailyGoalHours: baseline.dailyGoalHours,
+            enableCourses: baseline.enableCourses,
+            watchOutFor: baseline.watchOutFor,
+            rationale: trimmed.isEmpty
+                ? "Started with your custom categories; Focus will refine hints and tools as it observes your work."
+                : "Started with your chosen categories and description; Focus will refine hints and tools as it watches your real workflow.",
+            engine: "custom"
+        )
+    }
+
+    /// Fast, non-blocking Grok hint/prior enrichment for exact user-chosen categories
+    /// (never renames or drops the user's categories).
+    public static func enrichCustomCategories(
+        plan: InitialPlan,
+        description: String,
+        grokClient: XAIClient
+    ) async -> InitialPlan? {
+        let names = plan.categories.map(\.name)
+        guard names.count >= minFocusCategories else { return nil }
+        let system = """
+        Given a user's plain-English work description and their chosen Focus category names, write a crisp 10-20 word classifierHint and 3-7 lowercased app/domain/extension appPriors for EACH exact category name.
+        Rules:
+        - Keep the EXACT category names given (do not add, drop, or rename them).
+        - Never include generic browsers ("google chrome", "safari") or social/distraction sites as appPriors.
+        - Return valid JSON only.
+        """
+        let schema: [String: Any] = [
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["personaSummary", "categories"],
+            "properties": [
+                "personaSummary": ["type": "string"],
+                "categories": [
+                    "type": "array",
+                    "items": [
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["name", "hint", "appPriors"],
+                        "properties": [
+                            "name": ["type": "string"],
+                            "hint": ["type": "string"],
+                            "appPriors": ["type": "array", "items": ["type": "string"]],
+                        ],
+                    ],
+                ],
+            ],
+        ]
+        struct RawCat: Decodable { var name: String; var hint: String; var appPriors: [String] }
+        struct RawEnrich: Decodable { var personaSummary: String; var categories: [RawCat] }
+        let userText = "Categories: \(names.joined(separator: ", "))\nDescription: \(String(description.prefix(900)))"
+        guard let reply = try? await grokClient.complete(
+            model: XAIClient.Model.fast,
+            system: system,
+            text: userText,
+            schema: schema,
+            reasoningEffort: "low",
+            maxOutputTokens: 500,
+            timeout: 12
+        ), let decoded = try? JSONDecoder().decode(RawEnrich.self, from: reply.json) else {
+            return nil
+        }
+        var updated = plan
+        let cleanPersona = decoded.personaSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanPersona.isEmpty { updated.personaSummary = String(cleanPersona.prefix(260)) }
+        for i in updated.categories.indices {
+            if let match = decoded.categories.first(where: { $0.name.caseInsensitiveCompare(updated.categories[i].name) == .orderedSame }) {
+                let h = match.hint.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !h.isEmpty { updated.categories[i].hint = String(h.prefix(200)) }
+                let priors = sanitizePriors(match.appPriors)
+                if !priors.isEmpty {
+                    let existing = Set(updated.categories[i].appPriors.map { $0.lowercased() })
+                    for p in priors where !existing.contains(p) {
+                        updated.categories[i].appPriors.append(p)
+                    }
+                }
+            }
+        }
+        updated.engine = "grok-enriched"
+        return updated
+    }
+
     /// Synthesizes initial categories using Grok (if configured) or on-device Apple Intelligence
     /// (macOS 26+), always falling back cleanly to `synthesizeHeuristic`.
     public static func synthesizeInitial(
@@ -330,7 +447,10 @@ public enum TaxonomyEvolver {
             model: XAIClient.Model.fast,
             system: system,
             text: "User's description:\n\(String(description.prefix(1200)))",
-            schema: schema
+            schema: schema,
+            reasoningEffort: "low",
+            maxOutputTokens: 500,
+            timeout: 10
         ), let decoded = try? JSONDecoder().decode(RawPlan.self, from: reply.json) else {
             return nil
         }
@@ -832,7 +952,10 @@ public enum TaxonomyEvolver {
                 model: XAIClient.Model.fast,
                 system: system,
                 text: "Observed digest (untrusted observation data):\n\(String(payload.prefix(9000)))",
-                schema: schema
+                schema: schema,
+                reasoningEffort: "low",
+                maxOutputTokens: 900,
+                timeout: 25
               ),
               let decoded = try? JSONDecoder().decode(Proposal.self, from: reply.json) else {
             return nil

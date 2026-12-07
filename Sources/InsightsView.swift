@@ -94,16 +94,18 @@ struct InsightsContent: View {
                 hero(s)
                 goalsSection(s)
                 attentionSection(s).id("insights-attention")
-                if profileStore.isEnabled(.aiUsage), let u = store.aiUse { aiSection(u).id("insights-ai") }
+                if (profileStore.isEnabled(.aiUsage) || (store.aiUse?.aiSeconds ?? 0) >= 300), let u = store.aiUse {
+                    aiSection(u).id("insights-ai")
+                }
                 if InsightsWriter.available != nil || store.latest != nil || profileStore.isLegacyPersonalInstall {
                     reportSection.id("insights-report")
                 }
                 timerSection(s)
-                if profileStore.isLegacyPersonalInstall {
+                if profileStore.isLegacyPersonalInstall || store.accuracy.contains(where: { $0.readSeconds >= 60 || $0.autoSwitches > 0 || $0.corrections > 0 }) {
                     accuracySection.id("insights-accuracy")
                 }
                 daysSection(s).id("insights-days")
-                if profileStore.isLegacyPersonalInstall || profileStore.isEnabled(.courses) {
+                if profileStore.isLegacyPersonalInstall || profileStore.isEnabled(.courses) || !s.activityMinutes.isEmpty || !s.repeatedConcepts.isEmpty {
                     studySection(s)
                 }
             } else {
@@ -212,13 +214,13 @@ struct InsightsContent: View {
                 if !store.writeStatus.isEmpty { Text(store.writeStatus).font(.system(size: 12)).foregroundStyle(Color.secondaryText) }
                 Button(store.writing ? "Writing…" : "Rewrite now") { Task { await store.write(reason: "asked") } }
                     .disabled(store.writing || InsightsWriter.available == nil)
-                    .help(InsightsWriter.available.map { "Writes with \($0)" } ?? "Add an Anthropic key or turn on Cloud AI first")
+                    .help(InsightsWriter.available.map { "Writes with \($0)" } ?? "Turn on Cloud AI in Settings → Tracking first")
             }
             if let r = store.latest { ReportView(report: r.content).frame(maxWidth: 820, alignment: .leading) }
             else {
                 Text(InsightsWriter.available == nil
-                     ? "No model to write with yet. Add an Anthropic key in Settings → Recall, or turn on Cloud AI, or ask Claude Code to write it."
-                     : "Nothing written yet.")
+                     ? "Turn on Cloud AI in Settings → Tracking to generate a written weekly synthesis."
+                     : "Click Rewrite now once you have a few focus blocks logged, or wait for your automatic weekly synthesis.")
                     .font(.system(size: 13)).foregroundStyle(Color.secondaryText)
             }
         }
@@ -235,19 +237,26 @@ struct InsightsContent: View {
         let total = max(1, s.trackedFocusMinutes)
         return VStack(alignment: .leading, spacing: 10) {
             SectionTitle("Your timer against the screen",
-                         subtitle: "\(hm(s.trackedFocusMinutes)) on the focus timer. Nothing on screen can be paper, the iPad, a lecture or a timer left running")
-            GeometryReader { geo in
-                HStack(spacing: 2) {
-                    ForEach(parts, id: \.0) { p in
-                        RoundedRectangle(cornerRadius: 4).fill(p.2).frame(width: max(0, geo.size.width * p.1 / total - 2))
+                         subtitle: s.trackedFocusMinutes > 0
+                            ? "\(hm(s.trackedFocusMinutes)) on the focus timer. Nothing on screen can be paper, the iPad, a lecture or a timer left running"
+                            : "Compares your tracked focus blocks against what Focus actually saw on screen")
+            if s.trackedFocusMinutes < 1 {
+                Text("No focus blocks tracked in this range yet.")
+                    .font(.system(size: 13)).foregroundStyle(Color.secondaryText)
+            } else {
+                GeometryReader { geo in
+                    HStack(spacing: 2) {
+                        ForEach(parts, id: \.0) { p in
+                            RoundedRectangle(cornerRadius: 4).fill(p.2).frame(width: max(0, geo.size.width * p.1 / total - 2))
+                        }
                     }
-                }
-            }.frame(height: 14)
-            HStack(spacing: 16) {
-                ForEach(parts, id: \.0) { p in
-                    HStack(spacing: 6) {
-                        Circle().fill(p.2).frame(width: 8, height: 8)
-                        Text("\(p.0) \(hm(p.1))").font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                }.frame(height: 14)
+                HStack(spacing: 16) {
+                    ForEach(parts, id: \.0) { p in
+                        HStack(spacing: 6) {
+                            Circle().fill(p.2).frame(width: 8, height: 8)
+                            Text("\(p.0) \(hm(p.1))").font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                        }
                     }
                 }
             }
@@ -303,7 +312,8 @@ struct InsightsContent: View {
                     }
                 }
             }
-            Text("Matched: focus time where Focus's reading of the screen was the same category as your timer. Time on a window before you corrected it counts as not matching, and so does a trip to Messages or a feed. ✓ marks a day that met the goal. To correct a reading, click the button under the timer in the menu bar that names what Focus read (\u{201C}Not SWE?\u{201D}), or press ⌃⌥⌘ and the ' key.")
+            let sampleCat = profileStore.profile.focusTagNames.first ?? "Work"
+            Text("Matched: focus time where Focus's reading of the screen was the same category as your timer. Time on a window before you corrected it counts as not matching, and so does a trip to Messages or a feed. ✓ marks a day that met the goal. To correct a reading, click Wrong? in the menu bar popover (\u{201C}Not \(sampleCat)?\u{201D}), or press ⌃⌥⌘ and the ' key.")
                 .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
                 .frame(maxWidth: 640, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -343,52 +353,59 @@ struct InsightsContent: View {
         let studyDays = s.days.filter { $0.longestStretch != nil || $0.trackedFocus > 0 }
         return VStack(alignment: .leading, spacing: 14) {
             SectionTitle("How long you stay focused",
-                         subtitle: "Stretches of study with nothing else in front. AI chats about the work count as study; Messages, feeds, email and side projects end a stretch after 5 seconds")
-            HStack(alignment: .top, spacing: 28) {
-                stat(hm(a.longestStretchMinutes), "longest stretch")
-                stat(hm(a.halfTimeMinutes) + "+", "half your study came in stretches this long")
-                stat("\(a.stretches25)", a.stretches25 == 1 ? "stretch of 25+ min" : "stretches of 25+ min")
-                stat(String(format: "%.1f", a.perFocusHour), "distractions an hour")
-            }
-            HStack(alignment: .top, spacing: 32) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Longest stretch each day").font(.system(size: 13, weight: .semibold))
-                    Chart {
-                        ForEach(studyDays) { d in
-                            BarMark(x: .value("Day", d.date, unit: .day), y: .value("Minutes", d.longestStretch ?? 0))
-                                .foregroundStyle(Color.accentColor.opacity(0.8))
-                                .annotation(position: .top) {
-                                    if let m = d.longestStretch {
-                                        Text("\(Int(m.rounded()))").font(.system(size: 10)).foregroundStyle(Color.secondaryText)
+                         subtitle: "Unbroken focus stretches with no distractions in front. Work-related AI chats count as focus; Messages, feeds, email, and scrolling end a stretch after 5 seconds")
+            if a.focusHoursSeen < 0.05 && studyDays.isEmpty {
+                Text("Start working normally and Focus will measure your longest unbroken stretches and show which sites or apps pull you off task.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                HStack(alignment: .top, spacing: 28) {
+                    stat(hm(a.longestStretchMinutes), "longest stretch")
+                    stat(hm(a.halfTimeMinutes) + "+", "half your focus came in stretches this long")
+                    stat("\(a.stretches25)", a.stretches25 == 1 ? "stretch of 25+ min" : "stretches of 25+ min")
+                    stat(String(format: "%.1f", a.perFocusHour), "distractions an hour")
+                }
+                HStack(alignment: .top, spacing: 32) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Longest stretch each day").font(.system(size: 13, weight: .semibold))
+                        Chart {
+                            ForEach(studyDays) { d in
+                                BarMark(x: .value("Day", d.date, unit: .day), y: .value("Minutes", d.longestStretch ?? 0))
+                                    .foregroundStyle(Color.accentColor.opacity(0.8))
+                                    .annotation(position: .top) {
+                                        if let m = d.longestStretch {
+                                            Text("\(Int(m.rounded()))").font(.system(size: 10)).foregroundStyle(Color.secondaryText)
+                                        }
                                     }
+                            }
+                            RuleMark(y: .value("25 min", 25))
+                                .foregroundStyle(Color.green.opacity(0.6)).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                                .annotation(position: .top, alignment: .leading) {
+                                    Text("25 min").font(.system(size: 10)).foregroundStyle(.green)
                                 }
                         }
-                        RuleMark(y: .value("25 min", 25))
-                            .foregroundStyle(Color.green.opacity(0.6)).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                            .annotation(position: .top, alignment: .leading) {
-                                Text("25 min").font(.system(size: 10)).foregroundStyle(.green)
+                        .chartXAxis { AxisMarks(values: .stride(by: .day)) { _ in AxisValueLabel(format: .dateTime.weekday(.narrow)) } }
+                        .frame(height: 150)
+                    }
+                    .frame(maxWidth: .infinity)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("What ended your stretches").font(.system(size: 13, weight: .semibold))
+                        ForEach(a.distractors.prefix(7)) { d in
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(d.name).font(.system(size: 13)).lineLimit(1)
+                                Spacer(minLength: 8)
+                                Text("\(d.count)× · \(hm(d.minutes)) away").font(.system(size: 12)).foregroundStyle(Color.secondaryText).monospacedDigit()
                             }
-                    }
-                    .chartXAxis { AxisMarks(values: .stride(by: .day)) { _ in AxisValueLabel(format: .dateTime.weekday(.narrow)) } }
-                    .frame(height: 150)
-                }
-                .frame(maxWidth: .infinity)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("What ended your stretches").font(.system(size: 13, weight: .semibold))
-                    ForEach(a.distractors.prefix(7)) { d in
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(d.name).font(.system(size: 13)).lineLimit(1)
-                            Spacer(minLength: 8)
-                            Text("\(d.count)× · \(hm(d.minutes)) away").font(.system(size: 12)).foregroundStyle(Color.secondaryText).monospacedDigit()
+                            .help("Ended stretches that had reached \(hm(d.averageEnded)) on average")
                         }
-                        .help("Ended stretches that had reached \(hm(d.averageEnded)) on average")
+                        if a.distractors.isEmpty { Text("Nothing yet").font(.system(size: 12)).foregroundStyle(Color.secondaryText) }
                     }
-                    if a.distractors.isEmpty { Text("Nothing yet").font(.system(size: 12)).foregroundStyle(Color.secondaryText) }
+                    .frame(width: 320)
                 }
-                .frame(width: 320)
+                Text(attentionFootnote(a)).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Text(attentionFootnote(a)).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -598,33 +615,44 @@ struct InsightsContent: View {
         if showAvoided { headers.append("First put-off") }
         headers.append(contentsOf: ["Longest stretch", "Distractions / h"])
         if showAI { headers.append("AI msgs") }
+        let visibleDays: [Insights.Day] = {
+            if let firstActiveIdx = s.days.firstIndex(where: { $0.trackedFocus > 0 || $0.confirmedStudy > 0 || $0.longestStretch != nil }) {
+                return Array(s.days[firstActiveIdx...].reversed())
+            }
+            return []
+        }()
         return VStack(alignment: .leading, spacing: 8) {
             SectionTitle("Day by day", subtitle: showAvoided ? "When the put-off work started, and how long you stayed focused" : "Your daily focus rhythm and longest unbroken stretches")
-            Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 6) {
-                GridRow {
-                    ForEach(headers, id: \.self) {
-                        Text($0).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.secondaryText)
-                    }
-                }
-                ForEach(s.days.reversed()) { d in
+            if visibleDays.isEmpty {
+                Text("Each day will appear here once Focus tracks your first focus blocks.")
+                    .font(.system(size: 13)).foregroundStyle(Color.secondaryText)
+            } else {
+                Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 6) {
                     GridRow {
-                        Text(d.date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
-                        Text(hm(d.trackedFocus)).monospacedDigit()
-                        Text(hm(d.confirmedStudy)).monospacedDigit()
-                        if showAvoided {
-                            Text(d.avoidedMinutes > 0 ? hm(d.avoidedMinutes) : "none").monospacedDigit()
-                                .foregroundStyle(d.avoidedMinutes > 0 ? Color.primary : Color.orange)
+                        ForEach(headers, id: \.self) {
+                            Text($0).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.secondaryText)
                         }
-                        Text(d.firstFocus.map { $0.formatted(date: .omitted, time: .shortened) } ?? "–")
-                        if showAvoided {
-                            Text(d.firstAvoided.map { $0.formatted(date: .omitted, time: .shortened) } ?? "–")
-                        }
-                        Text(d.longestStretch.map { hm($0) } ?? "–").monospacedDigit()
-                        Text(d.distractionsPerHour.map { String(format: "%.1f", $0) } ?? "–").monospacedDigit()
-                        if showAI {
-                            Text(d.aiMessages > 0 ? "\(d.aiMessages)" : "–").monospacedDigit()
-                        }
-                    }.font(.system(size: 13))
+                    }
+                    ForEach(visibleDays) { d in
+                        GridRow {
+                            Text(d.date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
+                            Text(hm(d.trackedFocus)).monospacedDigit()
+                            Text(hm(d.confirmedStudy)).monospacedDigit()
+                            if showAvoided {
+                                Text(d.avoidedMinutes > 0 ? hm(d.avoidedMinutes) : "none").monospacedDigit()
+                                    .foregroundStyle(d.avoidedMinutes > 0 ? Color.primary : Color.orange)
+                            }
+                            Text(d.firstFocus.map { $0.formatted(date: .omitted, time: .shortened) } ?? "–")
+                            if showAvoided {
+                                Text(d.firstAvoided.map { $0.formatted(date: .omitted, time: .shortened) } ?? "–")
+                            }
+                            Text(d.longestStretch.map { hm($0) } ?? "–").monospacedDigit()
+                            Text(d.distractionsPerHour.map { String(format: "%.1f", $0) } ?? "–").monospacedDigit()
+                            if showAI {
+                                Text(d.aiMessages > 0 ? "\(d.aiMessages)" : "–").monospacedDigit()
+                            }
+                        }.font(.system(size: 13))
+                    }
                 }
             }
         }
@@ -633,33 +661,46 @@ struct InsightsContent: View {
     // MARK: Study
 
     private func studySection(_ s: Insights.Summary) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionTitle("How you studied", subtitle: "From the cloud readings of study screens, and what you typed to AI tools")
+        let showCoursesCol = profileStore.isEnabled(.courses) || !s.courseMinutes.isEmpty
+        return VStack(alignment: .leading, spacing: 12) {
+            SectionTitle("How you spent focus time", subtitle: "From Focus's readings of your work screens — coding, reading, writing, solving, and using AI")
             HStack(alignment: .top, spacing: 32) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Doing what").font(.system(size: 13, weight: .semibold))
                     let total = max(1, s.activityMinutes.values.reduce(0, +))
-                    ForEach(s.activityMinutes.sorted { $0.value > $1.value }.prefix(6), id: \.key) { k, v in
-                        HStack { Text(k == "asking-ai" ? "Asking AI" : k.replacingOccurrences(of: "-", with: " ").capitalized); Spacer(); Text(pct(v / total)).monospacedDigit() }
-                            .font(.system(size: 13))
+                    if s.activityMinutes.isEmpty {
+                        Text("Waiting for cloud screen readings").font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                    } else {
+                        ForEach(s.activityMinutes.sorted { $0.value > $1.value }.prefix(6), id: \.key) { k, v in
+                            HStack { Text(k == "asking-ai" ? "Asking AI" : k.replacingOccurrences(of: "-", with: " ").capitalized); Spacer(); Text(pct(v / total)).monospacedDigit() }
+                                .font(.system(size: 13))
+                        }
                     }
                 }.frame(width: 220)
+                if showCoursesCol {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Courses on screen").font(.system(size: 13, weight: .semibold))
+                        if s.courseMinutes.isEmpty {
+                            Text("No course activity seen yet").font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                        } else {
+                            ForEach(s.courseMinutes.sorted { $0.value > $1.value }.prefix(6), id: \.key) { k, v in
+                                HStack { Text(k); Spacer(); Text(hm(v)).monospacedDigit() }.font(.system(size: 13))
+                            }
+                        }
+                    }.frame(width: 240)
+                }
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Courses on screen").font(.system(size: 13, weight: .semibold))
-                    ForEach(s.courseMinutes.sorted { $0.value > $1.value }.prefix(6), id: \.key) { k, v in
-                        HStack { Text(k); Spacer(); Text(hm(v)).monospacedDigit() }.font(.system(size: 13))
-                    }
-                }.frame(width: 240)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Came up again and again").font(.system(size: 13, weight: .semibold))
+                    Text("Recurring topics").font(.system(size: 13, weight: .semibold))
                     ForEach(s.repeatedConcepts.prefix(8), id: \.concept) { c in
                         HStack { Text(c.concept).lineLimit(1); Spacer(); Text("\(c.days) days").monospacedDigit() }.font(.system(size: 13))
                     }
-                    if s.repeatedConcepts.isEmpty { Text("Nothing on 3+ days").font(.system(size: 12)).foregroundStyle(Color.secondaryText) }
+                    if s.repeatedConcepts.isEmpty { Text("Nothing across 3+ days yet").font(.system(size: 12)).foregroundStyle(Color.secondaryText) }
                 }
             }
-            Text("\(s.aiMessages) messages typed to AI tools" + (s.aiByTool.isEmpty ? "" : " (" + s.aiByTool.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }.joined(separator: ", ") + ")") + "; \(s.questions) study questions seen on screen.")
-                .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+            if s.aiMessages > 0 || s.questions > 0 {
+                Text("\(s.aiMessages) messages typed to AI tools" + (s.aiByTool.isEmpty ? "" : " (" + s.aiByTool.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }.joined(separator: ", ") + ")") + "; \(s.questions) study questions seen on screen.")
+                    .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+            }
         }
     }
 }
@@ -795,7 +836,7 @@ private struct GoalsEditor: View {
     @State var goals: [Goals.Goal]
     let onSave: ([Goals.Goal]) -> Void
     @Environment(\.dismiss) private var dismiss
-    private let categories = ScreenCoach.shared?.appSettings.tags ?? ["Math", "SWE", "AI", "HW", "LeetCode", "Recruiting"]
+    private let categories = ScreenCoach.shared?.appSettings.tags ?? WorkspaceProfileStore.shared.profile.focusTagNames
     private let courses = CoachCourse.known.map(\.code)
 
     init(initial: [Goals.Goal], onSave: @escaping ([Goals.Goal]) -> Void) {

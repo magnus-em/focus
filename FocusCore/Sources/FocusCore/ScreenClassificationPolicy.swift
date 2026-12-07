@@ -132,7 +132,7 @@ public enum ScreenClassificationPolicy {
         // while Admin ran; setting up or reading a course problem set in an editor/repo is coursework, not Admin.
         Rule(id: "model-pset-editor-not-admin", stage: .modelGuard) { i in
             guard i.source == .model, i.category == "Admin",
-                  !isFocusProjectWork(title: i.title, text: i.text),
+                  !(WorkspaceTaxonomy.enableFocusProjectAdminRule && isFocusProjectWork(title: i.title, text: i.text)),
                   !showsCoursePlanning(title: i.title, text: i.text),
                   (isCodeEditor(app: i.app) || browsers.contains(normalized(i.app))),
                   isCourseworkCodeAssignment(title: i.title, text: i.text) else { return nil }

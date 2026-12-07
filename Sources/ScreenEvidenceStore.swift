@@ -44,7 +44,7 @@ final class ScreenEvidenceStore: ObservableObject {
 
     func record(image: CGImage, at: Date, bundle: String, title: String) async -> UUID? {
         guard enabled, !deleting, !ScreenWatcher.privateApps.contains(bundle), ScreenWatcher.userIgnored[bundle] == nil,
-              bundle != ScreenWatcher.ownBundle else { return nil }
+              !ScreenWatcher.isOwnBundle(bundle) else { return nil }
         let generation = worker.recordGeneration
         let result = await worker.record(image: image, at: at, bundle: bundle, title: title, generation: generation)
         update(result)
@@ -54,7 +54,7 @@ final class ScreenEvidenceStore: ObservableObject {
     }
 
     func entries(from: Date, to: Date, bundles: Set<String>? = nil) async -> [Entry] {
-        let excluded = ScreenWatcher.privateApps.union(ScreenWatcher.userIgnored.keys).union([ScreenWatcher.ownBundle])
+        let excluded = ScreenWatcher.privateApps.union(ScreenWatcher.userIgnored.keys).union(ScreenWatcher.ownBundles)
         return await worker.entries(from: from, to: to, bundles: bundles, excluding: excluded)
     }
 
@@ -65,7 +65,7 @@ final class ScreenEvidenceStore: ObservableObject {
     func imageData(for entry: Entry) async -> Data? {
         let generation = worker.recordGeneration
         guard enabled, !deleting, !ScreenWatcher.privateApps.contains(entry.bundle), ScreenWatcher.userIgnored[entry.bundle] == nil,
-              entry.bundle != ScreenWatcher.ownBundle else { return nil }
+              !ScreenWatcher.isOwnBundle(entry.bundle) else { return nil }
         let data = await worker.imageData(for: entry)
         guard enabled, !deleting, generation == worker.recordGeneration,
               !ScreenWatcher.privateApps.contains(entry.bundle), ScreenWatcher.userIgnored[entry.bundle] == nil else { return nil }

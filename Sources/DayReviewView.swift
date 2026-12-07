@@ -760,7 +760,7 @@ struct YesterdayRecallView: View {
                     Button("Fill \(Int(untracked) / 60)h \(Int(untracked) % 60)m untracked") { onFillGaps() }
                         .controlSize(.small)
                 }
-                if record != nil {
+                if record != nil, LocalFeatures.isEnabled {
                     Button("Copy debrief for Agent") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(
@@ -1038,6 +1038,8 @@ struct EveningReviewView: View {
     let onClose: () -> Void
 
     @ObservedObject private var screen = ScreenWatcher.shared
+    @ObservedObject private var profileStore = WorkspaceProfileStore.shared
+    @ObservedObject private var evolution = TaxonomyEvolutionStore.shared
     @State private var questions: [RecallCardDraft] = []
     @State private var questionCourse = ""
     @State private var answers: [UUID: String] = [:]
@@ -1046,6 +1048,7 @@ struct EveningReviewView: View {
     @State private var drafting = false
     @State private var entry = EveningEntry()
     @State private var saved = false
+    @State private var newCategoryName = ""
 
     private let day = Calendar.current.startOfDay(for: Date())
     private var dayEnd: Date { Calendar.current.date(byAdding: .day, value: 1, to: day)! }
@@ -1099,6 +1102,7 @@ struct EveningReviewView: View {
                 hero
                 commitment
                 workedOn
+                categoryCheckIn
                 tonightsQuestions
                 restOfDay
                 lookingBack
@@ -1112,7 +1116,7 @@ struct EveningReviewView: View {
     private var storyPages: some View {
         let pages: [AnyView] = [
             AnyView(VStack(alignment: .leading, spacing: 18) { hero; commitment }),
-            AnyView(workedOn),
+            AnyView(VStack(alignment: .leading, spacing: 18) { workedOn; categoryCheckIn }),
             AnyView(restOfDay),
             AnyView(tonightsQuestions),
             AnyView(VStack(alignment: .leading, spacing: 18) { lookingBack; footer }),
@@ -1163,16 +1167,23 @@ struct EveningReviewView: View {
                 Spacer()
             }
             HStack(spacing: 6) {
-                Label(focusTotal >= goal ? "\(settings.dailyGoal)h goal met" : "\(fmt(goal - focusTotal)) short of \(settings.dailyGoal)h",
-                      systemImage: focusTotal >= goal ? "checkmark.circle.fill" : "target")
-                    .foregroundStyle(focusTotal >= goal ? Color.good : Color.secondaryText)
+                if focusTotal < 1 {
+                    Label("No focus blocks logged yet today — Focus is tracking from your menu bar.", systemImage: "menubar.rectangle")
+                        .foregroundStyle(Color.secondaryText)
+                } else {
+                    Label(focusTotal >= goal ? "\(settings.dailyGoal)h goal met" : "\(fmt(goal - focusTotal)) short of \(settings.dailyGoal)h",
+                          systemImage: focusTotal >= goal ? "checkmark.circle.fill" : "target")
+                        .foregroundStyle(focusTotal >= goal ? Color.good : Color.secondaryText)
+                }
                 if let kept = days.todayRecord?.commitmentFulfilled {
                     Text("· commitment \(kept ? "kept" : "not kept")").foregroundStyle(Color.secondaryText)
                 }
             }
             .font(.system(size: 13, weight: .medium))
-            split(focus, total: max(focusTotal, goal))
-            chips(focus)
+            if focusTotal >= 1 {
+                split(focus, total: max(focusTotal, goal))
+                chips(focus)
+            }
         }
     }
 
@@ -1278,6 +1289,68 @@ struct EveningReviewView: View {
             byName[name] = t
         }
         return byName.values.filter { $0.minutes >= 5 }.sorted { $0.minutes > $1.minutes }
+    }
+
+    @ViewBuilder
+    private var categoryCheckIn: some View {
+        if !profileStore.isLegacyPersonalInstall {
+            let focusTotals = Dictionary(uniqueKeysWithValues: byLabel(focus: true))
+            let focusCats = settings.tags.filter { !FocusCategories.isLife($0) }
+            section("Did your categories fit today?") {
+                Text("Add anything you worked on that deserved its own bucket, or let Focus refine your categories from what it saw today. Focus categories appear on your timeline and in Circle.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                FlowLayout(spacing: 6) {
+                    ForEach(focusCats, id: \.self) { cat in
+                        let mins = focusTotals[cat] ?? 0
+                        HStack(spacing: 5) {
+                            Circle().fill(categoryColor(cat)).frame(width: 7, height: 7)
+                            Text(cat).font(.system(size: 12, weight: .medium))
+                            if mins >= 1 {
+                                Text(fmt(mins))
+                                    .font(.system(size: 11).monospacedDigit())
+                                    .foregroundStyle(Color.secondaryText)
+                            }
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    TextField("Add a category (e.g. Lab, Quantum, Writing)", text: $newCategoryName)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                        .onSubmit { addEveningCategory() }
+                    Button("Add") { addEveningCategory() }
+                        .controlSize(.small)
+                        .disabled(newCategoryName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Spacer(minLength: 4)
+                    Button(evolution.refining ? "Reviewing…" : "Refine with AI") {
+                        Task { await evolution.refineNow(trigger: "evening-review") }
+                    }
+                    .controlSize(.small)
+                    .disabled(evolution.refining)
+                }
+
+                if !evolution.lastStatus.isEmpty {
+                    Text(evolution.lastStatus)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func addEveningCategory() {
+        let trimmed = newCategoryName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        newCategoryName = ""
+        WorkspaceProfileStore.shared.addCategory(trimmed, isLife: false, settings: settings)
     }
 
     private var workedOn: some View {

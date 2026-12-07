@@ -430,7 +430,9 @@ struct SettingsView: View {
                     .cornerRadius(4)
             }
 
-            Text("⌃⌥⌘J switcher · ⌃⌥⌘] prep stopwatch · ⌃⌥⌘' wrong? · ⌃⌥⌘G insights · ⌃⌥⌘L break · ⌃⌥⌘0 stop")
+            Text(profileStore.isEnabled(.interviewPrep)
+                 ? "⌃⌥⌘J switcher · ⌃⌥⌘] prep stopwatch · ⌃⌥⌘' wrong? · ⌃⌥⌘G insights · ⌃⌥⌘L break · ⌃⌥⌘0 stop"
+                 : "⌃⌥⌘J switcher · ⌃⌥⌘' wrong? · ⌃⌥⌘G insights · ⌃⌥⌘L break · ⌃⌥⌘0 stop")
                 .font(.system(size: 11))
                 .foregroundStyle(Color.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1332,8 +1334,7 @@ private struct CategoriesEditor: View {
                     Toggle("Life", isOn: Binding(
                         get: { isLife },
                         set: { life in
-                            if life { if !isLife { settings.lifeTags.append(tag) } }
-                            else { settings.lifeTags.removeAll { $0 == tag } }
+                            WorkspaceProfileStore.shared.setCategoryIsLife(tag, isLife: life, settings: settings)
                         }
                     ))
                     .toggleStyle(.switch)
@@ -1345,8 +1346,8 @@ private struct CategoriesEditor: View {
                 .frame(minHeight: 32)
                 .contentShape(Rectangle())
                 .contextMenu {
-                    Button("Move up") { settings.tags.swapAt(i, i - 1) }.disabled(i == 0)
-                    Button("Move down") { settings.tags.swapAt(i, i + 1) }.disabled(i == settings.tags.count - 1)
+                    Button("Move up") { WorkspaceProfileStore.shared.swapCategories(at: i, with: i - 1, settings: settings) }.disabled(i == 0)
+                    Button("Move down") { WorkspaceProfileStore.shared.swapCategories(at: i, with: i + 1, settings: settings) }.disabled(i == settings.tags.count - 1)
                     Divider()
                     Button("Remove \(tag)…", role: .destructive) { removing = tag }
                 }
@@ -1366,7 +1367,7 @@ private struct CategoriesEditor: View {
             }
             .frame(minHeight: 32)
             .padding(.top, 4)
-            Text("Right-click a category to reorder or remove it.")
+            Text("Right-click a category to reorder or remove it. Focus categories appear on your daily timeline and are what gets shared in Circle.")
                 .font(.system(size: 11))
                 .foregroundStyle(Color.secondaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1374,8 +1375,7 @@ private struct CategoriesEditor: View {
         .confirmationDialog("Remove \(removing ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("Remove", role: .destructive) {
                 if let tag = removing {
-                    settings.tags.removeAll { $0 == tag }
-                    settings.lifeTags.removeAll { $0 == tag }
+                    WorkspaceProfileStore.shared.removeCategory(tag, settings: settings)
                 }
                 removing = nil
             }
@@ -1387,8 +1387,8 @@ private struct CategoriesEditor: View {
     private func add() {
         let t = newTag.trimmingCharacters(in: .whitespaces)
         newTag = ""
-        guard !t.isEmpty, !settings.tags.contains(t) else { return }
-        settings.tags.append(t)
+        guard !t.isEmpty else { return }
+        WorkspaceProfileStore.shared.addCategory(t, isLife: false, settings: settings)
     }
 
     private func hours(_ m: Double) -> String {
@@ -1564,9 +1564,11 @@ private struct ScreenSettings: View {
                     Button("Grant…") { watcher.requestPermission() }.controlSize(.small)
                 }
             }
-            Text("Classes: \(calendar.status)")
-                .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+            if WorkspaceProfileStore.shared.isLegacyPersonalInstall || WorkspaceProfileStore.shared.isEnabled(.courses) {
+                Text("Classes: \(calendar.status)")
+                    .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             let ignored = ScreenWatcher.userIgnored.sorted { $0.value < $1.value }
             HStack {
                 Text(ignored.isEmpty ? "Ignored apps: none" : "Ignored apps: " + ignored.map(\.value).joined(separator: ", "))

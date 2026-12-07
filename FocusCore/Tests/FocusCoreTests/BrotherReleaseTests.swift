@@ -166,6 +166,9 @@ final class BrotherReleaseTests: XCTestCase {
             CoachEpisode.system,
             CoachDay.system,
             CoachChat.system,
+            InsightsReport.system,
+            SessionContinuity.visionDisambiguationSystem,
+            LiveBriefing.checkInSystem,
             YouTubeFeed.cloudSystem,
             YouTubeFilterTrainer.compilerSystem,
         ]
@@ -173,10 +176,34 @@ final class BrotherReleaseTests: XCTestCase {
             XCTAssertFalse(p.contains("Yale"), "Found Yale leakage in prompt")
             XCTAssertFalse(p.contains("LeetCode"), "Found LeetCode leakage in prompt")
             XCTAssertFalse(p.contains("CPSC"), "Found CPSC leakage in prompt")
+            XCTAssertFalse(p.contains("homework and recruiting"), "Found homework/recruiting leakage in prompt")
+            XCTAssertFalse(p.contains("Focus app itself"), "Found Focus-app-admin leakage in prompt")
         }
 
         XCTAssertTrue(CoachChat.suggestions.contains { $0.lowercased().contains("scrolling") })
         XCTAssertFalse(CoachChat.suggestions.contains { $0.lowercased().contains("recruiting") })
+    }
+
+    func testSessionContinuityBridgesCustomFocusCategoryHelperTools() {
+        WorkspaceTaxonomy.apply(researcherProfile)
+        var continuity = SessionContinuity()
+        let t0 = Date()
+        continuity.observeConfirmed(
+            category: "Experiments", course: nil, app: "Cursor",
+            title: "dft_hamiltonian.py", text: "PySCF CCSD(T) benchmark", at: t0
+        )
+        let inherited = continuity.infer(
+            app: "Terminal", title: "zsh — savio", text: "sbatch run_dft.sh",
+            runningCategory: "Experiments", at: t0.addingTimeInterval(30)
+        )
+        XCTAssertEqual(inherited?.category, "Experiments")
+    }
+
+    func testLegacyPromptsPreservePersonalDefaults() {
+        WorkspaceTaxonomy.resetToLegacyDefault()
+        XCTAssertTrue(InsightsReport.system.contains("Yale CS"))
+        XCTAssertTrue(SessionContinuity.visionDisambiguationSystem.contains("Yale CS"))
+        XCTAssertTrue(LiveBriefing.checkInSystem.contains("Yale CS"))
     }
 
     func testEnforceDepthPreservesResearcherConcepts() {
@@ -220,5 +247,11 @@ final class BrotherReleaseTests: XCTestCase {
         XCTAssertEqual(FocusStreak.name(app: "Safari", title: "Hacker News", url: nil, category: "Leisure", labelSource: nil), "Hacker News")
         XCTAssertEqual(FocusStreak.name(app: "Safari", title: "Home — Bluesky", url: nil, category: "Leisure", labelSource: nil), "Bluesky")
         XCTAssertEqual(FocusStreak.name(app: "Google Chrome", title: "Inbox - Berkeley Mail", url: nil, category: "Admin", labelSource: nil), "Email")
+
+        // Non-legacy installs must never label rule-based distractions "Working on Focus".
+        XCTAssertNotEqual(
+            FocusStreak.name(app: "Cursor", title: "Focus App Concept", url: nil, category: "Admin", labelSource: "rule"),
+            "Working on Focus"
+        )
     }
 }

@@ -95,7 +95,7 @@ struct CircleView: View {
                         .font(.system(size: 26, weight: .bold))
                     connectionPill
                 }
-                Text("Verified Focus and Deep rings with brothers and close friends — raw screen content never leaves your Mac.")
+                Text("Verified Focus and Deep rings with close friends and family — only your focus categories and timeline blocks are shared; raw screen content never leaves your Mac.")
                     .font(.system(size: 13))
                     .foregroundStyle(Color.secondaryText)
             }

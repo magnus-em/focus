@@ -155,6 +155,7 @@ struct DayCalendarPage: View {
     @ObservedObject private var presence = PresenceMonitor.shared
     @ObservedObject private var profileStore = WorkspaceProfileStore.shared
     @ObservedObject private var evolution = TaxonomyEvolutionStore.shared
+    @ObservedObject private var coachWorker = CoachDayWorker.shared
     @ObservedObject var model: DayStoryModel
     let day: Date
     let focusMinutes: Double
@@ -167,6 +168,7 @@ struct DayCalendarPage: View {
     let selectDay: (Date) -> Void
     let edit: ([DayEdit], String) -> Void
     let openCoach: () -> Void
+    var openReview: (() -> Void)? = nil
     var prep: PrepStore? = nil
     var openPrep: (() -> Void)? = nil
 
@@ -327,6 +329,8 @@ struct DayCalendarPage: View {
                     ? "Unbroken without a distraction"
                     : "Unbroken · broke \(h.breaksCount)× today"
                 fact("Deepest stretch", durationText(minutes: h.longestStretchMinutes), caption, color: .primary)
+            } else if isToday {
+                fact("Deepest stretch", "–", "Unbroken distraction-free run", color: .secondaryText)
             }
 
             if h.scrollingMinutes >= 1 {
@@ -335,6 +339,8 @@ struct DayCalendarPage: View {
                 fact("Scrolling & feeds", durationText(minutes: h.scrollingMinutes),
                      topText.isEmpty ? "Seen on your screen today" : topText,
                      color: h.scrollingMinutes >= 30 ? .attention : .primary)
+            } else if isToday {
+                fact("Scrolling & feeds", "0m", "None seen on screen yet", color: .secondaryText)
             }
 
             if profileStore.isEnabled(.courses), let c = model.story?.courses.first {
@@ -419,8 +425,8 @@ struct DayCalendarPage: View {
                         VStack(spacing: 3) {
                             ZStack(alignment: .bottom) {
                                 Capsule().fill(Color.primary.opacity(0.06)).frame(width: 10, height: barHeight)
-                                Capsule().fill(d.minutes >= goal ? Color.good : Color.primary.opacity(selected ? 0.75 : 0.4))
-                                    .frame(width: 10, height: max(3, barHeight * CGFloat(min(d.minutes / top, 1))))
+                                Capsule().fill(d.minutes >= goal ? Color.good : (d.minutes > 0 ? Color.primary.opacity(selected ? 0.75 : 0.4) : Color.primary.opacity(0.14)))
+                                    .frame(width: 10, height: d.minutes > 0 ? max(4, barHeight * CGFloat(min(d.minutes / top, 1))) : 2)
                             }
                             .overlay(alignment: .bottom) {
                                 Rectangle().fill(Color.secondaryText.opacity(0.6)).frame(width: 16, height: 1)
@@ -534,6 +540,24 @@ struct DayCalendarPage: View {
             }
             VStack(alignment: .leading, spacing: 10) {
                 SectionTitle("Your day", subtitle: "Drag over a stretch to log it as something else, drag a block's edge to move it, click a block to change it.")
+                if isToday && model.lanes.tracked.isEmpty && model.lanes.screen.isEmpty {
+                    HStack(spacing: 12) {
+                        Image(systemName: "menubar.rectangle")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Ready — Focus is watching quietly from your menu bar")
+                                .font(.system(size: 13.5, weight: .semibold))
+                            Text("Just open your work and Focus will start tracking automatically, or click any category pill in the sidebar or menu bar to start right now.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.accentColor.opacity(0.08)))
+                }
                 if let night { nightRow(night) }
                 columnHeaders
                 calendarGrid
@@ -600,7 +624,10 @@ struct DayCalendarPage: View {
         } else if showNight {
             start = dayStart
         } else {
-            start = clippedStarts.min().map(floorHour) ?? dayStart.addingTimeInterval(8 * 3600)
+            let fallbackStart = isToday
+                ? max(dayStart, floorHour(Date().addingTimeInterval(-2 * 3600)))
+                : dayStart.addingTimeInterval(8 * 3600)
+            start = clippedStarts.min().map(floorHour) ?? fallbackStart
         }
         var end = isToday ? ceilHour(Date().addingTimeInterval(20 * 60)) : ceilHour(clippedEnds.max() ?? start)
         end = min(max(end, start.addingTimeInterval(3 * 3600)), dayEnd)
@@ -1424,18 +1451,56 @@ struct DayCalendarPage: View {
             if let why, why.light { whyCard(why) }
             if let story = model.story, let headline = story.headline {
                 card {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Focus's summary").font(.system(size: 14, weight: .semibold))
-                        Text(story.headlineAsOf.map { "Written at \(clock($0)) from your timer and screen" }
-                             ?? "From your timer and screen")
-                            .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                    HStack(alignment: .top, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Focus's summary").font(.system(size: 14, weight: .semibold))
+                            Text(story.headlineAsOf.map { "Written at \(clock($0)) from your timer and screen" }
+                                 ?? "From your timer and screen")
+                                .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                        }
+                        Spacer(minLength: 4)
+                        if Coach.client != nil {
+                            let busy = coachWorker.status[CoachDay.dayKey(day)] == .working
+                            Button(busy ? "Updating…" : "Refresh") {
+                                coachWorker.ensure(day, force: true, rewrite: true)
+                            }
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                            .buttonStyle(.plainHit)
+                            .disabled(busy)
+                        }
                     }
                     Text(DayStory.twelveHour(headline)).font(.system(size: 13))
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 }
+            } else if Coach.client != nil, focusMinutes >= 5 || !model.lanes.screen.isEmpty {
+                let busy = coachWorker.status[CoachDay.dayKey(day)] == .working
+                card {
+                    HStack(alignment: .center, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Daily synthesis").font(.system(size: 14, weight: .semibold))
+                            Text(busy ? "Reading your blocks and screen activity…" : "Generate an honest summary of today from your screen & timer.")
+                                .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 4)
+                        Button(busy ? "Writing…" : "Summarize") {
+                            coachWorker.ensure(day, force: true, rewrite: true)
+                        }
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 11).frame(height: 28)
+                        .background(Capsule().fill(Color.accentColor))
+                        .buttonStyle(.plainHit)
+                        .disabled(busy)
+                    }
+                }
             }
             timeBars
             screenTruthSideCard
+            if !profileStore.isLegacyPersonalInstall && isToday {
+                adaptiveCategoriesSideCard
+            }
             if profileStore.isEnabled(.interviewPrep), let prep { prepSideCard(prep) }
             if let story = model.story {
                 if profileStore.isEnabled(.courses) {
@@ -1460,6 +1525,59 @@ struct DayCalendarPage: View {
                 }
                 .buttonStyle(.plainHit)
                 .help("Talk this day through with Focus")
+            }
+        }
+    }
+
+    private var adaptiveCategoriesSideCard: some View {
+        let focusTags = profileStore.profile.focusTagNames
+        return card {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Tracked categories").font(.system(size: 14, weight: .semibold))
+                    Text("Shown on your timeline & shared in Circle")
+                        .font(.system(size: 11.5)).foregroundStyle(Color.secondaryText)
+                }
+                Spacer(minLength: 4)
+                Button(evolution.refining ? "Refining…" : "Refine") {
+                    Task { await evolution.refineNow(trigger: "today-card") }
+                }
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+                .buttonStyle(.plainHit)
+                .disabled(evolution.refining)
+                .help("Ask Focus to review today's activity and see if your categories should be refined")
+            }
+            FlowLayout(spacing: 6) {
+                ForEach(focusTags, id: \.self) { tag in
+                    HStack(spacing: 5) {
+                        Circle().fill(categoryColor(tag)).frame(width: 6, height: 6)
+                        Text(tag).font(.system(size: 11.5, weight: .medium))
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(Capsule().fill(categoryColor(tag).opacity(0.11)))
+                }
+            }
+            if !evolution.lastStatus.isEmpty {
+                Text(evolution.lastStatus)
+                    .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("At the end of the day, hit Refine (or edit in Settings) to see whether Focus should add or adjust categories.")
+                    .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let openReview {
+                Button {
+                    openReview()
+                } label: {
+                    Label("End-of-day review", systemImage: "moon.stars")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.primary)
+                        .padding(.horizontal, 11).frame(height: 30)
+                        .background(Capsule().fill(Color.primary.opacity(0.07)))
+                }
+                .buttonStyle(.plainHit)
             }
         }
     }
@@ -1512,22 +1630,48 @@ struct DayCalendarPage: View {
         }
     }
 
-    /// The day in the seven groups (CATEGORIES.md), always in the same
-    /// order, with the categories inside each on a second line.
+    /// Legacy installs group by the seven groups (CATEGORIES.md); adaptive workspaces show each
+    /// focus category directly so custom categories never collapse into another bucket's name.
     private var timeBars: some View {
-        var totals: [CategoryGroup: [String: Double]] = [:]
-        for t in model.lanes.tracked {
-            let m = min(t.end, limit).timeIntervalSince(max(t.start, dayStart)) / 60
-            if m > 0 { totals[CategoryGroup.of(t.label, isBreak: t.label == "Break"), default: [:]][t.label, default: 0] += m }
-        }
-        var rows: [(name: String, minutes: Double, color: Color, inside: String?)] = CategoryGroup.allCases.compactMap { g in
-            guard let parts = totals[g] else { return nil }
-            let sorted = parts.sorted { $0.value > $1.value }
-            let displayName = g.displayName
-            // One category: just its name, the total is already on the row.
-            let inside: String? = sorted.count == 1 ? (sorted[0].key == displayName ? nil : sorted[0].key)
-                : sorted.map { "\($0.key) \($0.value < 1 ? "<1m" : durationText(minutes: $0.value))" }.joined(separator: " · ")
-            return (displayName, sorted.reduce(0) { $0 + $1.value }, g.color, inside)
+        var rows: [(name: String, minutes: Double, color: Color, inside: String?)] = []
+        if profileStore.isLegacyPersonalInstall {
+            var totals: [CategoryGroup: [String: Double]] = [:]
+            for t in model.lanes.tracked {
+                let m = min(t.end, limit).timeIntervalSince(max(t.start, dayStart)) / 60
+                if m > 0 { totals[CategoryGroup.of(t.label, isBreak: t.label == "Break"), default: [:]][t.label, default: 0] += m }
+            }
+            rows = CategoryGroup.allCases.compactMap { g in
+                guard let parts = totals[g] else { return nil }
+                let sorted = parts.sorted { $0.value > $1.value }
+                let displayName = g.displayName
+                let inside: String? = sorted.count == 1 ? (sorted[0].key == displayName ? nil : sorted[0].key)
+                    : sorted.map { "\($0.key) \($0.value < 1 ? "<1m" : durationText(minutes: $0.value))" }.joined(separator: " · ")
+                return (displayName, sorted.reduce(0) { $0 + $1.value }, g.color, inside)
+            }
+        } else {
+            let lifeSet = Set(profileStore.profile.lifeTagNames + ["Break"])
+            var focusTotals: [String: Double] = [:]
+            var lifeTotals: [CategoryGroup: [String: Double]] = [:]
+            for t in model.lanes.tracked {
+                let m = min(t.end, limit).timeIntervalSince(max(t.start, dayStart)) / 60
+                guard m > 0 else { continue }
+                if lifeSet.contains(t.label) {
+                    lifeTotals[CategoryGroup.of(t.label, isBreak: t.label == "Break"), default: [:]][t.label, default: 0] += m
+                } else {
+                    focusTotals[t.label, default: 0] += m
+                }
+            }
+            for (cat, mins) in focusTotals.sorted(by: { $0.value > $1.value }) {
+                rows.append((cat, mins, categoryColor(cat), nil))
+            }
+            for g in [CategoryGroup.wellbeing, .sleep, .life, .freeTime] {
+                guard let parts = lifeTotals[g] else { continue }
+                let sorted = parts.sorted { $0.value > $1.value }
+                let displayName = g.displayName
+                let inside: String? = sorted.count == 1 ? (sorted[0].key == displayName ? nil : sorted[0].key)
+                    : sorted.map { "\($0.key) \($0.value < 1 ? "<1m" : durationText(minutes: $0.value))" }.joined(separator: " · ")
+                rows.append((displayName, sorted.reduce(0) { $0 + $1.value }, g.color, inside))
+            }
         }
         let unlogged = gaps.reduce(0.0) { $0 + $1.end.timeIntervalSince($1.start) / 60 }
         if unlogged >= 1 { rows.append(("Not logged", unlogged, Color.primary.opacity(0.2), nil)) }
@@ -1535,7 +1679,7 @@ struct DayCalendarPage: View {
         return card {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Where your time went").font(.system(size: 14, weight: .semibold))
-                Text("From your timer, by group").font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                Text(profileStore.isLegacyPersonalInstall ? "From your timer, by group" : "From your timer, by category").font(.system(size: 12)).foregroundStyle(Color.secondaryText)
             }
             if rows.isEmpty {
                 Text(isToday ? "Nothing tracked yet today." : "Nothing tracked on this day.")

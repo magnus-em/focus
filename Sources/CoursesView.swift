@@ -616,12 +616,15 @@ struct CourseRosterSheet: View {
 
     @State private var newCode = ""
     @State private var newName = ""
-    @State private var newCategory = "SWE"
+    @State private var newCategory = WorkspaceProfileStore.shared.profile.focusTagNames.first ?? "Coursework"
     @State private var newAliases = ""
     @State private var nextSemesterName = "Spring 2027"
     @State private var showNewSemester = false
 
-    private let categoryChoices = ["SWE", "Math", "HW", "AI", "Quant", "Reading"]
+    private var categoryChoices: [String] {
+        let focus = WorkspaceProfileStore.shared.profile.focusTagNames
+        return focus.contains("Reading") ? focus : focus + ["Reading"]
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -646,7 +649,12 @@ struct CourseRosterSheet: View {
                     ForEach(roster.discoveredCalendarCodes, id: \.self) { code in
                         Button("+ \(code)") {
                             newCode = code
-                            newCategory = StudyRecall.courseCategory(code) ?? "SWE"
+                            let fallback = WorkspaceProfileStore.shared.profile.focusTagNames.first ?? "Coursework"
+                            if let guessed = StudyRecall.courseCategory(code), categoryChoices.contains(guessed) {
+                                newCategory = guessed
+                            } else {
+                                newCategory = fallback
+                            }
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)

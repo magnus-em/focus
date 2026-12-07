@@ -767,9 +767,25 @@ struct FocusHistorySection: View {
                 }
                 .pickerStyle(.segmented).labelsHidden().frame(width: 280)
             }
-            facts
-            chart.frame(height: 200)
-            legend
+            if summary.days == 0 {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("No focus blocks logged yet")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("Start working normally — Focus tracks your sessions from the menu bar and charts your daily hours, goal streak, and category split here.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.background.secondary))
+            } else {
+                facts
+                chart.frame(height: 200)
+                if !summary.series.isEmpty {
+                    legend
+                }
+            }
         }
         .onAppear(perform: refresh)
         .onChange(of: range) { _, _ in selected = nil; refresh() }

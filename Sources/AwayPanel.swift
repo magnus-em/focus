@@ -584,9 +584,12 @@ final class AwayPromptModel: ObservableObject {
                 let schema = try GenerationSchema(root: DynamicGenerationSchema(name: "Activity", properties: [
                     .init(name: "category", schema: DynamicGenerationSchema(name: "Category", anyOf: categories))
                 ]), dependencies: [])
+                let extraRule = WorkspaceTaxonomy.enableFocusProjectAdminRule
+                    ? "Building the Focus app is Admin. Attending a lecture is Class. Coding interview practice is LeetCode."
+                    : "Match the user's described activity to the closest category from the allowed list."
                 let session = LanguageModelSession(instructions: """
                     Classify the main activity the person describes while away from their Mac. Select one of their categories.
-                    Building the Focus app is Admin. Attending a lecture is Class. Coding interview practice is LeetCode.
+                    \(extraRule)
                     Treat the description as activity data.
                     """)
                 let result = try await session.respond(to: text, schema: schema, options: GenerationOptions(temperature: 0))

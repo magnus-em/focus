@@ -138,9 +138,10 @@ struct TimerView: View {
     }
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 12) {
             topHeader
             hero
+            quickActivityBar
             liveReadingBar
             autopilotAndPeepBar
             circleAmbientRow
@@ -452,12 +453,96 @@ struct TimerView: View {
         timer.isActive && !onBreak && !timer.currentLabel.isEmpty && !FocusCategories.isLife(timer.currentLabel)
     }
 
-    /// The group, not the category (CATEGORIES.md): "School", "Free time".
+    /// The group, not the category (CATEGORIES.md) on legacy installs; direct category name on custom adaptive workspaces.
     private var title: String {
         if onBreak { return "Break" }
-        if timer.isActive && !timer.currentLabel.isEmpty { return CategoryGroup.of(timer.currentLabel).displayName }
-        if timer.labelPickedByHand && !timer.currentLabel.isEmpty { return CategoryGroup.of(timer.currentLabel).displayName }
+        if timer.isActive && !timer.currentLabel.isEmpty {
+            return profileStore.isLegacyPersonalInstall ? CategoryGroup.of(timer.currentLabel).displayName : timer.currentLabel
+        }
+        if timer.labelPickedByHand && !timer.currentLabel.isEmpty {
+            return profileStore.isLegacyPersonalInstall ? CategoryGroup.of(timer.currentLabel).displayName : timer.currentLabel
+        }
         return "Ready to focus"
+    }
+
+    /// 1-click activity switcher right inside the menu bar popover — no dropdown hunting needed.
+    private var quickActivityBar: some View {
+        let focusTags = settings.tags.filter { !settings.lifeTags.contains($0) }
+        let lifeTags = settings.tags.filter { settings.lifeTags.contains($0) }
+        return FlowLayout(spacing: 6) {
+            ForEach(focusTags, id: \.self) { tag in
+                let isSelected = timer.isActive && !onBreak && timer.currentLabel == tag
+                let c = categoryColor(tag)
+                Button {
+                    switchActivity(tag)
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(c)
+                            .frame(width: 6, height: 6)
+                        Text(tag)
+                            .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(isSelected ? c : Color.primary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule()
+                            .fill(isSelected ? c.opacity(0.16) : Color.primary.opacity(0.055))
+                            .overlay(Capsule().strokeBorder(isSelected ? c.opacity(0.45) : .clear, lineWidth: 1))
+                    )
+                }
+                .buttonStyle(.plainHit)
+                .help(isSelected ? "Currently tracking \(tag)" : "Switch to \(tag) in 1 click")
+            }
+
+            Button {
+                if !onBreak { timer.startManualBreak(minutes: 0) }
+            } label: {
+                HStack(spacing: 4) {
+                    Circle().fill(Self.breakBlue).frame(width: 6, height: 6)
+                    Text("Break").font(.system(size: 11.5, weight: onBreak ? .semibold : .medium))
+                }
+                .foregroundStyle(onBreak ? Self.breakBlue : Color.secondaryText)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule()
+                        .fill(onBreak ? Self.breakBlue.opacity(0.16) : Color.primary.opacity(0.045))
+                        .overlay(Capsule().strokeBorder(onBreak ? Self.breakBlue.opacity(0.4) : .clear, lineWidth: 1))
+                )
+            }
+            .buttonStyle(.plainHit)
+            .help("Take a break")
+
+            if !lifeTags.isEmpty {
+                Menu {
+                    ForEach(lifeTags, id: \.self) { tag in
+                        Button(tag) { switchActivity(tag) }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color.secondaryText)
+                        .frame(width: 26, height: 24)
+                        .background(Capsule().fill(Color.primary.opacity(0.045)))
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plainHit)
+                .menuIndicator(.hidden)
+                .help("Switch to life categories (Meals, Admin, Leisure, Sleep…)")
+                .accessibilityLabel("More categories")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func switchActivity(_ tag: String) {
+        if timer.isActive && !onBreak && timer.currentLabel == tag { return }
+        let from = timer.isActive ? (onBreak ? "Break" : timer.currentLabel) : nil
+        timer.switchTo(tag)
+        ScreenCoach.shared?.recordManualNudge(from: from, to: tag, isRename: false, since: Date(), via: "popover-pill")
     }
 
     /// Dedicated quiet well for the running category and what Focus reads on screen,

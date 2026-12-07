@@ -133,23 +133,38 @@ struct WhereTimeWentSection: View {
         let prev = ledgers.prev
         let coverage = week.elapsedMinutes > 0 ? 1 - week.untrackedMinutes / week.elapsedMinutes : 0
 
+        let hasAnyData = !week.minutesByCategory.isEmpty || week.focusMinutes > 0
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                SectionTitle("Where time went", subtitle: "Every hour of the last 7 days in seven groups, against the week before. Underlines mark time away from the Mac; click a day to open it.")
+                SectionTitle("Where time went", subtitle: hasAnyData
+                             ? "Every hour of the last 7 days by category, against the week before. Underlines mark time away from the Mac; click a day to open it."
+                             : "Every hour of the last 7 days by category — builds automatically as Focus runs from your menu bar.")
                 Spacer()
-                Text("\(Int((coverage * 100).rounded()))% tracked")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(coverage >= 0.9 ? green : Color.secondaryText)
-                    .help("Share of the week's hours (so far) that have a category or Break")
+                if hasAnyData {
+                    Text("\(Int((coverage * 100).rounded()))% tracked")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(coverage >= 0.9 ? green : Color.secondaryText)
+                        .help("Share of the week's hours (so far) that have a category or Break")
+                }
             }
 
-            strips(week)
-            Divider().opacity(0.5)
-            groupTable(week, prev)
-            Divider().opacity(0.5)
-            WeekByWeekChart(sessions: store.sessions + live, endDay: endDay)
-            Divider().opacity(0.5)
-            statsGrid(week, prev)
+            if !hasAnyData {
+                Text("Nothing tracked this week yet. Work normally on your Mac and each day will fill in a 24-hour timeline strip, category breakdown, and week-over-week trends.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 6)
+            } else {
+                strips(week)
+                Divider().opacity(0.5)
+                groupTable(week, prev)
+                if prev.focusMinutes > 0 || week.focusBlocks.count >= 3 {
+                    Divider().opacity(0.5)
+                    WeekByWeekChart(sessions: store.sessions + live, endDay: endDay)
+                }
+                Divider().opacity(0.5)
+                statsGrid(week, prev)
+            }
         }
         .padding(16)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
@@ -206,11 +221,25 @@ struct WhereTimeWentSection: View {
 
     // MARK: - Hours by group
 
-    /// Always the same seven rows in the same order, so weeks read alike.
     private func groupTable(_ week: WeekLedger, _ prev: WeekLedger) -> some View {
-        let groups = CategoryGroup.allCases.filter { (week.minutesByGroup[$0] ?? 0) >= 1 || (prev.minutesByGroup[$0] ?? 0) >= 30 }
-        let maxM = max(1, groups.map { week.minutesByGroup[$0] ?? 0 }.max() ?? 1, week.untrackedMinutes)
+        let isLegacy = WorkspaceProfileStore.shared.isLegacyPersonalInstall
         let days = max(1, week.elapsedMinutes / 1440)
+        let lifeSet = Set(settings.lifeTags + [WeekLedger.breakKey])
+
+        let customFocusCats: [String] = isLegacy ? [] : Array(Set(
+            week.minutesByCategory.filter { !lifeSet.contains($0.key) && $0.value >= 1 }.keys
+        ).union(
+            prev.minutesByCategory.filter { !lifeSet.contains($0.key) && $0.value >= 30 }.keys
+        )).sorted { (week.minutesByCategory[$0] ?? 0) > (week.minutesByCategory[$1] ?? 0) }
+
+        let groupCandidates: [CategoryGroup] = isLegacy
+            ? CategoryGroup.allCases
+            : [.wellbeing, .sleep, .life, .freeTime]
+        let groups = groupCandidates.filter { (week.minutesByGroup[$0] ?? 0) >= 1 || (prev.minutesByGroup[$0] ?? 0) >= 30 }
+
+        let maxFocus = customFocusCats.map { week.minutesByCategory[$0] ?? 0 }.max() ?? 0
+        let maxGroup = groups.map { week.minutesByGroup[$0] ?? 0 }.max() ?? 0
+        let maxM = max(1, maxFocus, maxGroup, week.untrackedMinutes)
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -221,9 +250,14 @@ struct WhereTimeWentSection: View {
             }
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(Color.secondaryText)
+            ForEach(customFocusCats, id: \.self) { cat in
+                let now = week.minutesByCategory[cat] ?? 0
+                groupRow(name: cat, color: categoryColor(cat), inside: nil, minutes: now, max: maxM,
+                         perDay: now / days, delta: now - (prev.minutesByCategory[cat] ?? 0), good: 1, bold: true)
+            }
             ForEach(groups, id: \.self) { g in
                 let now = week.minutesByGroup[g] ?? 0
-                groupRow(name: g.rawValue, color: g.color, inside: inside(g, week), minutes: now, max: maxM,
+                groupRow(name: g.displayName, color: g.color, inside: inside(g, week), minutes: now, max: maxM,
                          perDay: now / days, delta: now - (prev.minutesByGroup[g] ?? 0), good: g.holdsFocus ? 1 : 0,
                          bold: g.holdsFocus)
             }
@@ -237,7 +271,7 @@ struct WhereTimeWentSection: View {
     private func inside(_ g: CategoryGroup, _ week: WeekLedger) -> String? {
         let parts = week.minutesByCategory.filter { WeekLedger.group($0.key) == g && $0.value >= 1 }
             .sorted { $0.value > $1.value }
-        guard !(parts.count == 1 && parts[0].key == g.rawValue), !parts.isEmpty else { return nil }
+        guard !(parts.count == 1 && parts[0].key == g.displayName), !parts.isEmpty else { return nil }
         return parts.map { p in
             let name = p.key == "Focus" ? "Unlabeled" : p.key
             let notFocus = g.holdsFocus && FocusCategories.isLife(p.key) ? " (not counted as focus)" : ""
@@ -301,8 +335,10 @@ struct WhereTimeWentSection: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 0) {
                 stat(hm(week.focusMinutes), "focus",
-                     sub: abs(focusDelta) >= 15 ? "\(focusDelta > 0 ? "+" : "−")\(hm(abs(focusDelta))) vs last wk" : "same as last wk",
-                     subColor: focusDelta >= 15 ? green : Color.secondaryText)
+                     sub: prev.focusMinutes < 1
+                        ? "first week tracked"
+                        : (abs(focusDelta) >= 15 ? "\(focusDelta > 0 ? "+" : "−")\(hm(abs(focusDelta))) vs last wk" : "same as last wk"),
+                     subColor: prev.focusMinutes >= 1 && focusDelta >= 15 ? green : Color.secondaryText)
                 stat(sleepAvg.map { hm($0 * 60) } ?? "–", "sleep a night",
                      sub: week.nights.isEmpty ? "log Sleep to see this" : "\(week.nights.count) night\(week.nights.count == 1 ? "" : "s") of 3 h or more")
                 stat(bed.map(clock) ?? "–", "bedtime",
@@ -474,7 +510,7 @@ struct WeekByWeekChart: View {
             ForEach(CategoryGroup.allCases, id: \.self) { g in
                 HStack(spacing: 5) {
                     Circle().fill(g.color).frame(width: 7, height: 7)
-                    Text(g.rawValue).font(.system(size: 11)).foregroundStyle(Color.secondaryText)
+                    Text(g.displayName).font(.system(size: 11)).foregroundStyle(Color.secondaryText)
                 }
             }
             HStack(spacing: 5) {
@@ -522,7 +558,7 @@ struct WeekByWeekChart: View {
             started = true
             for g in CategoryGroup.allCases {
                 let m = byGroup[g] ?? 0
-                if m > 0 { out.append(Slice(week: start, name: g.rawValue, color: g.color, hoursPerDay: m / 60 / days)) }
+                if m > 0 { out.append(Slice(week: start, name: g.displayName, color: g.color, hoursPerDay: m / 60 / days)) }
             }
             let untracked = max(0, days * 24 - tracked / 60) / days
             out.append(Slice(week: start, name: "Untracked", color: CategoryGroup.untrackedColor, hoursPerDay: untracked))

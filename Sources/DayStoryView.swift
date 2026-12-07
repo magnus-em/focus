@@ -49,6 +49,7 @@ final class DayStoryModel: ObservableObject {
         let allSpans = ScreenWatcher.shared.spans
         let allNotes = ScreenWatcher.shared.activityNotes
         let ignored = Set(ScreenWatcher.userIgnored.keys)
+        let ownBundles = ScreenWatcher.ownBundles
         let privateApps = ScreenWatcher.privateApps
         let awayIntervals = PresenceMonitor.shared.spans(from: start, to: min(end, now)).map { DateInterval(start: $0.start, end: $0.end) }
         let lifeSet = categories.subtracting(focus).union(["Break", "Leisure", "Admin", "Social", "Meals", "Sleep"])
@@ -65,7 +66,7 @@ final class DayStoryModel: ObservableObject {
                                            categories: categories, course: CoachCourse.resolver(observations, context: context))
                 let honesty = Self.computeHonesty(
                     start: start, end: screenEnd, tracked: tracked, focus: focus, life: lifeSet,
-                    liveSpans: allSpans, ignored: ignored, privateApps: privateApps, away: awayIntervals
+                    liveSpans: allSpans, ignored: ignored, ownBundles: ownBundles, privateApps: privateApps, away: awayIntervals
                 )
                 return (Lanes(tracked: tracked, screen: screen, events: events), story, honesty)
             }.value
@@ -85,13 +86,15 @@ final class DayStoryModel: ObservableObject {
         life: Set<String>,
         liveSpans: [ScreenSpan],
         ignored: Set<String>,
+        ownBundles: Set<String>,
         privateApps: Set<String>,
         away: [DateInterval]
     ) -> Honesty {
         guard end > start else { return Honesty() }
         let archived = ScreenArchive.spans(from: start, to: end)
         let spans = (archived + liveSpans).filter {
-            $0.end > start && $0.start < end && !ignored.contains($0.bundleID) && !$0.bundleID.hasPrefix("ios:")
+            $0.end > start && $0.start < end && !ignored.contains($0.bundleID)
+                && !ownBundles.contains($0.bundleID) && !$0.bundleID.hasPrefix("ios:")
         }
         let labels = spans.map {
             WindowTimeline.Label(
@@ -103,7 +106,7 @@ final class DayStoryModel: ObservableObject {
         let appNames = Dictionary(spans.map { ($0.bundleID, $0.app) }, uniquingKeysWith: { a, _ in a })
         let events = WindowTimelineRecorder.events(from: start, to: end)
         let timelineSegs = WindowTimeline.segments(events, away: away, from: start, to: end)
-            .filter { !ignored.contains($0.bundle) }
+            .filter { !ignored.contains($0.bundle) && !ownBundles.contains($0.bundle) }
         let labeled = WindowTimeline.label(timelineSegs, with: labels, privateBundles: privateApps)
         let covered = timelineSegs.map { DateInterval(start: $0.start, end: $0.end) }
         let fallback = Insights.segments(fromReadings: labels.filter { l in
@@ -315,7 +318,7 @@ struct DayStoryPage: View {
                     Text(headlineCaption(story)).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondaryText)
                     if story.hasCoach {
                         Image(systemName: "info.circle").font(.system(size: 12)).foregroundStyle(Color.secondaryText)
-                            .help("Focus uses an AI model (xAI's Grok) to read your timer log and what's on your screen, then writes this summary, the notes under each stretch and what you learned. Settings → AI turns it off.")
+                            .help("Focus uses an AI model (xAI's Grok) to read your timer log and what's on your screen, then writes this summary, the notes under each stretch and what you learned. Settings → Tracking → Cloud AI turns it off.")
                             .accessibilityLabel("About these notes")
                     }
                 }

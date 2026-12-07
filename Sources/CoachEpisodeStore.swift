@@ -66,7 +66,7 @@ final class CoachEpisodeStore: ObservableObject {
     }
     private func allowed(_ row: ScreenJournal.Row) -> Bool {
         enabled && row.cloudEligible && !ScreenWatcher.privateApps.contains(row.bundle)
-            && ScreenWatcher.userIgnored[row.bundle] == nil && row.bundle != ScreenWatcher.ownBundle
+            && ScreenWatcher.userIgnored[row.bundle] == nil && !ScreenWatcher.isOwnBundle(row.bundle)
             && row.at >= Date().addingTimeInterval(-7 * 86400)
     }
     private func observe(_ row: ScreenJournal.Row) {

@@ -57,6 +57,7 @@ final class InsightsStore: ObservableObject {
     func start() {
         guard goalSub == nil else { return }
         goalSub = GoalsStore.shared.changed.debounce(for: .seconds(600), scheduler: DispatchQueue.main).sink { [weak self] in
+            guard ScreenCoach.shared?.appSettings.hasCompletedOnboarding == true else { return }
             Task { await self?.write(reason: "goals changed") }
         }
         Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { [weak self] _ in
@@ -80,8 +81,9 @@ final class InsightsStore: ObservableObject {
         if visible == 0 { timer?.invalidate(); timer = nil }
     }
 
-    /// Sunday from 8 PM, or any time a week has passed since the last report.
+    /// Sunday from 8 PM, or any time a week has passed since the last report (only once onboarding is done and real activity exists).
     private func weeklyCheck() {
+        guard ScreenCoach.shared?.appSettings.hasCompletedOnboarding == true else { return }
         let now = Date()
         let cal = Calendar.current
         let last = reports.first { $0.author == "Focus" }?.writtenAt ?? .distantPast
@@ -183,7 +185,7 @@ final class InsightsStore: ObservableObject {
         return await Task.detached(priority: .utility) {
             let spans = (ScreenArchive.spans(from: period.start, to: period.end) + live)
                 .filter { !skip.contains($0.bundleID) && $0.summary != "Private" && !$0.bundleID.hasPrefix("ios:")
-                    && ($0.bundleID != ScreenWatcher.ownBundle || $0.source == "in-app") }
+                    && (!ScreenWatcher.isOwnBundle($0.bundleID) || $0.source == "in-app") }
                 .map { ReadingAccuracy.Span(start: $0.start, end: $0.end, window: ScreenWatcher.memoryKey(bundle: $0.bundleID, title: $0.title),
                                             category: $0.category, uncertain: $0.uncertain ?? false) }
             let switches = PromptLog.scorecardCards(since: period.start).filter(\.automatic)
@@ -290,13 +292,17 @@ final class InsightsStore: ObservableObject {
 
     func write(reason: String) async {
         guard !writing else { return }
+        let p = Self.lastSevenDays()
+        let (factsText, summary) = await facts(period: p)
+        // Skip automatic background reports until the user has real activity logged (avoids empty Day-1 reports).
+        if reason != "asked", summary.trackedFocusMinutes + summary.confirmedMinutes < 30 {
+            return
+        }
         writing = true
         writeStatus = "Writing…"
         defer { writing = false }
-        let p = Self.lastSevenDays()
-        let (facts, _) = await facts(period: p)
         do {
-            let r = try await InsightsWriter.write(facts: facts, period: p)
+            let r = try await InsightsWriter.write(facts: factsText, period: p)
             try Self.save(r)
             reports = Self.loadReports()
             writeStatus = "Written by \(r.model)\(r.costUSD.map { String(format: " for $%.2f", $0) } ?? "")"

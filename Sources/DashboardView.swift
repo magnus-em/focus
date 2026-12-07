@@ -354,6 +354,8 @@ struct DashboardView: View {
     @State private var editingEvent: DayEvent? = nil
     @State private var selectedDay: Date = Calendar.current.startOfDay(for: Date())
     @State private var reviewTargetForDashboard: DayRecord? = nil
+    @State private var showAskChatSheet = false
+    @State private var askChatInitialPrompt: String? = nil
     /// The gallery's pick, which shouldn't change the user's.
     @State private var layoutOverride: String?
     private var layout: String { layoutOverride ?? "calendar" }
@@ -653,6 +655,9 @@ struct DashboardView: View {
             )
             .frame(width: 360, height: 320)
         }
+        .sheet(isPresented: $showAskChatSheet) {
+            CoachChatSheet(initialPrompt: askChatInitialPrompt)
+        }
     }
 
     // MARK: - Sidebar
@@ -707,20 +712,14 @@ struct DashboardView: View {
                 }
                 sidebarRow(.settings)
                 let showMathSprint = profileStore.isEnabled(.interviewPrep)
-                let showEodReview = settings.commitmentEnabled || profileStore.isLegacyPersonalInstall
-                if showMathSprint || showEodReview {
-                    HStack(spacing: 6) {
-                        Menu {
-                            if showMathSprint {
-                                Button { openZetamac() } label: { Label("Math Sprint", systemImage: "plus.forwardslash.minus") }
-                            }
-                            if showMathSprint && showEodReview {
-                                Divider()
-                            }
-                            if showEodReview {
-                                Button { openReview() } label: { Label("End of Day Review", systemImage: "moon") }
-                            }
-                        } label: {
+                HStack(spacing: 6) {
+                    Menu {
+                        if showMathSprint {
+                            Button { openZetamac() } label: { Label("Math Sprint", systemImage: "plus.forwardslash.minus") }
+                            Divider()
+                        }
+                        Button { openReview() } label: { Label("End of Day Review", systemImage: "moon") }
+                    } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "ellipsis.circle")
                                     .font(.system(size: 13, weight: .medium))
@@ -740,7 +739,6 @@ struct DashboardView: View {
                         .menuStyle(.button)
                         .buttonStyle(.plainHit)
                         .menuIndicator(.hidden)
-                    }
                 }
             }
             .padding(.horizontal, 10)
@@ -1218,16 +1216,27 @@ struct DashboardView: View {
                 scrollTo: { id in withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) } },
                 selectDay: { selectedDay = $0 },
                 edit: perform,
-                openCoach: { openAskPrompt("Give me an honest briefing on today's Focus data and what I should work on next using focus_briefing.", context: nil) },
+                openCoach: {
+                    if profileStore.isLegacyPersonalInstall {
+                        openAskPrompt("Give me an honest briefing on today's Focus data and what I should work on next using focus_briefing.", context: nil)
+                    } else {
+                        askChatInitialPrompt = nil
+                        showAskChatSheet = true
+                    }
+                },
+                openReview: openReview,
                 prep: prepStore,
                 openPrep: { destination = .prep })
             if isSelectedDayToday && (profileStore.isEnabled(.strategist) || profileStore.isLegacyPersonalInstall) {
                 NextBlockSummary(day: selectedDay)
             }
             Button { showTimeline.toggle() } label: {
+                let dayReadings = screenWatcher.activities(from: selectedDay, to: Calendar.current.date(byAdding: .day, value: 1, to: selectedDay)!).count
                 HStack(spacing: 10) {
                     SectionTitle("Screen details",
-                                 subtitle: "Every screenshot's label, the activity log with its notes, and the minute-by-minute timeline")
+                                 subtitle: dayReadings > 0
+                                    ? "\(dayReadings) activity stretch\(dayReadings == 1 ? "" : "es") read on screen · live working context, evidence, and minute-by-minute timeline"
+                                    : "Every screenshot's label, live working context, activity log, and minute-by-minute timeline")
                     Text(showTimeline ? "Hide" : "Show").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.accentColor)
                     Image(systemName: showTimeline ? "chevron.up" : "chevron.down")
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.secondaryText)
@@ -1877,6 +1886,39 @@ private struct SidebarTimerCard: View {
                     .buttonStyle(.plainHit)
                     .help("Take a break")
                     .accessibilityLabel("Take a break")
+                }
+            }
+
+            let quickFocus = settings.tags.filter { !settings.lifeTags.contains($0) }
+            if !quickFocus.isEmpty {
+                FlowLayout(spacing: 4) {
+                    ForEach(quickFocus.prefix(6), id: \.self) { tag in
+                        let selected = timer.isActive && !onBreak && timer.currentLabel == tag
+                        let c = categoryColor(tag)
+                        Button {
+                            guard !selected else { return }
+                            let from = timer.isActive ? (onBreak ? "Break" : timer.currentLabel) : nil
+                            timer.switchTo(tag)
+                            ScreenCoach.shared?.recordManualNudge(from: from, to: tag, isRename: false, since: Date(), via: "sidebar-pill")
+                        } label: {
+                            HStack(spacing: 4) {
+                                Circle().fill(c).frame(width: 5, height: 5)
+                                Text(tag)
+                                    .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(selected ? c : Color.secondaryText)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(
+                                Capsule()
+                                    .fill(selected ? c.opacity(0.16) : Color.primary.opacity(0.05))
+                                    .overlay(Capsule().strokeBorder(selected ? c.opacity(0.4) : .clear, lineWidth: 0.8))
+                            )
+                        }
+                        .buttonStyle(.plainHit)
+                        .help(selected ? "Currently tracking \(tag)" : "Switch to \(tag)")
+                    }
                 }
             }
         }
@@ -2692,36 +2734,44 @@ struct InsightsSection: View {
 
     var body: some View {
         let list = hours
+        let totalFocus = list.reduce(0.0) { $0 + $1.focus }
         let peak = max(list.map(\.focus).max() ?? 1, 1)
         let best = bestWindow(list)
         VStack(alignment: .leading, spacing: 12) {
             SectionTitle("When you focus best", subtitle: "Focus by hour of day over the last 4 weeks. Orange marks time the screen showed you off-task.")
-            if let best {
-                Text("\(clock(best.start))–\(clock(best.start + 3)): the most focus with the fewest drifts over the last 4 weeks (\(String(format: "%.1f", best.rate)) min off-task per focus hour). Put the hardest work there.")
-                    .font(.system(size: 13)).foregroundStyle(Color.secondaryText).fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(alignment: .bottom, spacing: 3) {
-                ForEach(list, id: \.hour) { h in
-                    let inBest = best.map { h.hour >= $0.start && h.hour < $0.start + 3 } ?? false
-                    VStack(spacing: 2) {
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(inBest ? Color.good : Color.primary.opacity(0.25))
-                            .frame(height: max(2, 70 * h.focus / peak))
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(Color.orange.opacity(h.drift > 0 ? 0.8 : 0))
-                            .frame(height: min(10, h.drift / 3))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .help("\(clock(h.hour)): \(durationText(minutes: h.focus)) focus, \(durationText(minutes: h.drift)) off-task (4 weeks)")
+            if totalFocus < 1 {
+                Text("Focus learns which hours of the day produce your longest, cleanest stretches once you have a few blocks logged.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                if let best {
+                    Text("\(clock(best.start))–\(clock(best.start + 3)): the most focus with the fewest drifts over the last 4 weeks (\(String(format: "%.1f", best.rate)) min off-task per focus hour). Put the hardest work there.")
+                        .font(.system(size: 13)).foregroundStyle(Color.secondaryText).fixedSize(horizontal: false, vertical: true)
                 }
+                HStack(alignment: .bottom, spacing: 3) {
+                    ForEach(list, id: \.hour) { h in
+                        let inBest = best.map { h.hour >= $0.start && h.hour < $0.start + 3 } ?? false
+                        VStack(spacing: 2) {
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(inBest ? Color.good : Color.primary.opacity(0.25))
+                                .frame(height: max(2, 70 * h.focus / peak))
+                            RoundedRectangle(cornerRadius: 1.5)
+                                .fill(Color.orange.opacity(h.drift > 0 ? 0.8 : 0))
+                                .frame(height: min(10, h.drift / 3))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .help("\(clock(h.hour)): \(durationText(minutes: h.focus)) focus, \(durationText(minutes: h.drift)) off-task (4 weeks)")
+                    }
+                }
+                .frame(height: 84, alignment: .bottom)
+                HStack {
+                    Text(clock(0)); Spacer(); Text(clock(6)); Spacer(); Text(clock(12)); Spacer(); Text(clock(18)); Spacer(); Text(clock(23))
+                }
+                .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
             }
-            .frame(height: 84, alignment: .bottom)
-            HStack {
-                Text(clock(0)); Spacer(); Text(clock(6)); Spacer(); Text(clock(12)); Spacer(); Text(clock(18)); Spacer(); Text(clock(23))
-            }
-            .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
             Divider()
-            letter
+            letter(hasFocus: totalFocus >= 15)
         }
         .padding(16)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.background.secondary))
@@ -2733,7 +2783,7 @@ struct InsightsSection: View {
     }
 
     @ViewBuilder
-    private var letter: some View {
+    private func letter(hasFocus: Bool) -> some View {
         let parts = letterData.split(separator: "\u{1F}", maxSplits: 1).map(String.init)
         if parts.count == 2, parts[0] == weekKey {
             VStack(alignment: .leading, spacing: 6) {
@@ -2741,14 +2791,19 @@ struct InsightsSection: View {
                 Text(parts[1]).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
         } else if Coach.client != nil || RecallCoach.isConfigured {
-            HStack {
-                Button(writing ? "Writing…" : "Write this week's letter") { Task { await write() } }
-                    .buttonStyle(.plainHit).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.indigo)
-                    .disabled(writing)
-                if !error.isEmpty { Text(error).font(.system(size: 12)).foregroundStyle(Color.secondaryText).lineLimit(1) }
+            if hasFocus {
+                HStack {
+                    Button(writing ? "Writing…" : "Write this week's letter") { Task { await write() } }
+                        .buttonStyle(.plainHit).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.indigo)
+                        .disabled(writing)
+                    if !error.isEmpty { Text(error).font(.system(size: 12)).foregroundStyle(Color.secondaryText).lineLimit(1) }
+                }
+            } else {
+                Text("Once you have 15+ minutes of focus logged, Focus can write a weekly synthesis letter here.")
+                    .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
             }
         } else {
-            Text("Turn on cloud AI in Settings → AI for a weekly letter written from your week.")
+            Text("Turn on Cloud AI in Settings → Tracking for a weekly letter written from your week.")
                 .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
         }
     }

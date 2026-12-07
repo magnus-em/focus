@@ -304,7 +304,7 @@ public enum WorkContext {
             let combinedForGuard = signal.title + "\n" + signal.topic + "\n" + signal.summary
             guard !ScreenClassificationPolicy.showsNoTask(app: signal.app, title: signal.title),
                   !ScreenClassificationPolicy.isPersonalMediaApp(app: signal.app),
-                  !ScreenClassificationPolicy.isFocusProjectWork(title: signal.title, text: signal.text + "\n" + combinedForGuard),
+                  !(WorkspaceTaxonomy.enableFocusProjectAdminRule && ScreenClassificationPolicy.isFocusProjectWork(title: signal.title, text: signal.text + "\n" + combinedForGuard)),
                   !ScreenClassificationPolicy.isSocialFeed(title: signal.title),
                   !ScreenClassificationPolicy.isYouTubeHome(title: signal.title),
                   !ScreenClassificationPolicy.isShopping(title: signal.title, text: signal.text),
@@ -583,7 +583,7 @@ public enum WorkContext {
             // Hard safety invariants always win.
             guard !ScreenClassificationPolicy.showsNoTask(app: app, title: title),
                   !ScreenClassificationPolicy.isPersonalMediaApp(app: app),
-                  !ScreenClassificationPolicy.isFocusProjectWork(title: title, text: text),
+                  !(WorkspaceTaxonomy.enableFocusProjectAdminRule && ScreenClassificationPolicy.isFocusProjectWork(title: title, text: text)),
                   !ScreenClassificationPolicy.isSocialFeed(title: title),
                   !ScreenClassificationPolicy.isYouTubeHome(title: title),
                   !ScreenClassificationPolicy.isShopping(title: title, text: text),

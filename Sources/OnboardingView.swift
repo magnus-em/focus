@@ -47,8 +47,12 @@ struct OnboardingView: View {
     @State private var step = 0
     @State private var draftDisplayName: String = ""
     @State private var draftDescription: String = ""
+    @State private var draftCategories: [String] = []
+    @State private var didManuallyEditCategories = false
+    @State private var newCategoryInput: String = ""
+    @State private var categoryInputError: String? = nil
     @State private var synthesizedPlan: TaxonomyEvolver.InitialPlan?
-    @State private var synthesizing = false
+    @State private var suggestingWithAI = false
     @State private var draftInviteCode: String = ""
     @State private var screenPermissionGranted = CGPreflightScreenCaptureAccess()
     @State private var requestedScreenAccess = false
@@ -64,6 +68,7 @@ struct OnboardingView: View {
     private static let draftStepKey = "onboarding.draftStep"
     private static let draftNameKey = "onboarding.draftName"
     private static let draftDescKey = "onboarding.draftDescription"
+    private static let draftCatsKey = "onboarding.draftCategories"
     private static let draftPlanKey = "onboarding.draftPlan"
 
     private static let examplePrompts: [(label: String, text: String)] = [
@@ -119,10 +124,22 @@ struct OnboardingView: View {
             if draftDescription.isEmpty && !profileStore.profile.userLifeDescription.isEmpty {
                 draftDescription = profileStore.profile.userLifeDescription
             }
+            if draftCategories.isEmpty {
+                if let plan = synthesizedPlan {
+                    draftCategories = plan.categories.map(\.name)
+                } else {
+                    draftCategories = TaxonomyEvolver.synthesizeHeuristic(description: draftDescription).categories.map(\.name)
+                }
+            }
             if let pending = social.pendingInviteCode, !pending.isEmpty {
                 draftInviteCode = pending
             }
             screenPermissionGranted = CGPreflightScreenCaptureAccess()
+        }
+        .onChange(of: draftDescription) { _, newValue in
+            if !didManuallyEditCategories {
+                draftCategories = TaxonomyEvolver.synthesizeHeuristic(description: newValue).categories.map(\.name)
+            }
         }
         .onReceive(permissionTimer) { _ in
             if step == 2 {
@@ -155,6 +172,7 @@ struct OnboardingView: View {
         d.set(nextStep, forKey: Self.draftStepKey)
         d.set(draftDisplayName, forKey: Self.draftNameKey)
         d.set(draftDescription, forKey: Self.draftDescKey)
+        d.set(draftCategories, forKey: Self.draftCatsKey)
         if let plan, let data = try? JSONEncoder().encode(plan) {
             d.set(data, forKey: Self.draftPlanKey)
         }
@@ -167,6 +185,10 @@ struct OnboardingView: View {
         }
         if let desc = d.string(forKey: Self.draftDescKey), !desc.isEmpty {
             draftDescription = desc
+        }
+        if let savedCats = d.stringArray(forKey: Self.draftCatsKey), !savedCats.isEmpty {
+            draftCategories = savedCats
+            didManuallyEditCategories = true
         }
         if let data = d.data(forKey: Self.draftPlanKey),
            let plan = try? JSONDecoder().decode(TaxonomyEvolver.InitialPlan.self, from: data) {
@@ -183,21 +205,78 @@ struct OnboardingView: View {
         d.removeObject(forKey: Self.draftStepKey)
         d.removeObject(forKey: Self.draftNameKey)
         d.removeObject(forKey: Self.draftDescKey)
+        d.removeObject(forKey: Self.draftCatsKey)
         d.removeObject(forKey: Self.draftPlanKey)
     }
 
     // MARK: - Actions
 
-    private func advanceFromLifeStep() {
-        guard !synthesizing else { return }
-        synthesizing = true
+    private func addCustomCategory() {
+        let clean = TaxonomyEvolver.sanitizeCategoryName(newCategoryInput)
+        guard !clean.isEmpty else { return }
+        if TaxonomyEvolver.reservedLifeNames.contains(clean.lowercased()) {
+            categoryInputError = "\(clean) is already tracked automatically as an everyday life category."
+            return
+        }
+        if draftCategories.contains(where: { $0.caseInsensitiveCompare(clean) == .orderedSame }) {
+            categoryInputError = "\(clean) is already in your list."
+            return
+        }
+        if draftCategories.count >= TaxonomyEvolver.maxFocusCategories {
+            categoryInputError = "Keep it to \(TaxonomyEvolver.maxFocusCategories) core categories — Focus can refine them as you work."
+            return
+        }
+        draftCategories.append(clean)
+        didManuallyEditCategories = true
+        newCategoryInput = ""
+        categoryInputError = nil
+    }
+
+    private func removeCategory(_ name: String) {
+        guard draftCategories.count > TaxonomyEvolver.minFocusCategories else {
+            categoryInputError = "Keep at least \(TaxonomyEvolver.minFocusCategories) categories so Focus can separate your work."
+            return
+        }
+        draftCategories.removeAll { $0 == name }
+        didManuallyEditCategories = true
+        categoryInputError = nil
+    }
+
+    private func suggestCategoriesWithAI() {
+        guard !suggestingWithAI, let client = Coach.client else { return }
         let desc = trimmedDescription
+        guard desc.count >= 10 else { return }
+        suggestingWithAI = true
+        categoryInputError = nil
         Task { @MainActor in
-            let plan = await TaxonomyEvolver.synthesizeInitial(description: desc, grokClient: Coach.client)
+            let plan = await TaxonomyEvolver.synthesizeInitial(description: desc, grokClient: client)
             synthesizedPlan = plan
-            saveDraft(nextStep: 2, plan: plan)
-            synthesizing = false
-            withAnimation(.easeInOut(duration: 0.2)) { step = 2 }
+            draftCategories = plan.categories.map(\.name)
+            didManuallyEditCategories = false
+            suggestingWithAI = false
+        }
+    }
+
+    /// Instant step transition — builds the plan immediately from the user's chosen categories
+    /// and enriches classifier hints/appPriors silently in the background if Grok is enabled.
+    private func advanceFromLifeStep() {
+        let desc = trimmedDescription
+        let plan = TaxonomyEvolver.makeCustomPlan(categoryNames: draftCategories, description: desc)
+        synthesizedPlan = plan
+        saveDraft(nextStep: 2, plan: plan)
+        withAnimation(.easeInOut(duration: 0.2)) { step = 2 }
+
+        if let client = Coach.client, !desc.isEmpty {
+            Task { @MainActor in
+                if let enriched = await TaxonomyEvolver.enrichCustomCategories(plan: plan, description: desc, grokClient: client) {
+                    synthesizedPlan = enriched
+                    if settings.hasCompletedOnboarding {
+                        profileStore.applyEnrichedHints(from: enriched)
+                    } else {
+                        saveDraft(nextStep: step, plan: enriched)
+                    }
+                }
+            }
         }
     }
 
@@ -223,7 +302,7 @@ struct OnboardingView: View {
         guard !finishing else { return }
         finishing = true
         Task { @MainActor in
-            let plan = synthesizedPlan ?? TaxonomyEvolver.synthesizeHeuristic(description: trimmedDescription)
+            let plan = synthesizedPlan ?? TaxonomyEvolver.makeCustomPlan(categoryNames: draftCategories, description: trimmedDescription)
             profileStore.finishOnboardingFromPlan(plan, userDescription: trimmedDescription, settings: settings)
             clearDraft()
 
@@ -308,7 +387,6 @@ struct OnboardingView: View {
                 }
             } label: {
                 let ctaLabel: String = {
-                    if synthesizing { return "Personalizing…" }
                     if finishing { return "Opening…" }
                     if step == 0 { return "Get Started" }
                     if step < totalSteps - 1 { return "Continue" }
@@ -322,7 +400,7 @@ struct OnboardingView: View {
                     .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(continueEnabled ? accent : Color.secondary.opacity(0.3)))
             }
             .buttonStyle(.plainHit)
-            .disabled(!continueEnabled || synthesizing || finishing || joiningPod)
+            .disabled(!continueEnabled || finishing || joiningPod)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 14)
@@ -330,92 +408,136 @@ struct OnboardingView: View {
 
     private var continueEnabled: Bool {
         switch step {
-        case 1: return !trimmedName.isEmpty
+        case 1: return !trimmedName.isEmpty && draftCategories.count >= TaxonomyEvolver.minFocusCategories
         default: return true
         }
     }
 
-    // MARK: - Step 0: Teach What Focus Actually Does
+    // MARK: - Step 0: Teach What Focus Actually Does & Where It Lives
 
     private var howFocusWorksPage: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Focus tracks your real work automatically.")
-                    .font(.system(size: 26, weight: .bold))
+                Text("Focus tracks everything you do — automatically.")
+                    .font(.system(size: 25, weight: .bold))
                     .fixedSize(horizontal: false, vertical: true)
-                Text("No timers to remember, no manual spreadsheets — just use your Mac normally and Focus builds an honest record of your day.")
-                    .font(.system(size: 13.5))
+                Text("No timers to remember and no manual logging. Just work on your Mac normally while Focus builds an honest record of your day from your menu bar.")
+                    .font(.system(size: 13))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            VStack(alignment: .leading, spacing: 14) {
+            menuBarPreviewCard
+
+            VStack(alignment: .leading, spacing: 10) {
                 pillarCard(
-                    icon: "sparkles",
+                    icon: "menubar.rectangle",
                     color: accent,
-                    title: "Hands-free tracking from your menu bar",
-                    body: "Focus reads what's on your screen locally on your Mac, starts and switches blocks on its own, and stops automatically when you close your lid."
+                    title: "Runs quietly from your menu bar",
+                    body: "Focus reads what's on your screen locally, starts and switches blocks automatically, and pauses when you step away. Click the menu bar anytime to switch activity in 1 click."
                 )
                 pillarCard(
                     icon: "flame.fill",
                     color: CategoryGroup.career.color,
-                    title: "Honest focus vs. scrolling truth",
-                    body: "Measures real unbroken deep stretches, catches you gently when YouTube, Reddit, or X pull you off task, and shows how much work you actually got done."
+                    title: "Sees how long you can actually stay focused",
+                    body: "Measures your longest unbroken stretches without distractions, catches you gently when YouTube, Reddit, or X pull you off task, and shows your real deep work vs. scrolling."
+                )
+                pillarCard(
+                    icon: "wand.and.stars",
+                    color: CategoryGroup.learning.color,
+                    title: "Learns your workflow & adapts categories",
+                    body: "At the end of each day, review your timeline and see whether you need new categories — Focus also refines them automatically as it watches your real apps, papers, and code."
                 )
                 pillarCard(
                     icon: "person.2.fill",
                     color: Color.good,
                     title: "Private accountability in Circle",
-                    body: "See verified Focus & Deep rings and daily category timelines side by side with brothers or close friends. Screenshots, window titles, and URLs never leave your Mac."
+                    body: "Share only verified focus rings and your category timeline with friends. Raw screenshots, window titles, and URLs never leave your Mac."
                 )
             }
+        }
+    }
 
+    private var menuBarPreviewCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Image(systemName: "wand.and.stars")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(accent)
-                Text("Next, tell Focus briefly what your days look like — it will figure out your categories and keep refining them automatically as it watches you work.")
+                HStack(spacing: 6) {
+                    Circle().fill(Color.primary.opacity(0.18)).frame(width: 7, height: 7)
+                    Circle().fill(Color.primary.opacity(0.18)).frame(width: 7, height: 7)
+                    Circle().fill(Color.primary.opacity(0.18)).frame(width: 7, height: 7)
+                }
+                Spacer()
+                HStack(spacing: 7) {
+                    Circle().fill(accent).frame(width: 7, height: 7)
+                    Text("Research")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Text("34:12")
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
+                    Text("·")
+                        .foregroundStyle(Color.secondaryText)
+                    Label("34m", systemImage: "flame.fill")
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Color.orange)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule()
+                        .fill(accent.opacity(0.14))
+                        .overlay(Capsule().strokeBorder(accent.opacity(0.45), lineWidth: 1))
+                )
+                Image(systemName: "wifi")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.secondaryText)
+                Text("2:15 PM")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Color.secondaryText)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
+
+            Text("Look at the top of your screen once you start — Focus lives in your menu bar so you don't even have to keep this window open.")
+                .font(.system(size: 11.5))
+                .foregroundStyle(Color.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(accent.opacity(0.06)))
+    }
+
+    private func pillarCard(icon: String, color: Color, title: String, body: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(color.opacity(0.14))
+                    .frame(width: 34, height: 34)
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(color)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                Text(body)
                     .font(.system(size: 12))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(accent.opacity(0.08)))
         }
-    }
-
-    private func pillarCard(icon: String, color: Color, title: String, body: String) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(color.opacity(0.14))
-                    .frame(width: 38, height: 38)
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(color)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 14.5, weight: .semibold))
-                Text(body)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Color.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(14)
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Color.primary.opacity(0.04)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.04)))
     }
 
-    // MARK: - Step 1: Natural-Language Life & Work Setup
+    // MARK: - Step 1: Natural-Language Life & Custom Categories Setup
 
     private var tellFocusAboutYourLifePage: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Tell Focus about your work")
                     .font(.system(size: 24, weight: .bold))
-                Text("Describe your days, projects, classes, or distractions in plain English. You don't have to design categories — Focus uses this as guidance and adapts as it observes you.")
+                Text("Describe your days in plain English, or type the exact categories you want to track. Focus adapts as it watches you work.")
                     .font(.system(size: 13))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -428,7 +550,7 @@ struct OnboardingView: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 14))
                     .padding(.horizontal, 12)
-                    .frame(height: 38)
+                    .frame(height: 36)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -436,27 +558,27 @@ struct OnboardingView: View {
                     )
             }
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 7) {
                 Text("What do your days look like, and what are you trying to track or avoid?")
                     .font(.system(size: 13, weight: .semibold))
 
                 ZStack(alignment: .topLeading) {
                     TextEditor(text: $draftDescription)
-                        .font(.system(size: 13.5))
+                        .font(.system(size: 13))
                         .scrollContentBackground(.hidden)
-                        .padding(10)
-                        .frame(minHeight: 118, maxHeight: 150)
+                        .padding(9)
+                        .frame(minHeight: 84, maxHeight: 112)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
                         )
                     if trimmedDescription.isEmpty {
-                        Text("e.g. \"I'm a 1st-year grad student doing theoretical chemistry research, taking Quantum Mechanics classes, reading papers, running Python sims, and trying to stop scrolling YouTube and Reddit.\"")
-                            .font(.system(size: 13))
+                        Text("e.g. \"1st-year theoretical chemistry PhD student taking quantum mechanics classes, running Python simulations, reading papers, and trying to stop scrolling YouTube and Reddit.\"")
+                            .font(.system(size: 12.5))
                             .foregroundStyle(Color.secondaryText.opacity(0.65))
-                            .padding(.horizontal, 15)
-                            .padding(.vertical, 18)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 16)
                             .allowsHitTesting(false)
                     }
                 }
@@ -467,6 +589,7 @@ struct OnboardingView: View {
                         .foregroundStyle(Color.secondaryText)
                     ForEach(Self.examplePrompts, id: \.label) { ex in
                         Button(ex.label) {
+                            didManuallyEditCategories = false
                             draftDescription = ex.text
                         }
                         .font(.system(size: 11.5, weight: .medium))
@@ -479,10 +602,91 @@ struct OnboardingView: View {
                 }
             }
 
-            Text("Everyday life (Meals, Break, Sleep, Admin, Leisure/scrolling) is tracked automatically — just mention the work that matters to you.")
-                .font(.system(size: 11.5))
-                .foregroundStyle(Color.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Categories Focus will track")
+                        .font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    if Coach.client != nil && trimmedDescription.count >= 10 {
+                        Button {
+                            suggestCategoriesWithAI()
+                        } label: {
+                            HStack(spacing: 5) {
+                                if suggestingWithAI {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Image(systemName: "sparkles").font(.system(size: 10.5, weight: .semibold))
+                                }
+                                Text(suggestingWithAI ? "Suggesting…" : "Suggest from description")
+                                    .font(.system(size: 11, weight: .medium))
+                            }
+                            .foregroundStyle(accent)
+                        }
+                        .buttonStyle(.plainHit)
+                        .disabled(suggestingWithAI)
+                    }
+                }
+
+                FlowLayout(spacing: 7) {
+                    ForEach(draftCategories, id: \.self) { cat in
+                        HStack(spacing: 5) {
+                            Text(cat)
+                                .font(.system(size: 12.5, weight: .semibold))
+                            if draftCategories.count > TaxonomyEvolver.minFocusCategories {
+                                Button {
+                                    removeCategory(cat)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(accent.opacity(0.75))
+                                }
+                                .buttonStyle(.plainHit)
+                                .help("Remove \(cat)")
+                            }
+                        }
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(accent.opacity(0.12)))
+                    }
+                }
+
+                if draftCategories.count < TaxonomyEvolver.maxFocusCategories {
+                    HStack(spacing: 8) {
+                        TextField("Add your own category (e.g. Lab, Psets, Writing)…", text: $newCategoryInput)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12.5))
+                            .padding(.horizontal, 10)
+                            .frame(height: 32)
+                            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.06)))
+                            .onSubmit { addCustomCategory() }
+
+                        Button("Add") {
+                            addCustomCategory()
+                        }
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(newCategoryInput.trimmingCharacters(in: .whitespaces).isEmpty ? Color.secondaryText : accent)
+                        .padding(.horizontal, 12)
+                        .frame(height: 32)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.07)))
+                        .buttonStyle(.plainHit)
+                        .disabled(newCategoryInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+
+                if let err = categoryInputError {
+                    Text(err)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.attention)
+                }
+
+                Text("These categories are what appear on your daily timeline — and what gets shared with friends in Circle. Everyday life (Meals, Break, Sleep, Admin, Leisure/scrolling) is tracked automatically, and you can refine categories at the end of any day.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.04)))
         }
     }
 

@@ -192,7 +192,7 @@ struct StatsView: View {
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 6) {
                                 Circle().fill(e.group.color).frame(width: 6, height: 6)
-                                Text(e.group.rawValue).font(.system(size: 13, weight: .medium))
+                                Text(e.group.displayName).font(.system(size: 13, weight: .medium))
                                 Spacer()
                                 Text(formatMinutes(e.minutes))
                                     .font(.system(size: 13).monospacedDigit())

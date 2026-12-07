@@ -210,7 +210,7 @@ final class TaxonomyEvolutionStore: ObservableObject {
         let liveSpans = ScreenWatcher.shared.spans
         let ignored = Set(ScreenWatcher.userIgnored.keys)
         let privateApps = ScreenWatcher.privateApps
-        let ownBundle = ScreenWatcher.ownBundle
+        let ownBundles = ScreenWatcher.ownBundles
         let threads = WorkContextStore.shared.activeThreads.prefix(8).map { "\($0.title) [\($0.category)]" }
 
         return await Task.detached(priority: .utility) {
@@ -219,7 +219,7 @@ final class TaxonomyEvolutionStore: ObservableObject {
                 $0.end > start && $0.start < now
                     && !ignored.contains($0.bundleID)
                     && !privateApps.contains($0.bundleID)
-                    && $0.bundleID != ownBundle
+                    && !ownBundles.contains($0.bundleID)
                     && !$0.bundleID.hasPrefix("ios:")
                     && $0.summary != "Private"
             }

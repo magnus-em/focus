@@ -78,7 +78,7 @@ struct ScreenActivitySection: View {
             if list.isEmpty {
                 Text(watcher.status.hasPrefix("Watching")
                      ? "Nothing recorded for this day yet."
-                     : "Screen watching: \(watcher.status). Settings → Screen.")
+                     : "Screen watching: \(watcher.status). Check Settings → Tracking → Screen.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
