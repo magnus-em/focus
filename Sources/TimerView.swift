@@ -287,7 +287,7 @@ struct TimerView: View {
                         .font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondaryText)
                     Spacer()
                     if todayScrollingMinutes >= 1 {
-                        let culprit = topScrollCulprit.map { " · \($0)" } ?? ""
+                        let culprit = topScrollCulprit.flatMap { $0.hasSuffix(" browsing") ? nil : " · \($0)" } ?? ""
                         Text("\(hm(todayScrollingMinutes)) scrolling\(culprit)")
                             .font(.system(size: 12)).foregroundStyle(todayScrollingMinutes >= 30 ? Color.attention : Color.secondaryText)
                             .help("Screen-seen scrolling and social/entertainment windows today (including before focus blocks).")

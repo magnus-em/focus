@@ -257,6 +257,7 @@ struct DayCalendarPage: View {
     private var facts: some View {
         let goal = goalHours * 60
         let met = goal > 0 && focusMinutes >= goal
+        let h = model.honesty
         return HStack(alignment: .top, spacing: 24) {
             VStack(alignment: .leading, spacing: 5) {
                 Text("Focus").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondaryText)
@@ -277,7 +278,22 @@ struct DayCalendarPage: View {
                     .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(minWidth: 150, maxWidth: 200, alignment: .leading)
+            .frame(minWidth: 150, maxWidth: 205, alignment: .leading)
+
+            if h.longestStretchMinutes >= 1 {
+                let caption = h.breaksCount == 0
+                    ? "Unbroken without a distraction"
+                    : "Unbroken · broke \(h.breaksCount)× today"
+                fact("Deepest stretch", durationText(minutes: h.longestStretchMinutes), caption, color: .primary)
+            }
+
+            if h.scrollingMinutes >= 1 {
+                let named = h.culprits.filter { !$0.name.hasSuffix(" browsing") }.prefix(2)
+                let topText = named.map { "\($0.name) \(durationText(minutes: $0.minutes))" }.joined(separator: " · ")
+                fact("Scrolling & feeds", durationText(minutes: h.scrollingMinutes),
+                     topText.isEmpty ? "Seen on your screen today" : topText,
+                     color: h.scrollingMinutes >= 30 ? .attention : .primary)
+            }
 
             if profileStore.isEnabled(.courses), let c = model.story?.courses.first {
                 fact("Top course", c.code, studiedLine(c), color: .primary)
@@ -315,9 +331,19 @@ struct DayCalendarPage: View {
 
     private var goalLine: String {
         let goal = goalHours * 60
-        guard goal > 0 else { return "Tracked on your timer" }
-        if focusMinutes >= goal { return "\(goalHours.formatted())h daily goal met" }
-        return "\(durationText(minutes: goal - focusMinutes)) left of \(goalHours.formatted())h goal"
+        var base: String
+        if goal <= 0 {
+            base = "Tracked on your timer"
+        } else if focusMinutes >= goal {
+            base = "\(goalHours.formatted())h daily goal met"
+        } else {
+            base = "\(durationText(minutes: goal - focusMinutes)) left of \(goalHours.formatted())h goal"
+        }
+        if focusMinutes >= 5, model.honesty.verifiedFocusMinutes >= 1 {
+            let pct = min(100, Int(((model.honesty.verifiedFocusMinutes / max(1, focusMinutes)) * 100).rounded()))
+            base += " · \(pct)% verified"
+        }
+        return base
     }
 
     private func studiedLine(_ c: DayStory.Course) -> String {
@@ -1367,6 +1393,7 @@ struct DayCalendarPage: View {
                 }
             }
             timeBars
+            screenTruthSideCard
             if profileStore.isEnabled(.interviewPrep), let prep { prepSideCard(prep) }
             if let story = model.story {
                 if profileStore.isEnabled(.courses) {
@@ -1383,7 +1410,7 @@ struct DayCalendarPage: View {
                     }
                 }
             }
-            if profileStore.isLegacyPersonalInstall {
+            if profileStore.isLegacyPersonalInstall || Coach.client != nil {
                 Button(action: openCoach) {
                     Label(isToday ? "Ask Focus about today" : "Ask Focus about this day", systemImage: "bubble.left.and.text.bubble.right")
                         .font(.system(size: 13, weight: .medium)).padding(.horizontal, 14).frame(height: 36)
@@ -1391,6 +1418,54 @@ struct DayCalendarPage: View {
                 }
                 .buttonStyle(.plainHit)
                 .help("Talk this day through with Focus")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var screenTruthSideCard: some View {
+        let h = model.honesty
+        if h.verifiedFocusMinutes >= 1 || h.scrollingMinutes >= 1 || h.longestStretchMinutes >= 1 {
+            card {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("On-device screen check").font(.system(size: 14, weight: .semibold))
+                    Text("Verified locally from what was on screen")
+                        .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                }
+                if h.verifiedFocusMinutes >= 1 {
+                    HStack {
+                        Text("Verified focus").font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                        Spacer()
+                        Text(durationText(minutes: h.verifiedFocusMinutes))
+                            .font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                    }
+                }
+                if h.longestStretchMinutes >= 1 {
+                    HStack {
+                        Text("Longest unbroken stretch").font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                        Spacer()
+                        Text(durationText(minutes: h.longestStretchMinutes))
+                            .font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                    }
+                }
+                if h.scrollingMinutes >= 1 {
+                    Divider().opacity(0.35)
+                    HStack {
+                        Text("Scrolling & distractions").font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                        Spacer()
+                        Text(durationText(minutes: h.scrollingMinutes))
+                            .font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                            .foregroundStyle(h.scrollingMinutes >= 30 ? Color.attention : Color.primary)
+                    }
+                    ForEach(h.culprits) { c in
+                        HStack {
+                            Text(c.name).font(.system(size: 11.5)).foregroundStyle(Color.secondaryText)
+                            Spacer()
+                            Text(durationText(minutes: c.minutes))
+                                .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Color.secondaryText)
+                        }
+                    }
+                }
             }
         }
     }
