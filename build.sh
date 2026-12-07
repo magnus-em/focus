@@ -38,6 +38,13 @@ if [ -d ".build/release/Focus_Focus.bundle" ]; then
     cp -R .build/release/Focus_Focus.bundle "$APP_DIR/Resources/"
 fi
 
+# Bundle ChromeExtension (excluding tests) so users can reveal & load it unpacked from Settings.
+if [ -d "ChromeExtension" ]; then
+    rm -rf "$APP_DIR/Resources/ChromeExtension"
+    cp -R ChromeExtension "$APP_DIR/Resources/ChromeExtension"
+    rm -rf "$APP_DIR/Resources/ChromeExtension/tests"
+fi
+
 # Regenerate and embed app icon
 swift make_icon.swift > /dev/null
 iconutil -c icns /tmp/AppIcon.iconset -o "$APP_DIR/Resources/AppIcon.icns"

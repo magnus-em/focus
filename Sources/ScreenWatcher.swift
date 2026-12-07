@@ -1956,7 +1956,7 @@ final class ScreenWatcher: ObservableObject {
             return (pred.category, cache[key]?.summary ?? fallbackSummary)
         }
         guard #available(macOS 26.0, *), Self.modelAvailable, !text.isEmpty || !title.isEmpty else {
-            if let tier0 = Tier0ScreenClassifier.classify(app: app, title: title, url: url, availableCategories: candidates) {
+            if let tier0 = Tier0ScreenClassifier.classify(app: app, title: title, url: url, text: text, availableCategories: candidates) {
                 labelSource = "workflow rule"
                 labelReason = tier0.reason
                 labelUncertain = false

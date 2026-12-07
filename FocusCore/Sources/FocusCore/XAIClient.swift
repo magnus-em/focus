@@ -128,6 +128,7 @@ public struct XAIClient: Sendable {
 /// The key the user gave for Focus, in the login Keychain.
 public enum XAIKey {
     public static let service = "com.magnus.focus.xai"
+    private static let account = "xai-api-key"
 
     public static func load() -> String? {
         let q: [String: Any] = [
@@ -141,6 +142,30 @@ public enum XAIKey {
               let s = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !s.isEmpty else { return nil }
         return s
+    }
+
+    @discardableResult
+    public static func save(_ key: String) -> Bool {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else { return false }
+        _ = delete()
+        let add: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecValueData as String: data,
+        ]
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+
+    @discardableResult
+    public static func delete() -> Bool {
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+        ]
+        let status = SecItemDelete(q as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 }
 

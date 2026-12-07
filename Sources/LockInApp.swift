@@ -172,7 +172,9 @@ struct FocusApp: App {
                 todayBlocked: browser.blockCount(since: Calendar.current.startOfDay(for: Date())),
                 darkPages: .init(mode: appSettings.darkPagesMode, from: appSettings.darkPagesFrom, to: appSettings.darkPagesTo,
                                  brightness: appSettings.darkPagesBrightness, contrast: appSettings.darkPagesContrast),
-                leetCodeAsk: prep.historyAsk
+                leetCodeAsk: prep.historyAsk,
+                leetCodeSyncEnabled: WorkspaceProfileStore.shared.isEnabled(.interviewPrep),
+                mobileYouTubeSyncEnabled: LocalFeatures.isEnabled
             )
         }
         BrowserBridge.shared.onEvents = { browser.ingest($0) }

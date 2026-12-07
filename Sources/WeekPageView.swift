@@ -865,7 +865,7 @@ struct FocusHistorySection: View {
             FlowLayout(spacing: 10) {
                 ForEach(groups, id: \.first!.id) { members in
                     HStack(spacing: 12) {
-                        Text(members[0].group?.rawValue ?? "Other").font(.system(size: 12, weight: .semibold))
+                        Text(members[0].group?.displayName ?? "Other").font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Color.secondaryText)
                         ForEach(members) { s in
                             HStack(spacing: 5) {

@@ -42,6 +42,9 @@ struct TimerView: View {
     @State private var whereWasI: WhereWasI.Line?
     /// Minutes today the screen showed a life category during focus blocks.
     @State private var possibleDrift: Double = 0
+    /// Minutes today the screen showed scrolling/social/Leisure windows (including pre-focus).
+    @State private var todayScrollingMinutes: Double = 0
+    @State private var topScrollCulprit: String? = nil
     @StateObject private var story = DayStoryModel()
     @State private var selectedSegment: Date?
     @State private var hoveredSegment: Date?
@@ -219,7 +222,12 @@ struct TimerView: View {
     /// Shown next to focus, never subtracted: the screen can mislabel, and
     /// paper or iPad study looks like nothing on the Mac.
     private func refreshDrift() {
-        guard settings.screenWatch else { return possibleDrift = 0 }
+        guard settings.screenWatch else {
+            possibleDrift = 0
+            todayScrollingMinutes = 0
+            topScrollCulprit = nil
+            return
+        }
         let now = Date()
         let day = Calendar.current.startOfDay(for: now)
         let live = [timer.currentInProgressSession].compactMap { $0 }
@@ -227,6 +235,27 @@ struct TimerView: View {
                                type: $0.type, label: $0.label) }
         let today = store.sessions.filter { TimeIntegrity.end(of: $0) > day } + live
         possibleDrift = ScreenWatcher.shared.drifts(sessions: today, from: day, to: now).reduce(0) { $0 + $1.minutes }
+
+        let spans = ScreenWatcher.shared.spans(from: day, to: now)
+            .filter { !$0.bundleID.hasPrefix("ios:") && ScreenWatcher.userIgnored[$0.bundleID] == nil }
+        var scrollMins = 0.0
+        var byName: [String: Double] = [:]
+        for s in spans {
+            let start = max(s.start, day), end = min(s.end, now)
+            let mins = end.timeIntervalSince(start) / 60
+            guard mins > 0 else { continue }
+            let isScroll = s.category == "Leisure"
+                || ScreenClassificationPolicy.isSocialFeed(title: s.title)
+                || ScreenClassificationPolicy.isYouTubeHome(title: s.title)
+                || ScreenClassificationPolicy.isPersonalMediaApp(app: s.app, bundle: s.bundleID)
+            if isScroll {
+                scrollMins += mins
+                let name = FocusStreak.name(app: s.app, title: s.title, url: nil, category: s.category ?? "Leisure", labelSource: s.source)
+                byName[name, default: 0] += mins
+            }
+        }
+        todayScrollingMinutes = scrollMins
+        topScrollCulprit = byName.max(by: { $0.value < $1.value })?.key
     }
 
     private func refreshStory() {
@@ -251,13 +280,18 @@ struct TimerView: View {
         let byGroup = todayFocusByCategory.filter { $0.value > 0.5 }
             .reduce(into: [CategoryGroup: [String: Double]]()) { $0[CategoryGroup.of($1.key, isLife: false), default: [:]][$1.key] = $1.value }
         let groups = [CategoryGroup.school, .career, .learning].filter { (byGroup[$0]?.values.reduce(0, +) ?? 0) > 2 }
-        if groups.count > 1 || possibleDrift >= 1 {
+        if groups.count > 1 || possibleDrift >= 1 || todayScrollingMinutes >= 1 {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("Focus")
                         .font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondaryText)
                     Spacer()
-                    if possibleDrift >= 1 {
+                    if todayScrollingMinutes >= 1 {
+                        let culprit = topScrollCulprit.map { " · \($0)" } ?? ""
+                        Text("\(hm(todayScrollingMinutes)) scrolling\(culprit)")
+                            .font(.system(size: 12)).foregroundStyle(todayScrollingMinutes >= 30 ? Color.attention : Color.secondaryText)
+                            .help("Screen-seen scrolling and social/entertainment windows today (including before focus blocks).")
+                    } else if possibleDrift >= 1 {
                         Text("\(hm(possibleDrift)) off-task")
                             .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
                             .help("The screen showed a non-focus category during focus blocks. Not taken off your focus time: the screen can be wrong, and work on paper or the iPad doesn't show here.")
@@ -268,7 +302,7 @@ struct TimerView: View {
                         let parts = (byGroup[g] ?? [:]).sorted { $0.value > $1.value }
                         HStack(spacing: 6) {
                             Circle().fill(g.color).frame(width: 7, height: 7)
-                            Text(g.rawValue).font(.system(size: 13, weight: .medium))
+                            Text(g.displayName).font(.system(size: 13, weight: .medium))
                             Text(hm(parts.reduce(0) { $0 + $1.value })).font(.system(size: 13).monospacedDigit()).foregroundStyle(Color.secondaryText)
                         }
                         .padding(.horizontal, 10).padding(.vertical, 8)
@@ -421,8 +455,8 @@ struct TimerView: View {
     /// The group, not the category (CATEGORIES.md): "School", "Free time".
     private var title: String {
         if onBreak { return "Break" }
-        if timer.isActive && !timer.currentLabel.isEmpty { return CategoryGroup.of(timer.currentLabel).rawValue }
-        if timer.labelPickedByHand && !timer.currentLabel.isEmpty { return CategoryGroup.of(timer.currentLabel).rawValue }
+        if timer.isActive && !timer.currentLabel.isEmpty { return CategoryGroup.of(timer.currentLabel).displayName }
+        if timer.labelPickedByHand && !timer.currentLabel.isEmpty { return CategoryGroup.of(timer.currentLabel).displayName }
         return "Ready to focus"
     }
 
@@ -1094,7 +1128,7 @@ struct NowPlayingBar: View {
         HStack(spacing: 12) {
             Circle().fill(accent).frame(width: 10, height: 10)
             VStack(alignment: .leading, spacing: 0) {
-                Text(timer.isActive ? (timer.isOnBreak ? "Break" : CategoryGroup.of(timer.currentLabel).rawValue) : "Nothing running")
+                Text(timer.isActive ? (timer.isOnBreak ? "Break" : CategoryGroup.of(timer.currentLabel).displayName) : "Nothing running")
                     .font(.system(size: 14, weight: .semibold))
                 if let start = timer.sessionStartTime, timer.isActive {
                     Text((timer.isOnBreak ? "" : "\(timer.currentLabel) · ") + "since \(start.formatted(date: .omitted, time: .shortened))")
@@ -1358,7 +1392,7 @@ struct CategoryMenu: View, Equatable {
             ForEach([CategoryGroup.school, .career, .learning], id: \.self) { g in
                 let items = focus.filter { CategoryGroup.of($0, isLife: false) == g }
                 if !items.isEmpty {
-                    Section(g.rawValue) { ForEach(items, id: \.self) { t in Button(t) { pick(t) } } }
+                    Section(g.displayName) { ForEach(items, id: \.self) { t in Button(t) { pick(t) } } }
                 }
             }
             if !wellbeing.isEmpty {

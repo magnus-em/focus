@@ -113,6 +113,7 @@ final class WorkspaceProfileStore: ObservableObject {
                 settings.dailyGoal = next.defaultDailyGoalHours
             }
         }
+        GoalsStore.shared.syncStarterGoalIfUnedited(for: next)
     }
 
     func finishOnboarding(
@@ -136,6 +137,15 @@ final class WorkspaceProfileStore: ObservableObject {
                 if let existing = existingByLower[name.lowercased()], existing.role.isFocus {
                     return existing
                 }
+                if name.caseInsensitiveCompare("Coursework") == .orderedSame {
+                    return CategoryDefinition(
+                        name: name,
+                        role: .deepWork(bucket: idx % 3),
+                        icon: "book.closed.fill",
+                        classifierHint: "classes, problem sets, homework, lectures, quantum mechanics or course readings",
+                        appPriors: ["bcourses.berkeley.edu", "canvas", "gradescope", "piazza", "edstem", "pset", "homework", "syllabus"]
+                    )
+                }
                 return CategoryDefinition(
                     name: name,
                     role: .deepWork(bucket: idx % 3),
@@ -158,6 +168,7 @@ final class WorkspaceProfileStore: ObservableObject {
             settings.quickStartTag = first
         }
         settings.hasCompletedOnboarding = true
+        GoalsStore.shared.syncStarterGoalIfUnedited(for: next)
     }
 
     private func commit(_ next: WorkspaceProfile) {

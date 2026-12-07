@@ -248,7 +248,11 @@ public enum CoachCourse {
         return out.sorted()
     }
 
-    public static let studyCategories: Set<String> = ["Math", "SWE", "HW", "AI", "Quant", "Class", "Reading"]
+    public static var studyCategories: Set<String> {
+        let excluded: Set<String> = [FocusCategories.leetCode, FocusCategories.recruiting]
+        let focus = Set(WorkspaceTaxonomy.active.focusTagNames).subtracting(excluded)
+        return Set(["Math", "SWE", "HW", "AI", "Quant", "Class", "Reading"]).union(focus)
+    }
     private static let interviewPrep = ["leetcode", "neetcode", "hackerrank", "codeforces"]
     private static let window = TimeInterval(20 * 60)
 

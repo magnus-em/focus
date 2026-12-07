@@ -48,7 +48,7 @@ public enum ScreenClassificationPolicy {
                 ? Decision(category: FocusCategories.leetCode, reason: "LeetCode or NeetCode interview practice", uncertain: false) : nil
         },
         Rule(id: "coding-practice", stage: .hardInvariant) { i in
-            (WorkspaceTaxonomy.isModuleEnabled(.interviewPrep) && isCodingPractice(title: i.title))
+            (WorkspaceTaxonomy.isModuleEnabled(.interviewPrep) && WorkspaceTaxonomy.active.tagNames.contains("SWE") && isCodingPractice(title: i.title))
                 ? Decision(category: "SWE", reason: "A coding practice site", uncertain: false) : nil
         },
         Rule(id: "journal-app", stage: .hardInvariant) { i in
@@ -71,7 +71,8 @@ public enum ScreenClassificationPolicy {
         },
         Rule(id: "visible-ml-study", stage: .hardInvariant) { i in
             // 12/4: the Yale Mail Spam folder was AI for 3 snapshots from ML newsletter subject lines.
-            guard !isSocialFeed(title: i.title), !isMailThread(app: i.app, title: i.title) else { return nil }
+            guard WorkspaceTaxonomy.active.tagNames.contains("AI"),
+                  !isSocialFeed(title: i.title), !isMailThread(app: i.app, title: i.title) else { return nil }
             let body = (isVideo(title: i.title) || isGenericAssistantWindow(app: i.app, title: i.title)) ? "" : i.text
             return supportsMLStudy(title: i.title, text: body)
                 ? Decision(category: "AI", reason: "Visible ML/deep-learning study or research material", uncertain: false) : nil
@@ -146,7 +147,8 @@ public enum ScreenClassificationPolicy {
                 ? Decision(category: "Admin", reason: "Scheduling an interview is an errand", uncertain: false) : nil
         },
         Rule(id: "model-job-application", stage: .modelGuard) { i in
-            guard i.source == .model, i.category == "Admin" || i.category == "SWE",
+            guard WorkspaceTaxonomy.active.tagNames.contains("Recruiting"),
+                  i.source == .model, i.category == "Admin" || i.category == "SWE",
                   showsJobApplication(title: i.title, text: i.category == "Admin" ? i.text : "") else { return nil }
             return Decision(category: "Recruiting", reason: "A job or internship application", uncertain: false)
         },
@@ -155,12 +157,13 @@ public enum ScreenClassificationPolicy {
         Rule(id: "model-swe-career-page", stage: .modelGuard) { i in
             guard i.source == .model, i.category == "SWE", !isCodeEditor(app: i.app),
                   showsCareerPage(title: i.title, text: i.text), !showsCodingProblem(title: i.title, text: i.text) else { return nil }
-            return supportsRecruiting(title: i.title, text: i.text)
+            return (WorkspaceTaxonomy.active.tagNames.contains("Recruiting") && supportsRecruiting(title: i.title, text: i.text))
                 ? Decision(category: "Recruiting", reason: "A page about jobs or internships, not coding", uncertain: false)
                 : Decision(category: nil, reason: "A page about software jobs or companies is not coding", uncertain: true)
         },
         Rule(id: "model-interview-mail", stage: .modelGuard) { i in
-            guard i.source == .model, i.category == nil || i.category == "Admin" || i.category == "SWE",
+            guard WorkspaceTaxonomy.active.tagNames.contains("Recruiting"),
+                  i.source == .model, i.category == nil || i.category == "Admin" || i.category == "SWE",
                   isMailThread(app: i.app, title: i.title),
                   showsInterviewInvite(title: i.title, text: i.text) else { return nil }
             return Decision(category: "Recruiting", reason: "An interview or OA email", uncertain: false)
@@ -229,7 +232,7 @@ public enum ScreenClassificationPolicy {
         // auto-switches, and its work thread carried Quant to a Jane Street blog post on SWE interviews.
         Rule(id: "quant-evidence", stage: .categoryEvidence) { i in
             guard i.category == "Quant", i.source == .model, !supportsQuantPractice(title: i.title, text: i.text) else { return nil }
-            return supportsRecruiting(title: i.title, text: i.text)
+            return (WorkspaceTaxonomy.active.tagNames.contains("Recruiting") && supportsRecruiting(title: i.title, text: i.text))
                 ? Decision(category: "Recruiting", reason: "Talk about quant firms or pay is the job search, not quant practice", uncertain: false)
                 : Decision(category: nil, reason: "Quant needs a probability, estimation or trading problem on screen", uncertain: true)
         },
@@ -478,6 +481,12 @@ public enum ScreenClassificationPolicy {
         let title = normalized(String(title.prefix(240)))
         return ["• threads", "• instagram", "instagram photos", "tiktok", "facebook"].contains { title.contains($0) }
             || title.hasSuffix("instagram") || title.hasSuffix(" / x")
+            || title == "reddit" || title.hasSuffix(" - reddit") || title.hasSuffix(" | reddit")
+            || title.hasPrefix("r/") || title.contains(" : r/")
+            || title.hasSuffix("— bluesky") || title.hasSuffix("- bluesky")
+            || title == "twitch" || title.hasSuffix("- twitch")
+            || title == "netflix" || title.hasSuffix("- netflix")
+            || title.contains("#shorts") || title.hasPrefix("shorts - youtube")
             // 11/4: the LinkedIn home feed was Admin for 4 min and drew a card over Leisure (kept).
             || title.range(of: #"(^|\) )feed \| linkedin$"#, options: .regularExpression) != nil
             // 11/22: Hacker News and its threads were Math from a Riemann hypothesis headline.
@@ -510,8 +519,9 @@ public enum ScreenClassificationPolicy {
     public static func isMailThread(app: String, title: String) -> Bool {
         let title = normalized(String(title.prefix(240)))
         return ["mail", "outlook"].contains(normalized(app))
-            || ["- gmail", "university mail", "- outlook", "- mail"].contains(where: title.hasSuffix)
+            || ["- gmail", "university mail", "- outlook", "- mail", "- berkeley mail", "bmail"].contains(where: title.hasSuffix)
             || title.contains("yale.edu - yale university")
+            || title.contains("berkeley.edu - ")
             || title.contains("gmail.com - gmail")
     }
 
@@ -527,6 +537,27 @@ public enum ScreenClassificationPolicy {
         return marks.filter(body.contains).count >= 2
     }
 
+    public static func showsScienceSubject(title: String, text: String = "") -> Bool {
+        let content = normalized(String(title.prefix(240)) + "\n" + String(text.prefix(1200)))
+        let marks = [
+            "quantum", "hamiltonian", "schrodinger", "wavefunction", "wave function", "eigenstate",
+            "perturbation theory", "hartree", "fock", "density functional", "coupled cluster", "ccsd",
+            "molecular orbital", "spectroscopy", "statistical mechanics", "stat mech", "partition function",
+            "boltzmann", "thermodynamics", "chemical kinetics", "hilbert space", "commutator", "bra-ket",
+            "dirac notation", "angular momentum", "spin-orbit", "feynman", "path integral", "lagrangian",
+            "electrodynamics", "physical chemistry", "theoretical chemistry", "quantum chemistry",
+            "quantum mechanics", "pyscf", "q-chem", "sakurai", "griffiths", "mcquarrie", "szabo",
+            "mit ocw", "mit 8.04", "mit 8.05", "mit 5.61", "chem 220", "chem 221", "physics 221",
+            "molecular dynamics", "monte carlo", "second quantization", "born-oppenheimer", "slater determinant"
+        ]
+        if marks.contains(where: { content.contains($0) }) { return true }
+        let lectureMarks = ["lecture ", "derivation", "recitation", "seminar", "colloquium", "problem session"]
+        let stemWords = ["physics", "chemistry", "chemical", "molecule", "molecular", "atomic", "electron",
+                         "orbital", "entropy", "enthalpy", "gibbs", "operator", "potential", "scattering", "dft"]
+        return lectureMarks.contains(where: { content.contains($0) })
+            && stemWords.contains(where: { containsWordBeginning($0, in: content) })
+    }
+
     public static func isTechnicalVideo(title: String, text: String = "") -> Bool {
         guard isVideo(title: title), !isYouTubeHome(title: title) else { return false }
         let t = normalized(String(title.prefix(240)))
@@ -536,6 +567,7 @@ public enum ScreenClassificationPolicy {
         }
         return showsProgrammingSubject(title) || supportsMLStudy(title: title, text: "")
             || showsMathSubject(title: title, text: "")
+            || showsScienceSubject(title: title, text: text)
     }
 
     public static func isVideo(title: String) -> Bool {

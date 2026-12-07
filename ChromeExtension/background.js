@@ -835,7 +835,7 @@ async function leetCodeHistory() {
 }
 
 async function syncLeetCode(state) {
-  if (!state.connected) return;
+  if (!state.connected || state.leetCodeSyncEnabled === false) return;
   const ask = state.leetCodeAsk || 0;
   const { leetCodeAt = 0, leetCodeAsk = 0 } = await local.get(['leetCodeAt', 'leetCodeAsk']);
   if (ask <= leetCodeAsk && Date.now() - leetCodeAt < LEETCODE_EVERY_MS) return;
@@ -1036,7 +1036,7 @@ function extractMyActivityYouTubeItems(html, metaById, nowMs = Date.now()) {
 }
 
 async function syncMobileYouTubeHistory(state) {
-  if (!state?.connected) return;
+  if (!state?.connected || state.mobileYouTubeSyncEnabled !== true) return;
   const { mobileYtAt = 0, mobileYtSent = [] } = await local.get(['mobileYtAt', 'mobileYtSent']);
   if (Date.now() - mobileYtAt < MOBILE_YT_EVERY_MS) return;
   const { mobileYtRunning = 0 } = await session.get('mobileYtRunning');

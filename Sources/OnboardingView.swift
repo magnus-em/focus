@@ -53,6 +53,7 @@ struct OnboardingView: View {
     @State private var draftDisplayName: String = ""
     @State private var draftInviteCode: String = ""
     @State private var screenPermissionGranted = CGPreflightScreenCaptureAccess()
+    @State private var requestedScreenAccess = false
     @State private var joiningPod = false
     @State private var joinedPodName: String?
     @State private var joinError: String?
@@ -118,7 +119,7 @@ struct OnboardingView: View {
         draftCategories = p.focusTagNames
         draftGoal = p.defaultDailyGoalHours
         draftDeepTarget = p.deepStretchTargetMinutes
-        if preset != .student { enableCoursesForStudent = false }
+        if preset != .student && preset != .researcher { enableCoursesForStudent = false }
     }
 
     private var trimmedName: String {
@@ -155,7 +156,7 @@ struct OnboardingView: View {
                 preset: selectedPreset,
                 customFocusCategories: draftCategories,
                 dailyGoalHours: draftGoal,
-                enableCourses: selectedPreset == .student && enableCoursesForStudent,
+                enableCourses: (selectedPreset == .student || selectedPreset == .researcher) && enableCoursesForStudent,
                 settings: settings
             )
             profileStore.setDeepStretchTarget(draftDeepTarget)
@@ -303,7 +304,7 @@ struct OnboardingView: View {
                 }
             }
 
-            if selectedPreset == .student {
+            if selectedPreset == .student || selectedPreset == .researcher {
                 HStack(spacing: 10) {
                     Toggle("Track my classes & exams from Calendar", isOn: $enableCoursesForStudent)
                         .font(.system(size: 12.5, weight: .medium))
@@ -406,6 +407,20 @@ struct OnboardingView: View {
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(Capsule().fill(accent.opacity(0.12)))
                     .foregroundStyle(accent)
+                }
+            }
+
+            if selectedPreset == .researcher && !draftCategories.contains(where: { $0.caseInsensitiveCompare("Coursework") == .orderedSame }) {
+                HStack(spacing: 8) {
+                    Text("Taking classes too?")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.secondaryText)
+                    Button("+ Add Coursework") {
+                        draftCategories.append("Coursework")
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .buttonStyle(.plainHit)
                 }
             }
 
@@ -523,21 +538,38 @@ struct OnboardingView: View {
                 }
                 Spacer()
                 if !screenPermissionGranted {
-                    Button {
-                        settings.screenWatch = true
-                        _ = CGRequestScreenCaptureAccess()
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                            NSWorkspace.shared.open(url)
+                    HStack(spacing: 8) {
+                        if requestedScreenAccess {
+                            Button {
+                                relaunchApp()
+                            } label: {
+                                Text("Relaunch Focus")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(accent)
+                                    .padding(.horizontal, 12)
+                                    .frame(height: 32)
+                                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(accent.opacity(0.14)))
+                            }
+                            .buttonStyle(.plainHit)
+                            .help("macOS requires quitting and reopening Focus after toggling Screen Recording.")
                         }
-                    } label: {
-                        Text("Enable verification")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .frame(height: 32)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(accent))
+                        Button {
+                            settings.screenWatch = true
+                            requestedScreenAccess = true
+                            _ = CGRequestScreenCaptureAccess()
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        } label: {
+                            Text(requestedScreenAccess ? "Open Settings" : "Enable verification")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 14)
+                                .frame(height: 32)
+                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(accent))
+                        }
+                        .buttonStyle(.plainHit)
                     }
-                    .buttonStyle(.plainHit)
                 } else {
                     Toggle("", isOn: $settings.screenWatch)
                         .labelsHidden()
@@ -549,6 +581,13 @@ struct OnboardingView: View {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill((screenPermissionGranted ? Color.good : Color.attention).opacity(0.09))
             )
+
+            if requestedScreenAccess && !screenPermissionGranted {
+                Text("Toggle Focus on in Privacy & Security → Screen Recording. If macOS asks to Quit & Reopen (or the dot stays amber), click Relaunch Focus.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -646,6 +685,15 @@ struct OnboardingView: View {
         guard !t.isEmpty, !draftCategories.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame }) else { return }
         draftCategories.append(t)
         newCategory = ""
+    }
+
+    private func relaunchApp() {
+        let url = Bundle.main.bundleURL
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: url, configuration: cfg) { _, _ in
+            Task { @MainActor in NSApp.terminate(nil) }
+        }
     }
 }
 

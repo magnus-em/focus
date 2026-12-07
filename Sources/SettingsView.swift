@@ -24,6 +24,7 @@ struct SettingsView: View {
     @ObservedObject private var social = SocialStore.shared
     @State private var showSocialAdvanced = false
     @State private var showSpecializedPacks = false
+    @State private var showFocusModes = false
     @State private var draftDisplayName = ""
     @State private var customSocialURL = ""
     @State private var customSocialToken = ""
@@ -374,18 +375,32 @@ struct SettingsView: View {
             ScreenSettings(settings: settings)
         }
 
+        SettingsCard("Chrome extension") {
+            ChromeExtensionSettingsView()
+        }
+
+        SettingsCard("Cloud AI") {
+            CoachSettings()
+        }
+
         SettingsCard("Autopilot switches") {
             AutopilotSettingsView()
         }
 
-        if profileStore.isLegacyPersonalInstall || Coach.client != nil {
-            SettingsCard("Cloud AI") {
-                CoachSettings()
+        if profileStore.isLegacyPersonalInstall {
+            SettingsCard("Focus modes & scenes") {
+                FocusModeSettings(tags: settings.tags)
             }
-        }
-
-        SettingsCard("Focus modes & scenes") {
-            FocusModeSettings(tags: settings.tags)
+        } else {
+            DisclosureGroup("Focus modes & Apple Shortcuts", isExpanded: $showFocusModes) {
+                VStack(alignment: .leading, spacing: 10) {
+                    FocusModeSettings(tags: settings.tags)
+                }
+                .padding(.top, 8)
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Color.secondaryText)
+            .padding(.horizontal, 4)
         }
     }
 
@@ -1303,28 +1318,131 @@ private struct CoachSettings: View {
     @AppStorage(Coach.enabledKey) private var enabled = false
     @AppStorage(Coach.capKey) private var cap = 5.0
     @State private var spent: Double?
-    @State private var hasKey = true
+    @State private var hasKey = false
+    @State private var draftKey = ""
+    @State private var statusNote = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             ToggleRow(label: "Cloud AI (xAI Grok)", isOn: $enabled)
             Text(Coach.consent)
                 .font(.system(size: 11))
                 .foregroundStyle(Color.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                SecureField(hasKey ? "xAI Grok API key saved in Keychain" : "Paste xAI Grok API key (xai-…)", text: $draftKey)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11.5))
+                    .onSubmit { saveKey() }
+                if draftKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && hasKey {
+                    Button("Remove", role: .destructive) {
+                        _ = XAIKey.delete()
+                        hasKey = false
+                        enabled = false
+                        statusNote = "Removed key from Keychain."
+                    }
+                    .controlSize(.small)
+                } else {
+                    Button("Save") { saveKey() }
+                        .controlSize(.small)
+                        .disabled(draftKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
             Stepper(value: $cap, in: 1...20, step: 1) {
                 Text("Daily limit $\(Int(cap))").font(.system(size: 12, weight: .medium))
             }
-            Text(!hasKey ? "No xAI key in the Keychain (service \(XAIKey.service))."
-                 : spent.map { String(format: "Spent today: $%.2f", $0) } ?? "")
+            Text(statusLine)
                 .font(.system(size: 10.5))
                 .foregroundStyle(Color.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .task {
             hasKey = XAIKey.load() != nil
             spent = await Coach.budget.spent()
         }
         .onChange(of: cap) { Task { await Coach.budget.setCap(cap) } }
+    }
+
+    private var statusLine: String {
+        if !statusNote.isEmpty { return statusNote }
+        if !hasKey {
+            return "Optional: paste an xAI key to enable rich daily summaries, Ask Focus, and AI YouTube filtering. Focus's on-device tracking works without it."
+        }
+        if let spent {
+            return String(format: "Key saved in Keychain · Spent today: $%.2f", spent)
+        }
+        return "Key saved in Keychain."
+    }
+
+    private func saveKey() {
+        let trimmed = draftKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if XAIKey.save(trimmed) {
+            draftKey = ""
+            hasKey = true
+            enabled = true
+            statusNote = "Key saved in Keychain and Cloud AI enabled."
+        } else {
+            statusNote = "Could not save key to macOS Keychain."
+        }
+    }
+}
+
+private struct ChromeExtensionSettingsView: View {
+    @ObservedObject private var bridge = BrowserBridge.shared
+    @State private var note = ""
+
+    private var connected: Bool {
+        bridge.lastContact.map { Date().timeIntervalSince($0) < 120 } ?? false
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(connected ? Color.good : Color.attention)
+                    .frame(width: 7, height: 7)
+                Text(bridge.listenError.map { "Chrome bridge failed: \($0)" }
+                     ?? (connected ? "Chrome extension connected" : "Chrome extension not connected yet"))
+                    .font(.system(size: 12, weight: .medium))
+                Spacer()
+            }
+            Text("Adds exact tab URLs, YouTube distraction hiding (Home feed, Shorts, Related, Autoplay), and private-window detection.")
+                .font(.system(size: 11))
+                .foregroundStyle(Color.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("Reveal extension folder…") {
+                    if let folder = BrowserBridge.prepareChromeExtensionFolder() {
+                        NSWorkspace.shared.activateFileViewerSelecting([folder])
+                        note = "Opened \(folder.path) — load it via chrome://extensions → Load unpacked."
+                    } else {
+                        note = "Bundled ChromeExtension folder not found in this build."
+                    }
+                }
+                .controlSize(.small)
+                Button("Copy chrome://extensions") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString("chrome://extensions", forType: .string)
+                    if let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") {
+                        NSWorkspace.shared.openApplication(at: chrome, configuration: .init())
+                    }
+                    note = "Copied chrome://extensions — paste it in Chrome, turn on Developer mode, then click Load unpacked."
+                }
+                .controlSize(.small)
+            }
+            if !note.isEmpty {
+                Text(note)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if !connected {
+                Text("1. Open chrome://extensions in Chrome  ·  2. Turn on Developer mode  ·  3. Click Load unpacked and pick the revealed ChromeExtension folder.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 

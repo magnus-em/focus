@@ -59,16 +59,21 @@ VERSION="$VERSION" NOTARY_PROFILE="${NOTARY_PROFILE:-}" ./scripts/release.sh
 OUT_DIR="$PWD/.build/release-dist.noindex"
 DMG="$OUT_DIR/Focus.dmg"
 SUMS="$OUT_DIR/SHA256SUMS.txt"
+EXT_ZIP="$OUT_DIR/Focus-Chrome-Extension.zip"
+ASSETS=("$DMG" "$SUMS")
+if [ -f "$EXT_ZIP" ]; then
+    ASSETS+=("$EXT_ZIP")
+fi
 
 echo "── Publishing $TAG to GitHub Releases (prerelease=$PRERELEASE) ──"
 if gh release view "$TAG" >/dev/null 2>&1; then
-    gh release upload "$TAG" "$DMG" "$SUMS" --clobber
+    gh release upload "$TAG" "${ASSETS[@]}" --clobber
 else
     EXTRA_ARGS=()
     if [ "$PRERELEASE" = "1" ]; then
         EXTRA_ARGS+=(--prerelease)
     fi
-    gh release create "$TAG" "$DMG" "$SUMS" \
+    gh release create "$TAG" "${ASSETS[@]}" \
         --title "Focus $VERSION" \
         --notes "$NOTES" \
         ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}

@@ -65,6 +65,35 @@ final class GoalsStore: ObservableObject {
         commit(next)
     }
 
+    /// Re-aligns the auto-seeded starter goal when the user picks a preset or finishes onboarding,
+    /// leaving custom user-edited goals untouched.
+    func syncStarterGoalIfUnedited(for profile: WorkspaceProfile) {
+        guard !profile.isLegacyPersonalInstall else { return }
+        let isUneditedStarter = doc.goals.count <= 1
+            && doc.history.count <= 1
+            && (doc.history.isEmpty || doc.history.first?.summary.hasPrefix("Started with ") == true)
+        guard isUneditedStarter else { return }
+        let focusTags = profile.focusTagNames
+        guard !focusTags.isEmpty else { return }
+        let title: String = {
+            switch profile.preset {
+            case .researcher: return "Research & Study"
+            case .student: return "Coursework & Study"
+            case .softwareEngineer: return "Deep Engineering"
+            case .financeConsulting: return "Analytical Work"
+            default: return focusTags.first ?? "Deep Work"
+            }
+        }()
+        let goal = Goals.Goal(
+            title: title,
+            why: "Consistent daily distraction-free focus.",
+            categories: focusTags,
+            weeklyHours: Double(profile.defaultDailyGoalHours * 5),
+            dailyMinutes: 60
+        )
+        commit(Goals.Document(goals: [goal], history: [Goals.Change(at: Date(), summary: "Started with \(title)")]))
+    }
+
     private func commit(_ next: Goals.Document) {
         doc = next
         if let s = next.encoded() { SyncedDefaults.shared.set(s, forKey: Goals.key) }

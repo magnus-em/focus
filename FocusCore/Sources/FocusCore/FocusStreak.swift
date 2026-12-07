@@ -48,13 +48,15 @@ public enum FocusStreak {
     public static func name(app: String, title: String?, url: String?, category: String, labelSource: String?) -> String {
         if labelSource == "rule" { return "Working on Focus" }
         let t = ((title ?? "") + " " + (url ?? "")).lowercased()
-        for (mark, name) in [("youtube", "YouTube"), (" / x", "X"), ("x.com", "X"), ("twitter", "X"), ("instagram", "Instagram"),
-                             ("reddit", "Reddit"), ("linkedin", "LinkedIn"), ("gmail", "Email"), ("mail.google", "Email"),
-                             ("inbox", "Email"), ("amazon", "Shopping"), ("threads", "Threads"), ("tiktok", "TikTok"),
-                             ("netflix", "Netflix"), ("facebook", "Facebook"), ("nytimes", "News")] where t.contains(mark) {
+        for (mark, name) in [("youtube", "YouTube"), ("#shorts", "YouTube"), (" / x", "X"), ("x.com", "X"), ("twitter", "X"),
+                             ("instagram", "Instagram"), ("reddit", "Reddit"), ("r/", "Reddit"), ("bluesky", "Bluesky"), ("bsky.app", "Bluesky"),
+                             ("linkedin", "LinkedIn"), ("hacker news", "Hacker News"), ("news.ycombinator", "Hacker News"),
+                             ("gmail", "Email"), ("mail.google", "Email"), ("berkeley mail", "Email"), ("outlook", "Email"), ("inbox", "Email"),
+                             ("amazon", "Shopping"), ("threads", "Threads"), ("tiktok", "TikTok"), ("twitch", "Twitch"),
+                             ("netflix", "Netflix"), ("facebook", "Facebook"), ("nytimes", "News"), ("discord", "Discord")] where t.contains(mark) {
             return name
         }
-        if ["Google Chrome", "Safari", "Arc", "Firefox", "Microsoft Edge"].contains(app) { return "\(category) browsing" }
+        if ["Google Chrome", "Safari", "Arc", "Firefox", "Microsoft Edge", "Brave Browser"].contains(app) { return "\(category) browsing" }
         return isAIChat(bundle: "", url: url) || ["ChatGPT", "Claude", "Codex"].contains(app) ? "\(app) (\(category))" : app
     }
 

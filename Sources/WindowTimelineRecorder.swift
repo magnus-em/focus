@@ -92,6 +92,7 @@ final class WindowTimelineRecorder {
                 pollingWindow = true
                 let pid = app.processIdentifier
                 let activeTab = BrowserBridge.shared.activeTab.map { (url: $0.url, title: $0.title, at: $0.at) }
+                let focusReport = BrowserBridge.shared.focusReport
                 windowQueue.async { [weak self] in
                     let rawTitle = Self.title(pid: pid)
                     Task { @MainActor [weak self] in
@@ -100,7 +101,8 @@ final class WindowTimelineRecorder {
                         guard self.settings?.screenWatch == true, !self.away else { return }
                         let raw = rawTitle.map(WindowTimeline.normalizedTitle) ?? ""
                         self.latestRawTitle = (pid: pid, bundle: bundle, title: rawTitle ?? "", at: now)
-                        let seen = Self.buildFront(name: name, bundle: bundle, raw: raw, activeTab: activeTab, now: now)
+                        let seen = Self.buildFront(name: name, bundle: bundle, raw: raw,
+                                                   activeTab: activeTab, focusReport: focusReport, now: now)
                         self.applySeen(seen, at: now, dayChanged: dayChanged)
                     }
                 }
@@ -148,16 +150,28 @@ final class WindowTimelineRecorder {
     }
 
     private nonisolated static func buildFront(name: String, bundle: String, raw: String,
-                                               activeTab: (url: String, title: String, at: Date)?, now: Date) -> Front {
+                                               activeTab: (url: String, title: String, at: Date)?,
+                                               focusReport: BrowserWindowPrivacy.Report?,
+                                               now: Date) -> Front {
         if ScreenWatcher.browsers.contains(bundle) {
-            // 11/14: a full-screen YouTube video's title is cut in the middle with 🔊
-            // after it; a plain prefix check failed and the log said Chrome, no title.
-            guard let tab = activeTab, now.timeIntervalSince(tab.at) < 300, !tab.title.isEmpty,
-                  !raw.isEmpty, BrowserWindowPrivacy.sameTab(windowTitle: raw, tabTitle: tab.title)
-                    || raw.hasPrefix(tab.title) || tab.title.hasPrefix(raw) else {
+            if bundle == "com.google.Chrome", let report = focusReport,
+               now.timeIntervalSince(report.at) < 30, (report.incognito || report.windowID == -1) {
                 return Front(app: name, bundle: bundle)
             }
-            return Front(app: name, bundle: bundle, title: raw, url: tab.url)
+            // Strip obvious private/incognito titles even without the Chrome extension.
+            if raw.range(of: #"(?i)\b(incognito|private browsing|inprivate|private window)\b"#, options: .regularExpression) != nil {
+                return Front(app: name, bundle: bundle)
+            }
+            // 11/14: a full-screen YouTube video's title is cut in the middle with 🔊
+            // after it; a plain prefix check failed and the log said Chrome, no title.
+            if let tab = activeTab, now.timeIntervalSince(tab.at) < 300, !tab.title.isEmpty,
+               !raw.isEmpty, BrowserWindowPrivacy.sameTab(windowTitle: raw, tabTitle: tab.title)
+                || raw.hasPrefix(tab.title) || tab.title.hasPrefix(raw) {
+                return Front(app: name, bundle: bundle, title: raw, url: tab.url)
+            }
+            // Local timeline keeps non-private window titles even in Safari/Arc or before Chrome extension install;
+            // cloud Grok export still enforces strict extension-verified `.regular` privacy independently.
+            return Front(app: name, bundle: bundle, title: raw.isEmpty ? nil : raw)
         }
         return Front(app: name, bundle: bundle, title: raw.isEmpty ? nil : raw)
     }

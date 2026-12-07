@@ -446,22 +446,22 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
             let focus: [CategoryDefinition] = [
                 CategoryDefinition(
                     name: "Writing", role: .deepWork(bucket: 0), icon: "doc.text.fill",
-                    classifierHint: "drafting papers, LaTeX manuscripts, theses, grants, and proofs",
-                    appPriors: ["overleaf", "texshop", "obsidian", "notion", "word", "docs.google.com"]
+                    classifierHint: "drafting papers, LaTeX manuscripts, derivations, problem-set writeups, theses, and grants",
+                    appPriors: ["overleaf", "texshop", "texmaker", "tectonic", ".tex", "obsidian", "notion", "word", "docs.google.com", "goodnotes", "notability"]
                 ),
                 CategoryDefinition(
                     name: "Experiments", role: .deepWork(bucket: 1), icon: "flask.fill",
-                    classifierHint: "running simulations, notebooks, data analysis, and lab code",
-                    appPriors: ["jupyter", "visual studio code", "cursor", "rstudio", "matlab", "wandb.ai", "terminal"]
+                    classifierHint: "running simulations, quantum chemistry or physics calculations, Mathematica, notebooks, data analysis, and research code",
+                    appPriors: ["jupyter", "visual studio code", "cursor", "rstudio", "matlab", "mathematica", "wolfram", "wandb.ai", "terminal", "iterm", "pyscf", "q-chem", "orca_out", "gaussian", "avogadro", "pymol", "vmd", "chemdraw", "github.com", "savio", "lawrencium", "slurm"]
                 ),
                 CategoryDefinition(
                     name: "Literature", role: .deepWork(bucket: 2), icon: "books.vertical.fill",
-                    classifierHint: "reading academic papers, citations, Zotero/PDF notes, and literature reviews",
-                    appPriors: ["zotero", "arxiv.org", "scholar.google.com", "semanticscholar.org", "preview"]
+                    classifierHint: "reading academic papers, textbooks, physics/chemistry lectures, coursework, citations, and Zotero/PDF notes",
+                    appPriors: ["zotero", "mendeley", "arxiv.org", "scholar.google.com", "semanticscholar.org", "pubs.acs.org", "pubs.aip.org", "aip.scitation.org", "journals.aps.org", "aps.org", "nature.com", "science.org", "sciencedirect.com", "springer.com", "wiley.com", "libretexts.org", "physics.stackexchange", "chemistry.stackexchange", "math.stackexchange", "bcourses.berkeley.edu", "canvas", "gradescope", "piazza", "edstem", "skim", "pdf expert", "preview", ".pdf"]
                 ),
                 CategoryDefinition(
                     name: "Seminars", role: .scheduled, icon: "person.3.fill",
-                    classifierHint: "lab meetings, seminars, advising, and talks",
+                    classifierHint: "classes, lectures, lab meetings, group meetings, seminars, advising, and talks",
                     appPriors: ["zoom", "meet.google.com"]
                 ),
             ]
@@ -470,7 +470,7 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
                 enabledModules: [],
                 bucketNames: ["Writing", "Experiments", "Literature"],
                 categories: focus + standardLifeCategories,
-                personaSummary: "A researcher balancing deep manuscript writing, experiments, and reading literature.",
+                personaSummary: "A graduate researcher balancing papers and derivations, simulations and code, coursework/literature, and seminars.",
                 defaultDailyGoalHours: 5,
                 deepStretchTargetMinutes: 50,
                 openWindowOnLaunch: true,
@@ -622,13 +622,31 @@ public enum Tier0ScreenClassifier {
     private static let distractionDomains: [String] = [
         "reddit.com", "instagram.com", "tiktok.com", "x.com", "twitter.com",
         "netflix.com", "twitch.tv", "hulu.com", "disneyplus.com", "espn.com",
-        "news.ycombinator.com", "youtube.com/shorts"
+        "news.ycombinator.com", "youtube.com/shorts", "threads.net", "threads.com",
+        "facebook.com", "bsky.app"
     ]
+
+    public static func isDistractionURL(_ url: String?) -> Bool {
+        guard let url, !url.isEmpty else { return false }
+        let low = url.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let host = URL(string: low)?.host {
+            for domain in distractionDomains {
+                if domain.contains("/") {
+                    if low.contains(domain) { return true }
+                } else if host == domain || host.hasSuffix("." + domain) {
+                    return true
+                }
+            }
+            return false
+        }
+        return distractionDomains.contains { low.contains($0) }
+    }
 
     public static func classify(
         app: String,
         title: String,
         url: String? = nil,
+        text: String = "",
         availableCategories: [String],
         profile: WorkspaceProfile = WorkspaceTaxonomy.active
     ) -> Result? {
@@ -641,8 +659,8 @@ public enum Tier0ScreenClassifier {
             availableCategories.first { $0.caseInsensitiveCompare(desired) == .orderedSame }
         }
 
-        // 1. Universal social/messaging & entertainment checks first.
-        if distractionApps.contains(appLow) {
+        // 1. Universal social/messaging & entertainment checks first (works with or without browser extension URL).
+        if distractionApps.contains(appLow) || ScreenClassificationPolicy.isPersonalMediaApp(app: app) {
             if ["messages", "whatsapp", "telegram", "signal", "facetime"].contains(appLow), let social = pick("Social") {
                 return Result(category: social, reason: "Messaging app (\(app))")
             }
@@ -650,17 +668,49 @@ public enum Tier0ScreenClassifier {
                 return Result(category: leisure, reason: "Entertainment app (\(app))")
             }
         }
-        for domain in distractionDomains where urlLow.contains(domain) || titleLow.contains(domain) {
+        if isDistractionURL(url) || ScreenClassificationPolicy.isSocialFeed(title: title) {
+            if let leisure = pick("Leisure") {
+                return Result(category: leisure, reason: "Social feed or distraction site")
+            }
+        }
+        for domain in distractionDomains where titleLow.contains(domain) {
             if let leisure = pick("Leisure") {
                 return Result(category: leisure, reason: "Distraction site (\(domain))")
             }
         }
-        if (titleLow == "youtube" || titleLow.hasPrefix("home - youtube") || urlLow == "https://www.youtube.com/" || urlLow == "https://youtube.com/"),
-           let leisure = pick("Leisure") {
-            return Result(category: leisure, reason: "YouTube home feed")
+        if ScreenClassificationPolicy.isYouTubeHome(title: title)
+            || titleLow.hasPrefix("home - youtube")
+            || urlLow == "https://www.youtube.com/"
+            || urlLow == "https://youtube.com/"
+            || urlLow.contains("youtube.com/shorts")
+            || titleLow.contains("#shorts") {
+            if let leisure = pick("Leisure") {
+                return Result(category: leisure, reason: "YouTube feed or Shorts")
+            }
         }
 
-        // 2. Active profile's focus categories before life categories.
+        // 2. YouTube videos: route academic/technical lectures to study instead of blanket Leisure.
+        let isYouTube = ScreenClassificationPolicy.isVideo(title: title)
+            || urlLow.contains("youtube.com") || urlLow.contains("youtu.be")
+        if isYouTube {
+            if ScreenClassificationPolicy.isTechnicalVideo(title: title, text: text) {
+                let preferred = ["Literature", "Coursework", "Study", "Learning", "Research", "Math", "AI", "SWE", "Deep Work"]
+                if let target = preferred.compactMap(pick).first
+                    ?? profile.focusTagNames.compactMap(pick).first {
+                    return Result(category: target, reason: "Technical or academic lecture video")
+                }
+            }
+            if let leisure = pick("Leisure") {
+                return Result(category: leisure, reason: "Entertainment video on YouTube")
+            }
+        }
+
+        // 3. Mail threads cleanly resolve to Admin without needing the LLM.
+        if ScreenClassificationPolicy.isMailThread(app: app, title: title), let admin = pick("Admin") {
+            return Result(category: admin, reason: "Email (\(app))")
+        }
+
+        // 4. Active profile's focus categories before life categories.
         let ordered = profile.categories.sorted { a, b in
             (a.role.isFocus ? 0 : 1) < (b.role.isFocus ? 0 : 1)
         }
@@ -668,7 +718,7 @@ public enum Tier0ScreenClassifier {
             guard !def.appPriors.isEmpty else { continue }
             for prior in def.appPriors {
                 let p = prior.lowercased()
-                if appLow == p || appLow.contains(p) || (!urlLow.isEmpty && urlLow.contains(p)) || titleLow.contains(p) {
+                if matchesPrior(p, appLow: appLow, titleLow: titleLow, urlLow: urlLow) {
                     if let matched = pick(def.name) {
                         return Result(category: matched, reason: "Matched \(def.name) workflow prior (\(prior))")
                     }
@@ -676,5 +726,19 @@ public enum Tier0ScreenClassifier {
             }
         }
         return nil
+    }
+
+    private static func matchesPrior(_ prior: String, appLow: String, titleLow: String, urlLow: String) -> Bool {
+        if appLow == prior { return true }
+        if prior.hasPrefix(".") {
+            return titleLow.contains(prior) || urlLow.contains(prior)
+        }
+        if prior.count <= 4 && !prior.contains(".") {
+            let pattern = #"\b"# + NSRegularExpression.escapedPattern(for: prior) + #"\b"#
+            return appLow.range(of: pattern, options: .regularExpression) != nil
+                || titleLow.range(of: pattern, options: .regularExpression) != nil
+                || urlLow.range(of: pattern, options: .regularExpression) != nil
+        }
+        return appLow.contains(prior) || (!urlLow.isEmpty && urlLow.contains(prior)) || titleLow.contains(prior)
     }
 }

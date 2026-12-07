@@ -113,10 +113,23 @@ final class FocusStreakStore: ObservableObject {
         if let data = try? JSONEncoder().encode(live) { UserDefaults.standard.set(data, forKey: Self.key) }
     }
 
-    /// The screen's latest label for this window: the same title within 4 h,
-    /// else whatever it last read in the same app in the last minute.
+    /// The screen's latest label for this window: instant deterministic distraction check for
+    /// obvious scrolling/media windows so stretches break within 5s even on a brand-new tab,
+    /// then the same title within 4 h, else whatever it last read in the same app in the last minute.
     private func label(for f: WindowTimelineRecorder.Front, now: Date) -> (String?, String?, ScreenSample?) {
         if ScreenWatcher.privateApps.contains(f.bundle) { return (WindowTimeline.privateCategory, nil, nil) }
+        if ScreenClassificationPolicy.isPersonalMediaApp(app: f.app, bundle: f.bundle) {
+            return ("Leisure", "instant-distraction", nil)
+        }
+        let title = f.title ?? ""
+        let url = f.url
+        if !title.isEmpty || (url?.isEmpty == false) {
+            if ScreenClassificationPolicy.isYouTubeHome(title: title)
+                || ScreenClassificationPolicy.isSocialFeed(title: title)
+                || Tier0ScreenClassifier.isDistractionURL(url) {
+                return ("Leisure", "instant-distraction", nil)
+            }
+        }
         let samples = ScreenWatcher.shared.samples
         let match = f.title.flatMap { t in
             samples.last { $0.bundleID == f.bundle && $0.title == t && now.timeIntervalSince($0.date) < 4 * 3600 }

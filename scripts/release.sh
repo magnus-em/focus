@@ -46,6 +46,10 @@ cp "$PUBLIC_SCRATCH/release/Focus" "$APP/Contents/MacOS/Focus"
 if [ -d "$PUBLIC_SCRATCH/release/Focus_Focus.bundle" ]; then
     cp -R "$PUBLIC_SCRATCH/release/Focus_Focus.bundle" "$APP/Contents/Resources/"
 fi
+if [ -d "ChromeExtension" ]; then
+    cp -R ChromeExtension "$APP/Contents/Resources/ChromeExtension"
+    rm -rf "$APP/Contents/Resources/ChromeExtension/tests"
+fi
 
 swift make_icon.swift > /dev/null
 iconutil -c icns /tmp/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
@@ -163,9 +167,19 @@ fi
 SHA256=$(shasum -a 256 "$DMG" | awk '{print $1}')
 CANONICAL_DMG="$OUT_DIR/Focus.dmg"
 cp "$DMG" "$CANONICAL_DMG"
+if [ -d "ChromeExtension" ]; then
+    EXT_STAGE="$OUT_DIR/ext-stage"
+    rm -rf "$EXT_STAGE"
+    mkdir -p "$EXT_STAGE"
+    cp -R ChromeExtension "$EXT_STAGE/Focus-Chrome-Extension"
+    rm -rf "$EXT_STAGE/Focus-Chrome-Extension/tests"
+    (cd "$EXT_STAGE" && zip -qry "$OUT_DIR/Focus-Chrome-Extension.zip" Focus-Chrome-Extension)
+    rm -rf "$EXT_STAGE"
+fi
 echo "$SHA256  $(basename "$DMG")" > "$OUT_DIR/SHA256SUMS.txt"
 echo "$SHA256  Focus.dmg" >> "$OUT_DIR/SHA256SUMS.txt"
 
 echo "── Release ready ──"
 echo "DMG:    $CANONICAL_DMG"
+echo "Chrome: $OUT_DIR/Focus-Chrome-Extension.zip"
 echo "SHA256: $SHA256"

@@ -139,16 +139,20 @@ public enum YouTubeFilterTrainer {
         )
     }
 
-    public static let compilerSystem = """
-    You are compiling a personal YouTube feed filter for a Yale CS student from their real hide/open history.
-    Study the hidden videos, hidden channels, and opened videos below. Synthesize:
-    1. rubric: a concise 3-6 sentence judging rubric explaining what this user wants to keep vs hide, focusing on nuanced boundaries evident in their choices.
-    2. hideChannels: channels clearly worth auto-hiding (object mapping channel name -> 1-2 word reason like "clickbait", "politics", "gaming"). Never include channels whose videos appear in OPENED.
-    3. keepChannels: high-signal channels appearing in OPENED that should always pass.
-    4. hideMarks: specific whole-word title phrases (2-4 words or unambiguous nouns, lowercase) that reliably catch hidden videos WITHOUT matching opened videos. Each has mark + 1-2 word why.
-    5. keepMarks: lowercase title phrases reliably associated with opened videos.
-    Be conservative on hideMarks so false positives on opened videos stay near zero. Return JSON only.
-    """
+    public static var compilerSystem: String {
+        let profile = WorkspaceTaxonomy.active
+        let who = profile.isLegacyPersonalInstall ? "a Yale CS student" : profile.personaSummary
+        return """
+        You are compiling a personal YouTube feed filter for \(who) from their real hide/open history.
+        Study the hidden videos, hidden channels, and opened videos below. Synthesize:
+        1. rubric: a concise 3-6 sentence judging rubric explaining what this user wants to keep vs hide, focusing on nuanced boundaries evident in their choices.
+        2. hideChannels: channels clearly worth auto-hiding (object mapping channel name -> 1-2 word reason like "clickbait", "politics", "gaming"). Never include channels whose videos appear in OPENED.
+        3. keepChannels: high-signal channels appearing in OPENED that should always pass.
+        4. hideMarks: specific whole-word title phrases (2-4 words or unambiguous nouns, lowercase) that reliably catch hidden videos WITHOUT matching opened videos. Each has mark + 1-2 word why.
+        5. keepMarks: lowercase title phrases reliably associated with opened videos.
+        Be conservative on hideMarks so false positives on opened videos stay near zero. Return JSON only.
+        """
+    }
 
     public static let compilerSchema: [String: Any] = [
         "type": "object",

@@ -40,6 +40,8 @@ final class BrowserBridge: ObservableObject {
         let darkPages: DarkPages
         /// Set by Sync now: the extension fetches the signed-in LeetCode history when this is newer than its last run.
         let leetCodeAsk: Double
+        let leetCodeSyncEnabled: Bool
+        let mobileYouTubeSyncEnabled: Bool
     }
 
     /// The extension runs the schedule itself, so it keeps working while Focus is quit.
@@ -105,6 +107,30 @@ final class BrowserBridge: ObservableObject {
     private func finishDarkWait(_ id: UUID) {
         guard let conn = darkWaiters.removeValue(forKey: id), let dark = currentDark else { return }
         respond(conn, status: "200 OK", json: try? JSONEncoder().encode(DarkUpdate(dark)))
+    }
+
+    /// Copies the bundled `ChromeExtension` folder into Application Support so Chrome can
+    /// load it unpacked from a stable path that survives Focus.app updates.
+    static func prepareChromeExtensionFolder() -> URL? {
+        let fm = FileManager.default
+        let candidates: [URL?] = [
+            Bundle.main.resourceURL?.appendingPathComponent("ChromeExtension", isDirectory: true),
+            URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("ChromeExtension", isDirectory: true),
+        ]
+        guard let src = candidates.compactMap({ $0 }).first(where: {
+            fm.fileExists(atPath: $0.appendingPathComponent("manifest.json").path)
+        }) else { return nil }
+        let dest = FocusModelContainer.appSupportFocusDir.appendingPathComponent("ChromeExtension", isDirectory: true)
+        do {
+            try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+            try fm.copyItem(at: src, to: dest)
+            let testsDir = dest.appendingPathComponent("tests", isDirectory: true)
+            if fm.fileExists(atPath: testsDir.path) { try? fm.removeItem(at: testsDir) }
+            return dest
+        } catch {
+            return src
+        }
     }
 
     func start() {

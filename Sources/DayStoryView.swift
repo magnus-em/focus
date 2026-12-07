@@ -13,8 +13,22 @@ final class DayStoryModel: ObservableObject {
         var events: [DayStory.CalendarEvent] = []
     }
 
+    struct Honesty: Equatable {
+        struct Culprit: Equatable, Identifiable {
+            var name: String
+            var minutes: Double
+            var id: String { name }
+        }
+        var verifiedFocusMinutes: Double = 0
+        var longestStretchMinutes: Double = 0
+        var scrollingMinutes: Double = 0
+        var breaksCount: Int = 0
+        var culprits: [Culprit] = []
+    }
+
     @Published private(set) var story: DayStory.Story? { didSet { revision &+= 1 } }
     @Published private(set) var lanes = Lanes() { didSet { revision &+= 1 } }
+    @Published private(set) var honesty = Honesty() { didSet { revision &+= 1 } }
     /// Bumped whenever the story or lanes change, so views can cache what they derive from them.
     private(set) var revision = 0
     @Published private(set) var spent: Double?
@@ -35,6 +49,9 @@ final class DayStoryModel: ObservableObject {
         let allSpans = ScreenWatcher.shared.spans
         let allNotes = ScreenWatcher.shared.activityNotes
         let ignored = Set(ScreenWatcher.userIgnored.keys)
+        let privateApps = ScreenWatcher.privateApps
+        let awayIntervals = PresenceMonitor.shared.spans(from: start, to: min(end, now)).map { DateInterval(start: $0.start, end: $0.end) }
+        let lifeSet = categories.subtracting(focus).union(["Break", "Leisure", "Admin", "Social", "Meals", "Sleep"])
         let screenEnd = min(end, now)
         task?.cancel()
         task = Task { [weak self] in
@@ -46,13 +63,113 @@ final class DayStoryModel: ObservableObject {
                 let story = DayStory.build(day: day, now: now, tracked: tracked, record: record, observations: observations,
                                            events: events, screen: screen, notes: notes, focus: focus, coursePrefixes: prefixes,
                                            categories: categories, course: CoachCourse.resolver(observations, context: context))
-                return (Lanes(tracked: tracked, screen: screen, events: events), story)
+                let honesty = Self.computeHonesty(
+                    start: start, end: screenEnd, tracked: tracked, focus: focus, life: lifeSet,
+                    liveSpans: allSpans, ignored: ignored, privateApps: privateApps, away: awayIntervals
+                )
+                return (Lanes(tracked: tracked, screen: screen, events: events), story, honesty)
             }.value
             guard !Task.isCancelled, let self else { return }
             if built.0 != self.lanes { self.lanes = built.0 }
             if built.1 != self.story { self.story = built.1 }
+            if built.2 != self.honesty { self.honesty = built.2 }
             self.spent = cal.isDateInToday(day) ? await Coach.budget.spent(on: now) : nil
         }
+    }
+
+    nonisolated private static func computeHonesty(
+        start: Date,
+        end: Date,
+        tracked: [DayStory.Tracked],
+        focus: Set<String>,
+        life: Set<String>,
+        liveSpans: [ScreenSpan],
+        ignored: Set<String>,
+        privateApps: Set<String>,
+        away: [DateInterval]
+    ) -> Honesty {
+        guard end > start else { return Honesty() }
+        let archived = ScreenArchive.spans(from: start, to: end)
+        let spans = (archived + liveSpans).filter {
+            $0.end > start && $0.start < end && !ignored.contains($0.bundleID) && !$0.bundleID.hasPrefix("ios:")
+        }
+        let labels = spans.map {
+            WindowTimeline.Label(
+                start: $0.start, end: $0.end, bundle: $0.bundleID, title: $0.title,
+                category: $0.summary == "Private" ? WindowTimeline.privateCategory : $0.category,
+                source: $0.source
+            )
+        }
+        let appNames = Dictionary(spans.map { ($0.bundleID, $0.app) }, uniquingKeysWith: { a, _ in a })
+        let events = WindowTimelineRecorder.events(from: start, to: end)
+        let timelineSegs = WindowTimeline.segments(events, away: away, from: start, to: end)
+            .filter { !ignored.contains($0.bundle) }
+        let labeled = WindowTimeline.label(timelineSegs, with: labels, privateBundles: privateApps)
+        let covered = timelineSegs.map { DateInterval(start: $0.start, end: $0.end) }
+        let fallback = Insights.segments(fromReadings: labels.filter { l in
+            !covered.contains { $0.start < l.end && $0.end > l.start }
+        }, apps: appNames)
+        let allSegs = labeled + fallback
+
+        let focusBlocks = tracked.filter { focus.contains($0.label) && $0.label != "Class" && $0.label != "Seminars" }
+            .map { WindowTimeline.Block(start: max($0.start, start), end: min($0.end, end), category: $0.label) }
+            .filter { $0.end > $0.start }
+
+        let streakResult = FocusStreak.stretches(allSegs, blocks: focusBlocks, life: life)
+        let longest = streakResult.stretches.map(\.minutes).max() ?? 0
+        let breaksCount = streakResult.distractions.count
+
+        // Screen-verified focus minutes across focus blocks (or raw screen focus if no timer block yet).
+        var verifiedFocusSec = 0.0
+        var scrollingSec = 0.0
+        var byCulprit: [String: Double] = [:]
+
+        for l in allSegs {
+            let segStart = max(l.segment.start, start)
+            let segEnd = min(l.segment.end, end)
+            let dur = segEnd.timeIntervalSince(segStart)
+            guard dur > 0 else { continue }
+            let cat = l.category
+            let isFocusScreen = cat.map { focus.contains($0) } == true
+            if isFocusScreen {
+                if focusBlocks.isEmpty {
+                    verifiedFocusSec += dur
+                } else {
+                    for b in focusBlocks {
+                        let ov = min(segEnd, b.end).timeIntervalSince(max(segStart, b.start))
+                        if ov > 0 { verifiedFocusSec += ov }
+                    }
+                }
+            }
+
+            let isScrollTrap = cat == "Leisure"
+                || ScreenClassificationPolicy.isSocialFeed(title: l.segment.title ?? "")
+                || ScreenClassificationPolicy.isYouTubeHome(title: l.segment.title ?? "")
+                || Tier0ScreenClassifier.isDistractionURL(l.segment.url)
+                || ScreenClassificationPolicy.isPersonalMediaApp(app: l.segment.app, bundle: l.segment.bundle)
+            if isScrollTrap && dur >= FocusStreak.minDistraction {
+                let name = FocusStreak.name(
+                    app: l.segment.app, title: l.segment.title, url: l.segment.url,
+                    category: cat ?? "Leisure", labelSource: l.labelSource
+                )
+                scrollingSec += dur
+                byCulprit[name, default: 0] += dur / 60
+            }
+        }
+
+        let culprits = byCulprit
+            .filter { $0.value >= 1 }
+            .sorted { $0.value > $1.value }
+            .prefix(4)
+            .map { Honesty.Culprit(name: $0.key, minutes: $0.value) }
+
+        return Honesty(
+            verifiedFocusMinutes: verifiedFocusSec / 60,
+            longestStretchMinutes: longest,
+            scrollingMinutes: scrollingSec / 60,
+            breaksCount: breaksCount,
+            culprits: Array(culprits)
+        )
     }
 
     /// The Mac's smoothed screen blocks and their on-device notes, for the Day and Week pages alike.
@@ -161,9 +278,9 @@ struct DayStoryPage: View {
             let minutes = min(block.end, end).timeIntervalSince(max(block.start, start)) / 60
             if minutes > 0 { totals[CategoryGroup.of(block.label, isBreak: block.label == "Break"), default: [:]][block.label, default: 0] += minutes }
         }
-        let rows = CategoryGroup.allCases.compactMap { g in totals[g].map { (key: g.rawValue, value: $0.values.reduce(0, +), group: g, inside: $0) } }
+        let rows = CategoryGroup.allCases.compactMap { g in totals[g].map { (key: g.displayName, value: $0.values.reduce(0, +), group: g, inside: $0) } }
         return VStack(alignment: .leading, spacing: 8) {
-            SectionTitle("Where your time went", subtitle: "Time in the seven groups from your timer; hover one for what's in it")
+            SectionTitle("Where your time went", subtitle: "Time by group from your timer; hover one for what's in it")
             if rows.isEmpty {
                 Text(isToday ? "No time tracked yet today." : "No time tracked on this day.")
                     .font(.system(size: 13)).foregroundStyle(Color.secondaryText)
@@ -228,8 +345,21 @@ struct DayStoryPage: View {
         let fixes = visible(story.fixes)
         let fused = isToday ? crossDevice.todayResult : crossDevice.fused(for: day)
         let ambientMins = fused.ambientStudyMinutes
+        let h = model.honesty
         return HStack(alignment: .top, spacing: 36) {
-            fact("Focus time", durationText(minutes: focusMinutes), goalLine, color: focusMinutes >= goalHours * 60 ? .good : .primary)
+            fact("Focus time", durationText(minutes: focusMinutes), verifiedGoalLine(h), color: focusMinutes >= goalHours * 60 ? .good : .primary)
+            if h.longestStretchMinutes >= 1 {
+                let stretchCaption = h.breaksCount == 0
+                    ? "Unbroken without a distraction"
+                    : "Unbroken · distractions broke focus \(h.breaksCount)×"
+                fact("Deepest stretch", durationText(minutes: h.longestStretchMinutes), stretchCaption, color: .primary)
+            }
+            if h.scrollingMinutes >= 1 {
+                let topText = h.culprits.prefix(2).map { "\($0.name) \(durationText(minutes: $0.minutes))" }.joined(separator: " · ")
+                fact("Scrolling & feeds", durationText(minutes: h.scrollingMinutes),
+                     topText.isEmpty ? "Seen on your screen today" : topText,
+                     color: h.scrollingMinutes >= 30 ? .attention : .primary)
+            }
             if ambientMins >= 1 {
                 let courses = Array(Set(fused.concurrentActivities.filter(\.isStudy).compactMap(\.course))).sorted()
                 let caption = courses.isEmpty
@@ -249,6 +379,15 @@ struct DayStoryPage: View {
             }
             Spacer(minLength: 0)
         }
+    }
+
+    private func verifiedGoalLine(_ h: DayStoryModel.Honesty) -> String {
+        var base = goalLine
+        if focusMinutes >= 5, h.verifiedFocusMinutes >= 1 {
+            let pct = min(100, Int(((h.verifiedFocusMinutes / max(1, focusMinutes)) * 100).rounded()))
+            base += " · \(pct)% screen-verified"
+        }
+        return base
     }
 
     private var goalLine: String {
@@ -482,24 +621,68 @@ struct DayStoryPage: View {
                 }
             }
             crossDeviceCard
-            if !story.hasCoach {
-                card {
-                    Text("Only your tracking").font(.system(size: 14, weight: .semibold))
-                    Text("With cloud AI on (Settings → AI), this page also shows what you studied, your own questions and what looked shaky.")
-                        .font(.system(size: 13)).foregroundStyle(Color.secondaryText).fixedSize(horizontal: false, vertical: true)
+            screenTruthCard
+            if Coach.client != nil {
+                HStack(spacing: 12) {
+                    Button(action: openCoach) {
+                        Label("Ask Focus", systemImage: "bubble.left.and.text.bubble.right")
+                            .font(.system(size: 13, weight: .medium)).padding(.horizontal, 14).frame(height: 36)
+                            .background(Capsule().fill(Color.primary.opacity(0.07)))
+                    }
+                    .buttonStyle(.plainHit)
+                    .help("Talk this day through with Focus")
+                    if let spent = model.spent {
+                        Text("AI notes cost \(spent < 1 ? "\(Int((spent * 100).rounded()))¢" : String(format: "$%.2f", spent)) today")
+                            .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                    }
                 }
             }
-            HStack(spacing: 12) {
-                Button(action: openCoach) {
-                    Label("Ask Focus", systemImage: "bubble.left.and.text.bubble.right")
-                        .font(.system(size: 13, weight: .medium)).padding(.horizontal, 14).frame(height: 36)
-                        .background(Capsule().fill(Color.primary.opacity(0.07)))
+        }
+    }
+
+    @ViewBuilder
+    private var screenTruthCard: some View {
+        let h = model.honesty
+        if h.verifiedFocusMinutes >= 1 || h.scrollingMinutes >= 1 || h.longestStretchMinutes >= 1 {
+            card {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("On-device screen check").font(.system(size: 14, weight: .semibold))
+                    Text("Verified locally from what was actually on screen")
+                        .font(.system(size: 11.5)).foregroundStyle(Color.secondaryText)
                 }
-                .buttonStyle(.plainHit)
-                .help("Talk this day through with Focus")
-                if let spent = model.spent {
-                    Text("AI notes cost \(spent < 1 ? "\(Int((spent * 100).rounded()))¢" : String(format: "$%.2f", spent)) today")
-                        .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                if h.verifiedFocusMinutes >= 1 {
+                    HStack {
+                        Text("Verified focus").font(.system(size: 12.5)).foregroundStyle(Color.secondaryText)
+                        Spacer()
+                        Text(durationText(minutes: h.verifiedFocusMinutes))
+                            .font(.system(size: 12.5, weight: .semibold)).monospacedDigit()
+                    }
+                }
+                if h.longestStretchMinutes >= 1 {
+                    HStack {
+                        Text("Longest unbroken stretch").font(.system(size: 12.5)).foregroundStyle(Color.secondaryText)
+                        Spacer()
+                        Text(durationText(minutes: h.longestStretchMinutes))
+                            .font(.system(size: 12.5, weight: .semibold)).monospacedDigit()
+                    }
+                }
+                if h.scrollingMinutes >= 1 {
+                    Divider().opacity(0.35)
+                    HStack {
+                        Text("Scrolling & distractions").font(.system(size: 12.5)).foregroundStyle(Color.secondaryText)
+                        Spacer()
+                        Text(durationText(minutes: h.scrollingMinutes))
+                            .font(.system(size: 12.5, weight: .semibold)).monospacedDigit()
+                            .foregroundStyle(h.scrollingMinutes >= 30 ? Color.attention : Color.primary)
+                    }
+                    ForEach(h.culprits) { c in
+                        HStack {
+                            Text(c.name).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                            Spacer()
+                            Text(durationText(minutes: c.minutes))
+                                .font(.system(size: 12)).monospacedDigit().foregroundStyle(Color.secondaryText)
+                        }
+                    }
                 }
             }
         }
@@ -614,11 +797,12 @@ struct DayStoryPage: View {
                         Text("Name a frequent place (\(Int(place.totalMinutes.rounded()))m visited)")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(Color.secondaryText)
+                        let primaryFocus = WorkspaceProfileStore.shared.profile.focusTagNames.first ?? "Deep Work"
                         FlowLayout(spacing: 6) {
                             ForEach([
                                 ("Home", "Home", true),
-                                ("Library", "HW", false),
-                                ("CS Building", "SWE", false),
+                                ("Library", primaryFocus, false),
+                                ("Lab / Office", primaryFocus, false),
                                 ("Gym", "Exercise", false),
                                 ("Dining", "Meals", false)
                             ], id: \.0) { preset in

@@ -272,7 +272,7 @@ class AppSettings: ObservableObject {
             "soundEnabled": true,
             "siteBlockingEnabled": false,
             "blockDuringBreaks": false,
-            "darkPagesMode": "night",
+            "darkPagesMode": isLegacy ? "night" : "off",
             "darkPagesFrom": 19 * 60,
             "darkPagesTo": 7 * 60,
             "darkPagesBrightness": 100,
