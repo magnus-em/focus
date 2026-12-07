@@ -631,7 +631,7 @@ struct OnboardingView: View {
                     .font(.system(size: 13, weight: .semibold))
 
                 HStack(spacing: 8) {
-                    TextField("e.g. 38PJ-V7R", text: $draftInviteCode)
+                    TextField("e.g. BROS-42K", text: $draftInviteCode)
                         .textFieldStyle(.plain)
                         .font(.system(size: 14, weight: .semibold, design: .monospaced))
                         .padding(.horizontal, 12)
@@ -644,10 +644,10 @@ struct OnboardingView: View {
                     } label: {
                         Text(joiningPod ? "Joining…" : "Join Pod")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(trimmedInviteCode.isEmpty ? Color.secondaryText : .white)
                             .padding(.horizontal, 16)
                             .frame(height: 38)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(trimmedInviteCode.isEmpty ? Color.secondary.opacity(0.3) : accent))
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(trimmedInviteCode.isEmpty ? Color.primary.opacity(0.08) : accent))
                     }
                     .buttonStyle(.plainHit)
                     .disabled(trimmedInviteCode.isEmpty || joiningPod)
