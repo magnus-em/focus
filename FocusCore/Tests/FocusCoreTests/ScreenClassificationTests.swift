@@ -874,4 +874,20 @@ final class SocialFeedPolicyTests: XCTestCase {
                                       text: "Search\nResults for: spring 2025\nalbums comparison",
                                       runningCategory: "SWE", at: now.addingTimeInterval(30)))
     }
+
+    func testQuantNeedsPracticeNotCareerTalk() {
+        let comp = ScreenClassificationPolicy.evaluate(category: "Quant", app: "Claude", title: "Quant vs SWE first-year comp",
+                                                       text: "First-year total comp at Jane Street vs a big tech new grad offer. Salary, bonus, and debt payoff.")
+        XCTAssertNotEqual(comp.category, "Quant")
+        let blog = ScreenClassificationPolicy.evaluate(category: "Quant", app: "Google Chrome",
+                                                       title: "Jane Street Blog - Our software engineering interviews are changing (a little)",
+                                                       text: "We have been thinking about how candidates use AI tools in our interviews.")
+        XCTAssertNotEqual(blog.category, "Quant")
+        let puzzle = ScreenClassificationPolicy.evaluate(category: "Quant", app: "Claude", title: "Dice game expected value",
+                                                         text: "Roll two dice; you are paid the max. What is the expected value? Compute the probability each face is the max.")
+        XCTAssertEqual(puzzle.category, "Quant")
+        let site = ScreenClassificationPolicy.evaluate(category: "Quant", app: "Google Chrome", title: "QuantGuide | Questions", text: "")
+        XCTAssertEqual(site.category, "Quant")
+        XCTAssertFalse(ScreenClassificationPolicy.cloudLabelFits(category: "Quant", app: "Claude", title: "Quant vs SWE first-year comp"))
+    }
 }

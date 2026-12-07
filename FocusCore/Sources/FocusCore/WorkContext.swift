@@ -640,6 +640,10 @@ public enum WorkContext {
                    !ScreenClassificationPolicy.supportsRecruiting(title: title, text: text) {
                     continue
                 }
+                if thread.category == "Quant",
+                   !ScreenClassificationPolicy.supportsQuantPractice(title: title, text: text) {
+                    continue
+                }
 
                 var score = 0.0
                 var signals: [String] = []

@@ -225,6 +225,14 @@ public enum ScreenClassificationPolicy {
             (i.category == "Recruiting" && i.source == .model && !supportsRecruiting(title: i.title, text: i.text))
                 ? Decision(category: nil, reason: "Recruiting needs something about jobs, applications or recruiters on screen", uncertain: true) : nil
         },
+        // 12/6: a Claude chat "Quant vs SWE first-year comp" (pay, then debt) was Quant for 15 min over two
+        // auto-switches, and its work thread carried Quant to a Jane Street blog post on SWE interviews.
+        Rule(id: "quant-evidence", stage: .categoryEvidence) { i in
+            guard i.category == "Quant", i.source == .model, !supportsQuantPractice(title: i.title, text: i.text) else { return nil }
+            return supportsRecruiting(title: i.title, text: i.text)
+                ? Decision(category: "Recruiting", reason: "Talk about quant firms or pay is the job search, not quant practice", uncertain: false)
+                : Decision(category: nil, reason: "Quant needs a probability, estimation or trading problem on screen", uncertain: true)
+        },
         Rule(id: "leetcode-chat-evidence", stage: .categoryEvidence) { i in
             (i.category == FocusCategories.leetCode && i.source == .model && isAssistantApp(i.app) && !showsCodingProblem(title: i.title, text: i.text))
                 ? Decision(category: nil, reason: "LeetCode in a chat needs a coding problem, algorithm or data structure on screen", uncertain: true) : nil
@@ -423,6 +431,24 @@ public enum ScreenClassificationPolicy {
         return marks.contains(where: page.contains) || containsWordBeginning("jobs", in: page)
     }
 
+    /// Quant interview practice on screen: a practice site, or probability/estimation/trading problem work.
+    public static func supportsQuantPractice(title: String, text: String) -> Bool {
+        let title = normalized(String(title.prefix(240)))
+        let body = normalized(String(text.prefix(2400)))
+        let titleMarks = ["quantguide", "zetamac", "probability", "brainteaser", "brain teaser", "expected value",
+                          "green book", "heard on the street", "market making", "market-making", "mental math",
+                          "stat 110", "puzzle", "dice", "coin flip", "martingale", "random walk", "fermi"]
+        let career = showsCareerTalk(title + "\n" + body)
+        if !career, titleMarks.contains(where: title.contains) { return true }
+        let bodyMarks = ["probability", "expected value", "expectation", "brainteaser", "dice", "die roll", "coin flip",
+                         "random variable", "variance", "martingale", "random walk", "bayes", "market making",
+                         "fair value", "kelly", "optimal stopping", "mental math", "zetamac", "quantguide",
+                         "black-scholes", "covariance", "estimator", "confidence interval", "binomial", "poisson",
+                         "p(", "e[", "var("]
+        let found = bodyMarks.filter(body.contains).count
+        return found >= (career ? 5 : 3)
+    }
+
     /// Growing a product (users, distribution, launch, pricing), not looking for a job.
     public static func showsProductGrowth(title: String, text: String) -> Bool {
         let page = normalized(String(title.prefix(240))) + "\n" + normalized(String(text.prefix(2400)))
@@ -555,6 +581,7 @@ public enum ScreenClassificationPolicy {
         if ["Reading", "Journaling"].contains(category), isSearchResults(title: title) { return false }
         if category == "Reading", isVideo(title: title) { return false }
         if category == "Admin", showsProblemStatement(text) { return false }
+        if category == "Quant", !supportsQuantPractice(title: title, text: text) { return false }
         return true
     }
 
