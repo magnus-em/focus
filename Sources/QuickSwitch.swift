@@ -258,6 +258,7 @@ final class QuickSwitch {
             }
         case "gallery-close": Task { @MainActor in DesignGallery.closeAll(keepDisplay: param("display") != "0") }
         case "screen-debug": Task { @MainActor in ScreenWatcher.shared.dumpDebug() }
+        case "evolve-taxonomy": Task { @MainActor in await TaxonomyEvolutionStore.shared.refineNow(trigger: "url") }
         case "test-card":
             // A real corner card whose answers only go to sync.log, to check the ⌃⌥⌘ keys.
             let m = AwayPromptModel(icon: "eye", title: "Test card", subtitle: "nothing changes", question: "",

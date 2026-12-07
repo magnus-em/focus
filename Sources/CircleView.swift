@@ -32,7 +32,6 @@ struct CircleView: View {
     }
 
     @State private var draftPodName = ""
-    @State private var draftPodStyle: SocialPodStyle = .brotherPact
     @State private var draftInviteCode = ""
     @State private var draftDisplayName = ""
     @State private var draftWagerOpponentId = ""
@@ -104,7 +103,6 @@ struct CircleView: View {
             HStack(spacing: 8) {
                 ghostToggleButton
                 if let pod = social.selectedPod {
-                    privacyMenu(for: pod)
                     Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(social.shareInviteMessage(for: pod), forType: .string)
@@ -167,7 +165,7 @@ struct CircleView: View {
             HStack(spacing: 5) {
                 Image(systemName: social.isGhostMode ? "eye.slash.fill" : "eye.slash")
                     .font(.system(size: 12, weight: .semibold))
-                Text(social.isGhostMode ? "Ghost on" : "Ghost")
+                Text(social.isGhostMode ? "Sharing paused" : "Pause sharing")
                     .font(.system(size: 12, weight: .medium))
             }
             .foregroundStyle(social.isGhostMode ? Color.attention : Color.primary)
@@ -179,43 +177,7 @@ struct CircleView: View {
             )
         }
         .buttonStyle(.plainHit)
-        .help("Temporarily hide your live desk presence for 2 hours")
-    }
-
-    private func privacyMenu(for pod: SocialPod) -> some View {
-        Menu {
-            Text("What \(pod.name) can see from your Mac")
-            Divider()
-            ForEach(SocialPrivacyTier.allCases) { tier in
-                Button {
-                    social.setPodPrivacy(tier, for: pod.id)
-                } label: {
-                    HStack {
-                        Text(tier.title)
-                        if pod.myPrivacyTier == tier { Image(systemName: "checkmark") }
-                    }
-                }
-            }
-            Divider()
-            Toggle("Accountability Pact (drift flicker & 👀 nudges)", isOn: Binding(
-                get: { pod.myPactOptIn },
-                set: { social.setPodPactOptIn($0, for: pod.id) }
-            ))
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "lock.shield")
-                    .font(.system(size: 12, weight: .semibold))
-                Text(pod.myPrivacyTier.title)
-                    .font(.system(size: 12, weight: .medium))
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plainHit)
-        .menuIndicator(.hidden)
-        .help("Choose your privacy ceiling for this Pod")
+        .help("Pause live sharing with your Circle for 2 hours")
     }
 
     private var podSwitcherBar: some View {
@@ -270,6 +232,42 @@ struct CircleView: View {
                 }
                 .buttonStyle(.plainHit)
                 .help("Copy invite code for \(pod.name)")
+
+                Menu {
+                    Button("Copy invite link") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(social.shareInviteMessage(for: pod), forType: .string)
+                        AutopilotToast.shared.showNotice(
+                            title: "Copied invite link for \(pod.name)",
+                            detail: "Send this link so friends download Focus and join.",
+                            accent: accent
+                        )
+                    }
+                    Button("Copy invite code") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(pod.inviteCode, forType: .string)
+                        AutopilotToast.shared.showNotice(
+                            title: "Copied invite code \(pod.inviteCode)",
+                            detail: "Share this code to join \(pod.name).",
+                            accent: accent
+                        )
+                    }
+                    Divider()
+                    Button("Leave Pod", role: .destructive) {
+                        social.removePod(pod.id)
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.secondaryText)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(Color.primary.opacity(0.06)))
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plainHit)
+                .menuIndicator(.hidden)
+                .help("Pod options")
+                .accessibilityLabel("Pod options")
             }
 
             Button {
@@ -286,7 +284,6 @@ struct CircleView: View {
 
             Button {
                 draftPodName = ""
-                draftPodStyle = .brotherPact
                 showCreatePod = true
             } label: {
                 Label("New Pod", systemImage: "plus")
@@ -443,7 +440,6 @@ struct CircleView: View {
         let canTap = !isMe && social.myLivePresence.map {
             SocialScoring.canSendDeskTap(sender: $0, recipient: member, lastTapToRecipientAt: nil, now: now)
         } ?? false
-        let canEyes = !isMe && pod.myPactOptIn && member.pactEnabled && member.status == .drifting
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) {
@@ -537,18 +533,16 @@ struct CircleView: View {
 
             if isMe {
                 HStack(spacing: 8) {
-                    Label(social.isGhostMode ? "Hidden in Ghost Mode" : "Sharing: \(pod.myPrivacyTier.title)", systemImage: social.isGhostMode ? "eye.slash" : "lock.shield")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color.secondaryText)
-                    Spacer()
-                    if pod.myPactOptIn {
-                        Text("Pact active")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color.good)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(Color.good.opacity(0.12)))
-                    }
+                    Label(
+                        social.isGhostMode
+                            ? "Sharing paused for 2h"
+                            : "Sharing rings & category timeline · screen stays private",
+                        systemImage: social.isGhostMode ? "eye.slash" : "lock.shield"
+                    )
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.secondaryText)
+                    .lineLimit(1)
+                    Spacer(minLength: 0)
                 }
                 .frame(height: 28)
             } else {
@@ -567,19 +561,7 @@ struct CircleView: View {
                         .buttonStyle(.plainHit)
                     }
 
-                    if canEyes {
-                        Button {
-                            social.sendEyesBack(to: member, in: pod.id)
-                        } label: {
-                            Text("Eyes back 👀")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Color.attention)
-                                .padding(.horizontal, 12)
-                                .frame(height: 32)
-                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.attention.opacity(0.14)))
-                        }
-                        .buttonStyle(.plainHit)
-                    } else if canTap {
+                    if canTap {
                         Button {
                             social.sendDeskTap(to: member, in: pod.id)
                         } label: {
@@ -654,7 +636,7 @@ struct CircleView: View {
             case .scheduled: return ("In session", CategoryGroup.school.color)
             case .wellbeing: return ("Wellbeing", CategoryGroup.wellbeing.color)
             case .restDay: return ("Rest day", Color.secondaryText)
-            case .ghost: return ("Ghost", Color.secondaryText)
+            case .ghost: return ("Paused", Color.secondaryText)
             case .idle: return ("Idle", Color.secondaryText)
             case .offline: return ("Offline", Color.secondaryText)
             }
@@ -752,20 +734,13 @@ struct CircleView: View {
                                 .foregroundStyle(social.statusHeadline.isEmpty ? Color.secondaryText : Color.primary)
                                 .lineLimit(1)
                             Spacer(minLength: 4)
-                            if pod.myPrivacyTier < .story && !social.statusHeadline.isEmpty {
-                                Text("Story tier")
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(Color.secondaryText)
-                            }
                         }
                         .padding(.horizontal, 10)
                         .frame(height: 28)
                         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.045)))
                     }
                     .buttonStyle(.plainHit)
-                    .help(pod.myPrivacyTier >= .story
-                          ? "Optional 1-line intention visible to your Pod (max 60 chars, URLs stripped)"
-                          : "Switch privacy to Day Ribbon & Story to share this note")
+                    .help("Optional 1-line note visible to your Pod (max 60 chars, URLs stripped)")
 
                     if !social.statusHeadline.isEmpty {
                         Button {
@@ -1115,7 +1090,7 @@ struct CircleView: View {
                     }
                 }
             } else if ribbon.segments.isEmpty && ribbon.verifiedFocusMinutes > 0 {
-                Text("Timeline details hidden by privacy tier")
+                Text("Timeline not shared yet")
                     .font(.system(size: 11))
                     .foregroundStyle(Color.secondaryText)
             }
@@ -1319,22 +1294,18 @@ struct CircleView: View {
     private var createPodSheet: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Create a Pod").font(.system(size: 18, weight: .bold))
-            Text("Small invite-only rooms (2–12 people) for ambient accountability.")
+            Text("Small invite-only rooms (2–12 people). Focus shares verified rings and category timelines — raw screen content never leaves your Mac.")
                 .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
             TextField("Pod name (e.g. Brothers, Roommates)", text: $draftPodName)
                 .textFieldStyle(.roundedBorder)
-            Picker("Style", selection: $draftPodStyle) {
-                ForEach(SocialPodStyle.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
             HStack {
                 Spacer()
                 Button("Cancel") { showCreatePod = false }
                 Button("Create") {
                     let name = draftPodName
-                    let style = draftPodStyle
                     showCreatePod = false
-                    Task { await social.createPod(name: name, style: style) }
+                    Task { await social.createPod(name: name, style: .brotherPact) }
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(draftPodName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

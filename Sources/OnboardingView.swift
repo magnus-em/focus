@@ -24,7 +24,7 @@ class OnboardingWindowController: ObservableObject {
         w.title = "Welcome to Focus"
         w.titleVisibility = .hidden
         w.titlebarAppearsTransparent = true
-        w.setContentSize(NSSize(width: 660, height: 610))
+        w.setContentSize(NSSize(width: 660, height: 620))
         w.minSize = NSSize(width: 580, height: 540)
         w.styleMask = [.titled, .closable, .fullSizeContentView]
         w.isReleasedWhenClosed = false
@@ -41,16 +41,14 @@ struct OnboardingView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject private var profileStore = WorkspaceProfileStore.shared
     @ObservedObject private var social = SocialStore.shared
+    var initialStep: Int? = nil
     let onFinish: (DashboardDestination) -> Void
 
     @State private var step = 0
-    @State private var selectedPreset: WorkflowPreset = .general
-    @State private var enableCoursesForStudent = false
-    @State private var draftCategories: [String] = []
-    @State private var newCategory = ""
-    @State private var draftGoal: Int = 4
-    @State private var draftDeepTarget: Int = 45
     @State private var draftDisplayName: String = ""
+    @State private var draftDescription: String = ""
+    @State private var synthesizedPlan: TaxonomyEvolver.InitialPlan?
+    @State private var synthesizing = false
     @State private var draftInviteCode: String = ""
     @State private var screenPermissionGranted = CGPreflightScreenCaptureAccess()
     @State private var requestedScreenAccess = false
@@ -63,6 +61,26 @@ struct OnboardingView: View {
     private let totalSteps = 4
     private let permissionTimer = Timer.publish(every: 1.5, on: .main, in: .common).autoconnect()
 
+    private static let draftStepKey = "onboarding.draftStep"
+    private static let draftNameKey = "onboarding.draftName"
+    private static let draftDescKey = "onboarding.draftDescription"
+    private static let draftPlanKey = "onboarding.draftPlan"
+
+    private static let examplePrompts: [(label: String, text: String)] = [
+        (
+            "PhD researcher + classes",
+            "I'm a first-year grad student doing theoretical chemistry research, taking catch-up Quantum Mechanics classes, reading papers, writing derivations in LaTeX, running Python simulations, and trying to stop scrolling YouTube and Reddit."
+        ),
+        (
+            "CS student + prep",
+            "I'm a CS student juggling systems and math problem sets, coding projects, and some interview prep, trying to stay off X and YouTube during the day."
+        ),
+        (
+            "Software engineer",
+            "I'm a software engineer building backend features, writing design docs, reviewing PRs, and working on side projects, trying to protect 4-5 hours of uninterrupted deep work."
+        ),
+    ]
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -71,8 +89,8 @@ struct OnboardingView: View {
             ScrollView {
                 Group {
                     switch step {
-                    case 0: welcomeAndRolePage
-                    case 1: categoriesAndRingsPage
+                    case 0: howFocusWorksPage
+                    case 1: tellFocusAboutYourLifePage
                     case 2: screenVerificationPage
                     default: circleJoinPage
                     }
@@ -86,16 +104,20 @@ struct OnboardingView: View {
         }
         .background(.background)
         .onAppear {
-            let currentPreset = profileStore.profile.preset
-            selectedPreset = WorkflowPreset.onboardingChoices.contains(currentPreset) ? currentPreset : .general
-            loadPresetDraft(selectedPreset)
-            if settings.hasCompletedOnboarding && settings.dailyGoal > 0 {
-                draftGoal = settings.dailyGoal
+            restoreDraftIfPresent()
+            if let initialStep {
+                step = max(0, min(totalSteps - 1, initialStep))
+                if synthesizedPlan == nil && step >= 2 {
+                    synthesizedPlan = TaxonomyEvolver.synthesizeHeuristic(
+                        description: draftDescription.isEmpty ? Self.examplePrompts[0].text : draftDescription
+                    )
+                }
             }
-            draftDeepTarget = profileStore.profile.deepStretchTargetMinutes
-            enableCoursesForStudent = profileStore.isEnabled(.courses)
-            if social.hasCustomDisplayName {
+            if draftDisplayName.isEmpty && social.hasCustomDisplayName {
                 draftDisplayName = social.displayName
+            }
+            if draftDescription.isEmpty && !profileStore.profile.userLifeDescription.isEmpty {
+                draftDescription = profileStore.profile.userLifeDescription
             }
             if let pending = social.pendingInviteCode, !pending.isEmpty {
                 draftInviteCode = pending
@@ -114,20 +136,69 @@ struct OnboardingView: View {
         }
     }
 
-    private func loadPresetDraft(_ preset: WorkflowPreset) {
-        let p = WorkspaceProfile.forPreset(preset)
-        draftCategories = p.focusTagNames
-        draftGoal = p.defaultDailyGoalHours
-        draftDeepTarget = p.deepStretchTargetMinutes
-        if preset != .student && preset != .researcher { enableCoursesForStudent = false }
-    }
-
     private var trimmedName: String {
         draftDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var trimmedDescription: String {
+        draftDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private var trimmedInviteCode: String {
         draftInviteCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    }
+
+    // MARK: - Persistence across Screen Recording relaunch
+
+    private func saveDraft(nextStep: Int, plan: TaxonomyEvolver.InitialPlan?) {
+        let d = UserDefaults.standard
+        d.set(nextStep, forKey: Self.draftStepKey)
+        d.set(draftDisplayName, forKey: Self.draftNameKey)
+        d.set(draftDescription, forKey: Self.draftDescKey)
+        if let plan, let data = try? JSONEncoder().encode(plan) {
+            d.set(data, forKey: Self.draftPlanKey)
+        }
+    }
+
+    private func restoreDraftIfPresent() {
+        let d = UserDefaults.standard
+        if let name = d.string(forKey: Self.draftNameKey), !name.isEmpty {
+            draftDisplayName = name
+        }
+        if let desc = d.string(forKey: Self.draftDescKey), !desc.isEmpty {
+            draftDescription = desc
+        }
+        if let data = d.data(forKey: Self.draftPlanKey),
+           let plan = try? JSONDecoder().decode(TaxonomyEvolver.InitialPlan.self, from: data) {
+            synthesizedPlan = plan
+        }
+        let savedStep = d.integer(forKey: Self.draftStepKey)
+        if savedStep > 0 && savedStep < totalSteps && !settings.hasCompletedOnboarding {
+            step = savedStep
+        }
+    }
+
+    private func clearDraft() {
+        let d = UserDefaults.standard
+        d.removeObject(forKey: Self.draftStepKey)
+        d.removeObject(forKey: Self.draftNameKey)
+        d.removeObject(forKey: Self.draftDescKey)
+        d.removeObject(forKey: Self.draftPlanKey)
+    }
+
+    // MARK: - Actions
+
+    private func advanceFromLifeStep() {
+        guard !synthesizing else { return }
+        synthesizing = true
+        let desc = trimmedDescription
+        Task { @MainActor in
+            let plan = await TaxonomyEvolver.synthesizeInitial(description: desc, grokClient: Coach.client)
+            synthesizedPlan = plan
+            saveDraft(nextStep: 2, plan: plan)
+            synthesizing = false
+            withAnimation(.easeInOut(duration: 0.2)) { step = 2 }
+        }
     }
 
     private func joinPodNow() async {
@@ -152,14 +223,9 @@ struct OnboardingView: View {
         guard !finishing else { return }
         finishing = true
         Task { @MainActor in
-            profileStore.finishOnboarding(
-                preset: selectedPreset,
-                customFocusCategories: draftCategories,
-                dailyGoalHours: draftGoal,
-                enableCourses: (selectedPreset == .student || selectedPreset == .researcher) && enableCoursesForStudent,
-                settings: settings
-            )
-            profileStore.setDeepStretchTarget(draftDeepTarget)
+            let plan = synthesizedPlan ?? TaxonomyEvolver.synthesizeHeuristic(description: trimmedDescription)
+            profileStore.finishOnboardingFromPlan(plan, userDescription: trimmedDescription, settings: settings)
+            clearDraft()
 
             if !trimmedName.isEmpty {
                 await social.updateDisplayNameAndSync(trimmedName)
@@ -177,6 +243,8 @@ struct OnboardingView: View {
             onFinish(landedOnCircle ? .circle : .day)
         }
     }
+
+    // MARK: - Chrome
 
     private var header: some View {
         HStack {
@@ -218,7 +286,8 @@ struct OnboardingView: View {
             if step == 2 && !screenPermissionGranted {
                 Button {
                     settings.screenWatch = false
-                    withAnimation(.easeInOut(duration: 0.2)) { step += 1 }
+                    saveDraft(nextStep: 3, plan: synthesizedPlan)
+                    withAnimation(.easeInOut(duration: 0.2)) { step = 3 }
                 } label: {
                     Text("Skip for now")
                         .font(.system(size: 13, weight: .medium))
@@ -229,16 +298,20 @@ struct OnboardingView: View {
                 .buttonStyle(.plainHit)
             }
             Button {
-                if step >= totalSteps - 1 {
+                if step == 1 {
+                    advanceFromLifeStep()
+                } else if step >= totalSteps - 1 {
                     completeOnboarding()
                 } else {
+                    if step == 2 { saveDraft(nextStep: 3, plan: synthesizedPlan) }
                     withAnimation(.easeInOut(duration: 0.2)) { step += 1 }
                 }
             } label: {
-                let isLast = step >= totalSteps - 1
                 let ctaLabel: String = {
+                    if synthesizing { return "Personalizing…" }
                     if finishing { return "Opening…" }
-                    if !isLast { return "Continue" }
+                    if step == 0 { return "Get Started" }
+                    if step < totalSteps - 1 { return "Continue" }
                     return (joinedPodName != nil || !trimmedInviteCode.isEmpty) ? "Open Circle" : "Start Focusing"
                 }()
                 Text(ctaLabel)
@@ -249,7 +322,7 @@ struct OnboardingView: View {
                     .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(continueEnabled ? accent : Color.secondary.opacity(0.3)))
             }
             .buttonStyle(.plainHit)
-            .disabled(!continueEnabled || finishing || joiningPod)
+            .disabled(!continueEnabled || synthesizing || finishing || joiningPod)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 14)
@@ -257,20 +330,92 @@ struct OnboardingView: View {
 
     private var continueEnabled: Bool {
         switch step {
-        case 0: return !trimmedName.isEmpty
-        case 1: return !draftCategories.isEmpty
+        case 1: return !trimmedName.isEmpty
         default: return true
         }
     }
 
-    // MARK: - Step 0: Name & Workflow
+    // MARK: - Step 0: Teach What Focus Actually Does
 
-    private var welcomeAndRolePage: some View {
+    private var howFocusWorksPage: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Focus tracks your real work automatically.")
+                    .font(.system(size: 26, weight: .bold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("No timers to remember, no manual spreadsheets — just use your Mac normally and Focus builds an honest record of your day.")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 14) {
+                pillarCard(
+                    icon: "sparkles",
+                    color: accent,
+                    title: "Hands-free tracking from your menu bar",
+                    body: "Focus reads what's on your screen locally on your Mac, starts and switches blocks on its own, and stops automatically when you close your lid."
+                )
+                pillarCard(
+                    icon: "flame.fill",
+                    color: CategoryGroup.career.color,
+                    title: "Honest focus vs. scrolling truth",
+                    body: "Measures real unbroken deep stretches, catches you gently when YouTube, Reddit, or X pull you off task, and shows how much work you actually got done."
+                )
+                pillarCard(
+                    icon: "person.2.fill",
+                    color: Color.good,
+                    title: "Private accountability in Circle",
+                    body: "See verified Focus & Deep rings and daily category timelines side by side with brothers or close friends. Screenshots, window titles, and URLs never leave your Mac."
+                )
+            }
+
+            HStack(spacing: 10) {
+                Image(systemName: "wand.and.stars")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(accent)
+                Text("Next, tell Focus briefly what your days look like — it will figure out your categories and keep refining them automatically as it watches you work.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(accent.opacity(0.08)))
+        }
+    }
+
+    private func pillarCard(icon: String, color: Color, title: String, body: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(color.opacity(0.14))
+                    .frame(width: 38, height: 38)
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(color)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 14.5, weight: .semibold))
+                Text(body)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Color.primary.opacity(0.04)))
+    }
+
+    // MARK: - Step 1: Natural-Language Life & Work Setup
+
+    private var tellFocusAboutYourLifePage: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Welcome to Focus")
-                    .font(.system(size: 26, weight: .bold))
-                Text("Automatic focus tracking, unbroken deep stretches, and live accountability with friends. Optional packs stay hidden until you turn them on.")
+                Text("Tell Focus about your work")
+                    .font(.system(size: 24, weight: .bold))
+                Text("Describe your days, projects, classes, or distractions in plain English. You don't have to design categories — Focus uses this as guidance and adapts as it observes you.")
                     .font(.system(size: 13))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -279,7 +424,7 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("What should your friends call you?")
                     .font(.system(size: 13, weight: .semibold))
-                TextField("e.g. Alex", text: $draftDisplayName)
+                TextField("e.g. Nils", text: $draftDisplayName)
                     .textFieldStyle(.plain)
                     .font(.system(size: 14))
                     .padding(.horizontal, 12)
@@ -292,246 +437,112 @@ struct OnboardingView: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("Pick a starting workflow")
+                Text("What do your days look like, and what are you trying to track or avoid?")
                     .font(.system(size: 13, weight: .semibold))
 
-                presetCard(.general, fullWidth: true)
-
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    ForEach(WorkflowPreset.onboardingChoices.filter { $0 != .general }) { preset in
-                        presetCard(preset, fullWidth: false)
-                    }
-                }
-            }
-
-            if selectedPreset == .student || selectedPreset == .researcher {
-                HStack(spacing: 10) {
-                    Toggle("Track my classes & exams from Calendar", isOn: $enableCoursesForStudent)
-                        .font(.system(size: 12.5, weight: .medium))
-                    Spacer()
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
-            }
-        }
-    }
-
-    private func presetCard(_ preset: WorkflowPreset, fullWidth: Bool) -> some View {
-        let isSelected = selectedPreset == preset
-        return Button {
-            selectedPreset = preset
-            loadPresetDraft(preset)
-        } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 7) {
-                    Image(systemName: preset.symbol)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(isSelected ? accent : Color.secondaryText)
-                    Text(preset.title)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(Color.primary)
-                    Spacer(minLength: 0)
-                    if isSelected {
-                        Image(systemName: "checkmark.circle.fill")
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $draftDescription)
+                        .font(.system(size: 13.5))
+                        .scrollContentBackground(.hidden)
+                        .padding(10)
+                        .frame(minHeight: 118, maxHeight: 150)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                        )
+                    if trimmedDescription.isEmpty {
+                        Text("e.g. \"I'm a 1st-year grad student doing theoretical chemistry research, taking Quantum Mechanics classes, reading papers, running Python sims, and trying to stop scrolling YouTube and Reddit.\"")
                             .font(.system(size: 13))
-                            .foregroundStyle(accent)
+                            .foregroundStyle(Color.secondaryText.opacity(0.65))
+                            .padding(.horizontal, 15)
+                            .padding(.vertical, 18)
+                            .allowsHitTesting(false)
                     }
                 }
-                Text(preset.subtitle)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Color.secondaryText)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, minHeight: fullWidth ? 60 : 74, alignment: .topLeading)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(isSelected ? accent.opacity(0.10) : Color.primary.opacity(0.04))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(isSelected ? accent.opacity(0.55) : Color.primary.opacity(0.08), lineWidth: isSelected ? 1.5 : 1)
-            )
-        }
-        .buttonStyle(.plainHit)
-    }
 
-    // MARK: - Step 1: Categories & Twin Rings
-
-    private var categoriesAndRingsPage: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Your work & daily rings")
-                    .font(.system(size: 24, weight: .bold))
-                Text("Pick 3 to 5 focus categories. Everyday life categories like Break, Meals, Admin, and Leisure are handled automatically.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            HStack(spacing: 8) {
-                TextField("Add a focus category…", text: $newCategory)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .padding(.horizontal, 12)
-                    .frame(height: 36)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
-                    .onSubmit(addCategory)
-                Button(action: addCategory) {
-                    Text("Add")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(canAdd ? .white : Color.secondaryText)
-                        .padding(.horizontal, 16)
-                        .frame(height: 36)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(canAdd ? accent : Color.primary.opacity(0.08)))
-                }
-                .buttonStyle(.plainHit)
-                .disabled(!canAdd)
-            }
-
-            FlowLayout(spacing: 8) {
-                ForEach(draftCategories, id: \.self) { tag in
-                    HStack(spacing: 6) {
-                        Text(tag).font(.system(size: 13, weight: .medium))
-                        Button {
-                            draftCategories.removeAll { $0 == tag }
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 12))
-                                .foregroundStyle(accent.opacity(0.7))
-                        }
-                        .buttonStyle(.plainHit)
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(Capsule().fill(accent.opacity(0.12)))
-                    .foregroundStyle(accent)
-                }
-            }
-
-            if selectedPreset == .researcher && !draftCategories.contains(where: { $0.caseInsensitiveCompare("Coursework") == .orderedSame }) {
-                HStack(spacing: 8) {
-                    Text("Taking classes too?")
+                HStack(spacing: 6) {
+                    Text("Examples:")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color.secondaryText)
-                    Button("+ Add Coursework") {
-                        draftCategories.append("Coursework")
-                    }
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(accent)
-                    .buttonStyle(.plainHit)
-                }
-            }
-
-            HStack(spacing: 20) {
-                twinRingPreview
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Outer ring · Daily focus")
-                                .font(.system(size: 13.5, weight: .semibold))
-                            Text("Verified focus hours each day")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(Color.secondaryText)
+                    ForEach(Self.examplePrompts, id: \.label) { ex in
+                        Button(ex.label) {
+                            draftDescription = ex.text
                         }
-                        Spacer()
-                        Stepper(value: $draftGoal, in: 1...12) {
-                            Text("\(draftGoal)h / day")
-                                .font(.system(size: 14, weight: .semibold).monospacedDigit())
-                                .frame(minWidth: 68, alignment: .trailing)
-                        }
-                    }
-
-                    Divider().opacity(0.4)
-
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Inner ring · Deep stretch")
-                                .font(.system(size: 13.5, weight: .semibold))
-                            Text("Unbroken focus without drifting")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(Color.secondaryText)
-                        }
-                        Spacer()
-                        Stepper(value: $draftDeepTarget, in: 20...120, step: 5) {
-                            Text("\(draftDeepTarget)m")
-                                .font(.system(size: 14, weight: .semibold).monospacedDigit())
-                                .frame(minWidth: 48, alignment: .trailing)
-                        }
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(accent.opacity(0.10)))
+                        .buttonStyle(.plainHit)
                     }
                 }
             }
-            .padding(16)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.04)))
+
+            Text("Everyday life (Meals, Break, Sleep, Admin, Leisure/scrolling) is tracked automatically — just mention the work that matters to you.")
+                .font(.system(size: 11.5))
+                .foregroundStyle(Color.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private var twinRingPreview: some View {
-        let initials = String(trimmedName.prefix(2)).uppercased()
-        return ZStack {
-            Circle().stroke(Color.primary.opacity(0.08), lineWidth: 7)
-            Circle()
-                .trim(from: 0, to: 0.72)
-                .stroke(accent, style: StrokeStyle(lineWidth: 7, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            Circle().inset(by: 10).stroke(Color.primary.opacity(0.08), lineWidth: 5.5)
-            Circle()
-                .inset(by: 10)
-                .trim(from: 0, to: 0.85)
-                .stroke(CategoryGroup.career.color, style: StrokeStyle(lineWidth: 5.5, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            Text(initials.isEmpty ? "YO" : initials)
-                .font(.system(size: 14, weight: .bold))
-        }
-        .frame(width: 72, height: 72)
-    }
-
-    // MARK: - Step 2: Guided On-Device Screen Verification
+    // MARK: - Step 2: Screen Verification & Starter Categories Preview
 
     private var screenVerificationPage: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        let plan = synthesizedPlan ?? TaxonomyEvolver.synthesizeHeuristic(description: trimmedDescription)
+        return VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Honest focus, private on your Mac")
+                Text("Turn on on-device verification")
                     .font(.system(size: 24, weight: .bold))
-                Text("Screen verification keeps your focus rings honest and catches distractions locally. Raw screenshots, window titles, and URLs never leave your Mac.")
+                Text("Focus needs Screen Recording permission once so it can automatically tell deep work from scrolling locally on your Mac.")
                     .font(.system(size: 13))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            VStack(alignment: .leading, spacing: 14) {
-                featureRow(
-                    icon: "checkmark.shield.fill",
-                    color: Color.good,
-                    title: "100% on-device verification",
-                    body: "Your Circle only sees high-level progress (like Deep Work · 38m Verified) — never what tabs, chats, or docs you have open."
-                )
-                featureRow(
-                    icon: "flame.fill",
-                    color: CategoryGroup.career.color,
-                    title: "Measures real unbroken stretches",
-                    body: "Spots when Messages, YouTube, or social feeds pull you out and helps you build longer deep stretches."
-                )
-                featureRow(
-                    icon: "moon.zzz.fill",
-                    color: CategoryGroup.learning.color,
-                    title: "Auto-stops when you step away",
-                    body: "Close your lid or lock your Mac and Focus stops your timer automatically so nobody racks up fake overnight hours."
-                )
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(accent)
+                    Text("Focus will start watching for")
+                        .font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    Text("Adapts automatically")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.secondaryText)
+                }
+
+                FlowLayout(spacing: 8) {
+                    ForEach(plan.categories) { cat in
+                        Text(cat.name)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(accent.opacity(0.12)))
+                    }
+                }
+
+                Text(plan.enableCourses
+                     ? "Calendar classes & exams enabled too. Focus will refine these categories and learn your tools automatically as you work."
+                     : "Focus will refine these categories and learn your apps, papers, and repos automatically as you work.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(16)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.04)))
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.04)))
 
             HStack(spacing: 12) {
                 Circle()
                     .fill(screenPermissionGranted ? Color.good : Color.attention)
                     .frame(width: 9, height: 9)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(screenPermissionGranted ? "Screen Recording granted" : "Screen Recording needed for verification")
-                        .font(.system(size: 13, weight: .semibold))
+                    Text(screenPermissionGranted ? "Screen Recording granted" : "Screen Recording needed")
+                        .font(.system(size: 13.5, weight: .semibold))
                     Text(screenPermissionGranted
-                         ? "Automatic screen verification is ready to go."
+                         ? "Automatic on-device tracking is ready."
                          : "macOS asks once in Privacy & Security → Screen Recording.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color.secondaryText)
@@ -541,6 +552,7 @@ struct OnboardingView: View {
                     HStack(spacing: 8) {
                         if requestedScreenAccess {
                             Button {
+                                saveDraft(nextStep: 2, plan: plan)
                                 relaunchApp()
                             } label: {
                                 Text("Relaunch Focus")
@@ -551,11 +563,11 @@ struct OnboardingView: View {
                                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(accent.opacity(0.14)))
                             }
                             .buttonStyle(.plainHit)
-                            .help("macOS requires quitting and reopening Focus after toggling Screen Recording.")
                         }
                         Button {
                             settings.screenWatch = true
                             requestedScreenAccess = true
+                            saveDraft(nextStep: 2, plan: plan)
                             _ = CGRequestScreenCaptureAccess()
                             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
                                 NSWorkspace.shared.open(url)
@@ -571,9 +583,9 @@ struct OnboardingView: View {
                         .buttonStyle(.plainHit)
                     }
                 } else {
-                    Toggle("", isOn: $settings.screenWatch)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 18))
+                        .foregroundStyle(Color.good)
                 }
             }
             .padding(14)
@@ -583,7 +595,17 @@ struct OnboardingView: View {
             )
 
             if requestedScreenAccess && !screenPermissionGranted {
-                Text("Toggle Focus on in Privacy & Security → Screen Recording. If macOS asks to Quit & Reopen (or the dot stays amber), click Relaunch Focus.")
+                Text("Toggle Focus on in Privacy & Security → Screen Recording. If macOS asks to Quit & Reopen (or the dot stays amber), click Relaunch Focus — we'll pick right back up here.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 8) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.secondaryText)
+                Text("Private by default: Passwords, Messages, Mail, and private/incognito windows are never captured.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -598,7 +620,7 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Join your Circle")
                     .font(.system(size: 24, weight: .bold))
-                Text("See live Focus & Deep rings side by side with brothers or close friends, lock in together with shared flames, and run friendly weekly wagers.")
+                Text("See verified Focus & Deep rings and daily category timelines side by side with brothers or close friends.")
                     .font(.system(size: 13))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -609,7 +631,7 @@ struct OnboardingView: View {
                     .font(.system(size: 13, weight: .semibold))
 
                 HStack(spacing: 8) {
-                    TextField("e.g. S6MN-BR7", text: $draftInviteCode)
+                    TextField("e.g. 38PJ-V7R", text: $draftInviteCode)
                         .textFieldStyle(.plain)
                         .font(.system(size: 14, weight: .semibold, design: .monospaced))
                         .padding(.horizontal, 12)
@@ -644,7 +666,7 @@ struct OnboardingView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(Color.attention)
                 } else {
-                    Text("No code yet? Click Start Focusing below — you can create a Pod and share an invite link anytime from Circle.")
+                    Text("No code yet? Click Start Focusing below — you can create a Pod and share a 1-click link anytime from Circle.")
                         .font(.system(size: 12))
                         .foregroundStyle(Color.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -653,38 +675,11 @@ struct OnboardingView: View {
             .padding(16)
             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.04)))
 
-            Text("Zero interruptions during deep work: cheers and overtakes queue silently in your Reward Mailbox and open only when your block ends.")
+            Text("Only your verified focus totals and high-level category blocks are shared — raw screenshots, window titles, and URLs never leave your Mac. You can pause sharing anytime in one click.")
                 .font(.system(size: 12))
                 .foregroundStyle(Color.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    private func featureRow(icon: String, color: Color, title: String, body: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(color)
-                .frame(width: 24)
-                .padding(.top, 1)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 14, weight: .semibold))
-                Text(body).font(.system(size: 12)).foregroundStyle(Color.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var canAdd: Bool {
-        let t = newCategory.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !t.isEmpty && !draftCategories.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame })
-    }
-
-    private func addCategory() {
-        let t = newCategory.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, !draftCategories.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame }) else { return }
-        draftCategories.append(t)
-        newCategory = ""
     }
 
     private func relaunchApp() {

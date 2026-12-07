@@ -117,10 +117,18 @@ final class SocialStore: ObservableObject {
 
             // Strip preview-only pods when a live production server is baked in; otherwise refresh preview timestamps so clocks never look stale.
             if hasLiveServer || !decoded.serverURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                self.pods = decoded.pods.filter { !$0.isLocalPreview }
+                self.pods = decoded.pods.filter { !$0.isLocalPreview }.map { pod in
+                    var copy = pod
+                    copy.myPrivacyTier = .story
+                    copy.myPactOptIn = false
+                    return copy
+                }
             } else {
                 self.pods = decoded.pods.map { pod in
-                    pod.isLocalPreview ? Self.refreshedPreviewPod(pod, myUserId: decoded.userId, myName: decoded.displayName) : pod
+                    var copy = pod.isLocalPreview ? Self.refreshedPreviewPod(pod, myUserId: decoded.userId, myName: decoded.displayName) : pod
+                    copy.myPrivacyTier = .story
+                    copy.myPactOptIn = false
+                    return copy
                 }
             }
         } else {
@@ -257,11 +265,11 @@ final class SocialStore: ObservableObject {
     }
 
     var maxActivePrivacyTier: SocialPrivacyTier {
-        pods.map(\.myPrivacyTier).max() ?? .pulse
+        .story
     }
 
     var anyPactOptIn: Bool {
-        pods.contains(where: { $0.myPactOptIn && $0.myPrivacyTier >= .pact })
+        false
     }
 
     static var bundledServerURL: String {
@@ -390,8 +398,8 @@ final class SocialStore: ObservableObject {
             name: trimmed,
             inviteCode: code,
             style: style,
-            myPrivacyTier: style == .brotherPact ? .pact : .story,
-            myPactOptIn: style == .brotherPact,
+            myPrivacyTier: .story,
+            myPactOptIn: false,
             members: [myMember],
             todayRibbons: myTodayRibbon.map { [$0] } ?? [],
             weeklyGoal: SocialWeeklyPodGoal(
@@ -420,6 +428,7 @@ final class SocialStore: ObservableObject {
         statusMessage = "Created pod \"\(pod.name)\" · tap Share invite to text your link"
         save()
         if !normalizedServerBaseURL.isEmpty {
+            await patchMemberPrivacy(podId: pod.id, tier: SocialPrivacyTier.story.rawValue, pactOptIn: false)
             connectSocket(for: pod.id)
             if let ribbon = myTodayRibbon {
                 await postRibbon(ribbon, podId: pod.id)
@@ -445,12 +454,15 @@ final class SocialStore: ObservableObject {
             if let joined = await postJoinPod(inviteCode: code) {
                 var pod = joined
                 pod.isLocalPreview = false
+                pod.myPrivacyTier = .story
+                pod.myPactOptIn = false
                 pods.removeAll { $0.isLocalPreview }
                 pods.insert(pod, at: 0)
                 selectedPodId = pod.id
                 pendingInviteCode = nil
                 statusMessage = "Joined \(pod.name)"
                 save()
+                await patchMemberPrivacy(podId: pod.id, tier: SocialPrivacyTier.story.rawValue, pactOptIn: false)
                 connectSocket(for: pod.id)
                 if let ribbon = myTodayRibbon {
                     await postRibbon(ribbon, podId: pod.id)
@@ -1400,7 +1412,13 @@ final class SocialStore: ObservableObject {
         guard let url = URL(string: "\(base)/v1/pods/\(podId)/state?day=\(dayKey)") else { return }
         let req = authorizedRequest(url: url, method: "GET")
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let http = resp as? HTTPURLResponse else { return }
+        if http.statusCode == 404 {
+            disconnectSocket(for: podId)
+            statusMessage = "This Pod is no longer active — open ••• → Leave Pod to remove it."
+            return
+        }
+        guard http.statusCode == 200,
               let state = Self.decoder.decodeOrNil(PodStateResponse.self, from: data),
               let idx = pods.firstIndex(where: { $0.id == podId }) else { return }
 
@@ -1585,8 +1603,8 @@ final class SocialStore: ObservableObject {
             name: "Brothers (Preview)",
             inviteCode: "BROS-PREVIEW",
             style: .brotherPact,
-            myPrivacyTier: .pact,
-            myPactOptIn: true,
+            myPrivacyTier: .story,
+            myPactOptIn: false,
             members: [me, brother],
             todayRibbons: [brotherRibbon],
             yesterdayRibbons: [brotherYesterday],

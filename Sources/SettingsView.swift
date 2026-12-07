@@ -20,12 +20,14 @@ struct SettingsView: View {
     @ObservedObject private var reader = ReaderStore.shared
     @ObservedObject private var roster = CourseRosterStore.shared
     @ObservedObject private var profileStore = WorkspaceProfileStore.shared
+    @ObservedObject private var evolution = TaxonomyEvolutionStore.shared
     @ObservedObject private var updater = AppUpdater.shared
     @ObservedObject private var social = SocialStore.shared
     @State private var showSocialAdvanced = false
     @State private var showSpecializedPacks = false
     @State private var showFocusModes = false
     @State private var draftDisplayName = ""
+    @State private var draftLifeDescription = ""
     @State private var customSocialURL = ""
     @State private var customSocialToken = ""
     @AppStorage("settingsTab") private var selectedTab: SettingsTab = .general
@@ -121,6 +123,7 @@ struct SettingsView: View {
         }
         .onAppear {
             draftDisplayName = social.displayName
+            draftLifeDescription = profileStore.profile.userLifeDescription
             if !visibleTabs.contains(selectedTab) { selectedTab = .general }
         }
         .onChange(of: visibleTabs) { _, tabs in
@@ -136,6 +139,50 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var generalTab: some View {
+        SettingsCard("Your work & adaptive categories") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Tell Focus what your days look like")
+                    .font(.system(size: 12, weight: .medium))
+                TextEditor(text: $draftLifeDescription)
+                    .font(.system(size: 12))
+                    .frame(minHeight: 62, maxHeight: 96)
+                    .padding(6)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+                HStack(spacing: 8) {
+                    Button("Save guidance") {
+                        profileStore.setUserLifeDescription(draftLifeDescription)
+                    }
+                    .controlSize(.small)
+                    .disabled(draftLifeDescription.trimmingCharacters(in: .whitespacesAndNewlines) == profileStore.profile.userLifeDescription)
+                    Spacer()
+                    Button(evolution.refining ? "Refining…" : "Refine categories now") {
+                        Task { await evolution.refineNow(trigger: "settings") }
+                    }
+                    .controlSize(.small)
+                    .disabled(evolution.refining)
+                }
+            }
+            ToggleRow(
+                label: "Let Focus refine categories from my real activity",
+                isOn: Binding(
+                    get: { profileStore.profile.adaptiveCategoriesEnabled },
+                    set: { profileStore.setAdaptiveCategories($0) }
+                )
+            )
+            if !evolution.lastStatus.isEmpty {
+                Text(evolution.lastStatus)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Focus uses your description as guidance and refines hints, tools, and categories automatically as it watches what you work on.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+
         SettingsCard("Workspace & add-ons") {
             HStack(spacing: 8) {
                 Text("Display name")
@@ -151,29 +198,37 @@ struct SettingsView: View {
                     .disabled(draftDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                               || draftDisplayName.trimmingCharacters(in: .whitespacesAndNewlines) == social.displayName)
             }
-            HStack {
-                Text("Workflow preset")
-                    .font(.system(size: 12, weight: .medium))
-                Spacer()
-                Picker("", selection: Binding(
-                    get: { profileStore.profile.preset },
-                    set: { profileStore.applyPreset($0, syncCategoriesTo: settings, updateGoal: false) }
-                )) {
-                    ForEach(WorkflowPreset.onboardingChoices) { p in
-                        Text(p.title).tag(p)
-                    }
-                    if profileStore.profile.preset == .techInterviewPrep || profileStore.isLegacyPersonalInstall {
+            if profileStore.isLegacyPersonalInstall {
+                HStack {
+                    Text("Workflow preset")
+                        .font(.system(size: 12, weight: .medium))
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { profileStore.profile.preset },
+                        set: { profileStore.applyPreset($0, syncCategoriesTo: settings, updateGoal: false) }
+                    )) {
+                        ForEach(WorkflowPreset.onboardingChoices) { p in
+                            Text(p.title).tag(p)
+                        }
                         Text(WorkflowPreset.techInterviewPrep.title).tag(WorkflowPreset.techInterviewPrep)
+                        if profileStore.profile.preset == .custom {
+                            Text("Custom").tag(WorkflowPreset.custom)
+                        }
                     }
-                    if profileStore.profile.preset == .custom {
-                        Text("Custom").tag(WorkflowPreset.custom)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .fixedSize()
+                    if let openOnboarding {
+                        Button("Setup…") { openOnboarding() }
+                            .controlSize(.small)
                     }
                 }
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
-                if let openOnboarding {
-                    Button("Setup…") { openOnboarding() }
+            } else if let openOnboarding {
+                HStack {
+                    Text("Initial setup")
+                        .font(.system(size: 12, weight: .medium))
+                    Spacer()
+                    Button("Re-run setup…") { openOnboarding() }
                         .controlSize(.small)
                 }
             }
@@ -184,57 +239,84 @@ struct SettingsView: View {
                     set: { profileStore.setOpenWindowOnLaunch($0) }
                 )
             )
-            IntRow(
-                label: "Deep-stretch ring target",
-                value: Binding(
-                    get: { profileStore.profile.deepStretchTargetMinutes },
-                    set: { profileStore.setDeepStretchTarget($0) }
-                ),
-                range: 15...120,
-                suffix: "m",
-                zeroLabel: "45m"
-            )
-            Divider().opacity(0.4)
-            Text("Optional add-ons")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Color.secondaryText)
-            ForEach(FocusModule.generalAddOns) { mod in
-                VStack(alignment: .leading, spacing: 2) {
-                    ToggleRow(
-                        label: mod.title,
-                        isOn: Binding(
-                            get: { profileStore.isEnabled(mod) },
-                            set: { profileStore.setModule(mod, enabled: $0) }
-                        )
-                    )
-                    Text(mod.subtitle)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(Color.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+            if profileStore.isLegacyPersonalInstall {
+                IntRow(
+                    label: "Deep-stretch ring target",
+                    value: Binding(
+                        get: { profileStore.profile.deepStretchTargetMinutes },
+                        set: { profileStore.setDeepStretchTarget($0) }
+                    ),
+                    range: 15...120,
+                    suffix: "m",
+                    zeroLabel: "45m"
+                )
             }
-            DisclosureGroup("Specialized packs (Interview Prep, Recruiting)", isExpanded: $showSpecializedPacks) {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(FocusModule.specializedAddOns + (profileStore.isLegacyPersonalInstall ? [.strategist] : [])) { mod in
-                        VStack(alignment: .leading, spacing: 2) {
-                            ToggleRow(
-                                label: mod.title,
-                                isOn: Binding(
-                                    get: { profileStore.isEnabled(mod) },
-                                    set: { profileStore.setModule(mod, enabled: $0) }
-                                )
+            Divider().opacity(0.4)
+            if profileStore.isLegacyPersonalInstall {
+                Text("Optional add-ons")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.secondaryText)
+                ForEach(FocusModule.generalAddOns) { mod in
+                    VStack(alignment: .leading, spacing: 2) {
+                        ToggleRow(
+                            label: mod.title,
+                            isOn: Binding(
+                                get: { profileStore.isEnabled(mod) },
+                                set: { profileStore.setModule(mod, enabled: $0) }
                             )
-                            Text(mod.subtitle)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(Color.secondaryText)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+                        )
+                        Text(mod.subtitle)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .padding(.top, 6)
+                DisclosureGroup("Specialized packs (Interview Prep, Recruiting)", isExpanded: $showSpecializedPacks) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(FocusModule.specializedAddOns + [.strategist]) { mod in
+                            VStack(alignment: .leading, spacing: 2) {
+                                ToggleRow(
+                                    label: mod.title,
+                                    isOn: Binding(
+                                        get: { profileStore.isEnabled(mod) },
+                                        set: { profileStore.setModule(mod, enabled: $0) }
+                                    )
+                                )
+                                Text(mod.subtitle)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(Color.secondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .padding(.top, 6)
+                }
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Color.secondaryText)
+            } else {
+                DisclosureGroup("Optional add-ons (Courses, Reading list, Site blocker…)", isExpanded: $showSpecializedPacks) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(FocusModule.generalAddOns + FocusModule.specializedAddOns) { mod in
+                            VStack(alignment: .leading, spacing: 2) {
+                                ToggleRow(
+                                    label: mod.title,
+                                    isOn: Binding(
+                                        get: { profileStore.isEnabled(mod) },
+                                        set: { profileStore.setModule(mod, enabled: $0) }
+                                    )
+                                )
+                                Text(mod.subtitle)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(Color.secondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .padding(.top, 6)
+                }
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Color.secondaryText)
             }
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(Color.secondaryText)
         }
 
         SettingsCard("Focus") {

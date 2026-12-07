@@ -21,7 +21,11 @@ final class WorkspaceProfileStore: ObservableObject {
     }
 
     /// True if this Mac already had pre-generalization Focus data before `profile.json` existed.
+    /// Public release installs (`com.seismos.focus`) never auto-migrate into Magnus's legacy personal setup.
     nonisolated static func detectExistingLegacyInstall() -> Bool {
+        if Bundle.main.bundleIdentifier == "com.seismos.focus" {
+            return false
+        }
         let fm = FileManager.default
         if fm.fileExists(atPath: fileURL.path),
            let data = try? Data(contentsOf: fileURL),
@@ -95,6 +99,54 @@ final class WorkspaceProfileStore: ObservableObject {
         next.personaSummary = text.trimmingCharacters(in: .whitespacesAndNewlines)
         next.updatedAt = Date()
         commit(next)
+    }
+
+    func setUserLifeDescription(_ text: String) {
+        var next = profile
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        next.userLifeDescription = cleaned
+        if !cleaned.isEmpty {
+            next.personaSummary = String(cleaned.prefix(260))
+        }
+        next.updatedAt = Date()
+        commit(next)
+    }
+
+    func setAdaptiveCategories(_ enabled: Bool) {
+        var next = profile
+        next.adaptiveCategoriesEnabled = enabled
+        next.updatedAt = Date()
+        commit(next)
+    }
+
+    func applyEvolvedProfile(_ next: WorkspaceProfile, settings: AppSettings?) {
+        commit(next)
+        if let settings {
+            settings.tags = next.tagNames
+            settings.lifeTags = next.lifeTagNames
+            if !next.focusTagNames.contains(settings.quickStartTag), let first = next.focusTagNames.first {
+                settings.quickStartTag = first
+            }
+        }
+        GoalsStore.shared.syncStarterGoalIfUnedited(for: next)
+    }
+
+    func finishOnboardingFromPlan(
+        _ plan: TaxonomyEvolver.InitialPlan,
+        userDescription: String,
+        settings: AppSettings
+    ) {
+        let next = TaxonomyEvolver.makeProfile(from: plan, userDescription: userDescription)
+        commit(next)
+        settings.tags = next.tagNames
+        settings.lifeTags = next.lifeTagNames
+        settings.dailyGoal = next.defaultDailyGoalHours
+        if let first = next.focusTagNames.first {
+            settings.quickStartTag = first
+        }
+        settings.hasCompletedOnboarding = true
+        GoalsStore.shared.syncStarterGoalIfUnedited(for: next)
+        TaxonomyEvolutionStore.shared.logOnboardingSynthesis(description: userDescription, plan: plan)
     }
 
     func applyPreset(_ preset: WorkflowPreset, syncCategoriesTo settings: AppSettings? = nil, updateGoal: Bool = false) {

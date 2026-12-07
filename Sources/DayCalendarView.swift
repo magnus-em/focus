@@ -154,6 +154,7 @@ fileprivate final class CalendarLayoutCache {
 struct DayCalendarPage: View {
     @ObservedObject private var presence = PresenceMonitor.shared
     @ObservedObject private var profileStore = WorkspaceProfileStore.shared
+    @ObservedObject private var evolution = TaxonomyEvolutionStore.shared
     @ObservedObject var model: DayStoryModel
     let day: Date
     let focusMinutes: Double
@@ -207,6 +208,9 @@ struct DayCalendarPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
+            if isToday, let banner = evolution.pendingBanner {
+                evolutionBanner(banner)
+            }
             overviewBand
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 24) {
@@ -231,6 +235,44 @@ struct DayCalendarPage: View {
                 editEnd = t.end
             }
         }
+    }
+
+    // MARK: Adaptive taxonomy refinement banner
+
+    private func evolutionBanner(_ banner: TaxonomyEvolutionStore.PendingBanner) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(banner.headline)
+                    .font(.system(size: 14, weight: .semibold))
+                ForEach(banner.changes.prefix(3), id: \.self) { line in
+                    Text("• \(line)")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            HStack(spacing: 8) {
+                Button("Undo") { evolution.undoPendingBanner() }
+                    .font(.system(size: 12, weight: .medium))
+                    .padding(.horizontal, 12).frame(height: 30)
+                    .background(Capsule().fill(Color.primary.opacity(0.07)))
+                    .buttonStyle(.plainHit)
+                Button("Keep") { evolution.dismissBanner() }
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12).frame(height: 30)
+                    .background(Capsule().fill(Color.accentColor))
+                    .buttonStyle(.plainHit)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.accentColor.opacity(0.09)))
     }
 
     // MARK: Top overview band

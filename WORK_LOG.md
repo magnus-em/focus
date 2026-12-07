@@ -1,5 +1,13 @@
 # Focus implementation work log
 
+## Opinionated Onboarding, Living Adaptive Taxonomy & Simplified Circle — 2026-12-07
+
+- Audited the `lowkeytest` macOS account test run against remote Cloudflare D1 `focus-social` and local `sync.log`: confirmed `Nils` (`u_54e2645882ac`) cleanly joined the fresh `Brothers` Pod (`38PJ-V7R`) and received 6 days of backfilled ribbons, and confirmed `Nils` had clicked into `privacy_tier = 1` in the confusing 4-tier sharing dropdown (hiding his own Day Ribbon).
+- Built pure `TaxonomyEvolver` (`FocusCore/Sources/FocusCore/TaxonomyEvolver.swift` + `TaxonomyEvolverTests.swift`) and `TaxonomyEvolutionStore` (`Sources/TaxonomyEvolutionStore.swift`, logging every synthesis/refinement/undo pass to `Focus/taxonomy-evolution.jsonl`): synthesizes 3–4 starter categories from a user's plain-English life/work description (Grok `grok-4.3` → on-device Apple Intelligence macOS 26+ → deterministic heuristic fallback), continuously analyzes observed spans/hosts/`WorkContext`/corrections, silently enriches hints and filtered `appPriors`, and applies bounded (2–5 focus categories, life categories immutable) structural `.add`/`.rename`/`.merge` refinements with a calm undoable Today banner (`DayCalendarView.swift`) and manual trigger in `Settings → General` + `focus://evolve-taxonomy`.
+- Rebuilt `OnboardingView.swift` into a 4-step teaching + natural-language setup flow (how Focus works → plain-English life/work prompt with clickable examples → starter category preview + Screen Recording + **Relaunch Focus** with draft persistence across relaunch → clean Circle join), hardened `WorkspaceProfileStore.detectExistingLegacyInstall()` to never trigger on `com.seismos.focus`, and trimmed preset/deep-target/checkbox clutter from non-legacy `Settings → General`.
+- Simplified `CircleView.swift` and `SocialStore.swift`: removed the 4-tier privacy dropdown, `"Accountability Pact"` UI/jargon, and Pod style picker; standardized every Pod on verified rings + category timeline (`.story`, raw screen private), renamed Ghost → **Pause sharing**, added a `•••` Pod menu with **Leave Pod**, and handled HTTP `404` on deleted Pods cleanly.
+- Verified `511/511` `FocusCore` tests, local (`-DFOCUS_LOCAL`) + public Developer-ID-signed `Focus.dmg` (`ZERO_LOCAL_LEAKS`, bundled `ChromeExtension`), invisible light/dark visual QA, and clean detached-worktree deploy.
+
 ## Brother / User #1 Readiness Overhaul (Mac-Only, Chrome Extension & Grok Support) — 2026-12-07
 
 - Audited the fresh Mac-only install path for a 1st-year UC Berkeley Theoretical Chemistry grad student who struggles with scrolling (both with and without the Chrome extension and xAI Grok key) and resolved all P0/P1 blockers.

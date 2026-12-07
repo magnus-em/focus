@@ -183,6 +183,10 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
     public var enableFocusProjectAdminRule: Bool
     /// True only when auto-migrated from an existing pre-generalization personal install.
     public var isLegacyPersonalInstall: Bool
+    /// User's own natural-language description of their work, lifestyle, and goals from setup.
+    public var userLifeDescription: String
+    /// When true, Focus periodically refines category hints/priors and structure from observed work.
+    public var adaptiveCategoriesEnabled: Bool
     public var updatedAt: Date
 
     public init(
@@ -196,6 +200,8 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
         openWindowOnLaunch: Bool = true,
         enableFocusProjectAdminRule: Bool = false,
         isLegacyPersonalInstall: Bool = false,
+        userLifeDescription: String = "",
+        adaptiveCategoriesEnabled: Bool = false,
         updatedAt: Date = Date()
     ) {
         self.preset = preset
@@ -208,7 +214,48 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
         self.openWindowOnLaunch = openWindowOnLaunch
         self.enableFocusProjectAdminRule = enableFocusProjectAdminRule
         self.isLegacyPersonalInstall = isLegacyPersonalInstall
+        self.userLifeDescription = userLifeDescription
+        self.adaptiveCategoriesEnabled = adaptiveCategoriesEnabled
         self.updatedAt = updatedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case preset, enabledModules, bucketNames, categories, personaSummary,
+             defaultDailyGoalHours, deepStretchTargetMinutes, openWindowOnLaunch,
+             enableFocusProjectAdminRule, isLegacyPersonalInstall,
+             userLifeDescription, adaptiveCategoriesEnabled, updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let preset = try c.decode(WorkflowPreset.self, forKey: .preset)
+        let enabledModules = try c.decode(Set<FocusModule>.self, forKey: .enabledModules)
+        let bucketNames = try c.decode([String].self, forKey: .bucketNames)
+        let categories = try c.decode([CategoryDefinition].self, forKey: .categories)
+        let personaSummary = try c.decode(String.self, forKey: .personaSummary)
+        let defaultDailyGoalHours = try c.decodeIfPresent(Int.self, forKey: .defaultDailyGoalHours) ?? 4
+        let deepStretchTargetMinutes = try c.decodeIfPresent(Int.self, forKey: .deepStretchTargetMinutes) ?? 45
+        let openWindowOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .openWindowOnLaunch) ?? true
+        let enableFocusProjectAdminRule = try c.decodeIfPresent(Bool.self, forKey: .enableFocusProjectAdminRule) ?? false
+        let isLegacyPersonalInstall = try c.decodeIfPresent(Bool.self, forKey: .isLegacyPersonalInstall) ?? false
+        let userLifeDescription = try c.decodeIfPresent(String.self, forKey: .userLifeDescription) ?? ""
+        let adaptiveCategoriesEnabled = try c.decodeIfPresent(Bool.self, forKey: .adaptiveCategoriesEnabled) ?? !isLegacyPersonalInstall
+        let updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+        self.init(
+            preset: preset,
+            enabledModules: enabledModules,
+            bucketNames: bucketNames,
+            categories: categories,
+            personaSummary: personaSummary,
+            defaultDailyGoalHours: defaultDailyGoalHours,
+            deepStretchTargetMinutes: deepStretchTargetMinutes,
+            openWindowOnLaunch: openWindowOnLaunch,
+            enableFocusProjectAdminRule: enableFocusProjectAdminRule,
+            isLegacyPersonalInstall: isLegacyPersonalInstall,
+            userLifeDescription: userLifeDescription,
+            adaptiveCategoriesEnabled: adaptiveCategoriesEnabled,
+            updatedAt: updatedAt
+        )
     }
 
     public var tagNames: [String] { categories.map(\.name) }
@@ -243,7 +290,7 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
 
     // MARK: - Presets
 
-    private static var standardLifeCategories: [CategoryDefinition] {
+    public static var standardLifeCategories: [CategoryDefinition] {
         [
             CategoryDefinition(
                 name: "Reading", role: .wellbeing, icon: "book.fill",
