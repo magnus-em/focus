@@ -890,4 +890,25 @@ final class SocialFeedPolicyTests: XCTestCase {
         XCTAssertEqual(site.category, "Quant")
         XCTAssertFalse(ScreenClassificationPolicy.cloudLabelFits(category: "Quant", app: "Claude", title: "Quant vs SWE first-year comp"))
     }
+
+    func testDecember7OfferNegotiationAndCareerPagesUnderAnyStudyCategory() {
+        XCTAssertTrue(ScreenClassificationPolicy.supportsRecruiting(title: "Anduril full-time offer negotiation",
+                                                                  text: "Comparing Anduril's levels against the earlier figures I cited"))
+        let negotiation = ScreenClassificationPolicy.evaluate(category: "Recruiting", app: "Claude", title: "Anduril full-time offer negotiation",
+                                                              text: "Comparing Anduril's levels against the earlier figures I cited")
+        XCTAssertEqual(negotiation.category, "Recruiting")
+        let video = ScreenClassificationPolicy.evaluate(category: "Coursework", app: "Google Chrome",
+                                                        title: "(815) VIRAL 2026 Grad EXPOSE…ROUS Job Market - YouTube", text: "Graduates discuss the job market")
+        XCTAssertNotEqual(video.category, "Coursework")
+        let blind = ScreenClassificationPolicy.evaluate(category: "Coursework", app: "Google Chrome",
+                                                        title: "Blind - Anonymous and Professional Community", text: "Tech Industry\nTotal comp\nNew grad offers")
+        XCTAssertNotEqual(blind.category, "Coursework")
+        let profile = ScreenClassificationPolicy.evaluate(category: "Math", app: "Google Chrome", title: "Timothy McAllister | LinkedIn", text: "Connections\nAbout")
+        XCTAssertNotEqual(profile.category, "Math")
+        let jobCategory = ScreenClassificationPolicy.evaluate(category: "Job Search", app: "Google Chrome", title: "Timothy McAllister | LinkedIn", text: "Connections")
+        XCTAssertEqual(jobCategory.category, "Job Search")
+        let problem = ScreenClassificationPolicy.evaluate(category: "Coursework", app: "Google Chrome", title: "Problem Set 6 - CPSC 3231",
+                                                          text: "Implement the cache simulator. Due Friday.")
+        XCTAssertEqual(problem.category, "Coursework")
+    }
 }

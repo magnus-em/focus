@@ -275,4 +275,44 @@ final class WorkContextTests: XCTestCase {
         )
         XCTAssertNil(match)
     }
+
+    func testPlanningChatTitleDoesNotPolluteCourseThreadsAndCareerPagesStayOut() {
+        var graph = WorkContext.Graph()
+        graph.ingest(
+            WorkContext.Signal(
+                app: "Claude",
+                title: "Class catch-up and study plan",
+                text: "First priority is MATH 244: discrete math final, protect your GPA floor. Then CPSC 3231 PSet 8.",
+                summary: "Chat discussing implications of Anduril, OpenAI research, quant internships for course priorities",
+                topic: "End-of-term study plan weighing Anduril internships",
+                course: nil,
+                category: "Admin",
+                concepts: [],
+                activity: "admin",
+                at: baseTime,
+                source: .episode
+            ),
+            allowedCategories: categories
+        )
+        let math = graph.rankedActiveThreads(at: baseTime).first { $0.course == "MATH 244" }
+        XCTAssertNotNil(math)
+        XCTAssertFalse(math?.keywords.contains("anduril") ?? true)
+        XCTAssertFalse(math?.keywords.contains("internships") ?? true)
+
+        var polluted = graph
+        if var t = math {
+            t.keywords += ["anduril", "quant", "offer"]
+            polluted.upsert(t, at: baseTime)
+        }
+        let match = polluted.match(
+            app: "Claude",
+            title: "Anduril full-time offer negotiation",
+            text: "Comparing Anduril's levels against quant offers. Total comp and salary bands for new grad.",
+            proposedCategory: nil,
+            proposedUncertain: true,
+            allowedCategories: categories,
+            at: baseTime.addingTimeInterval(600)
+        )
+        XCTAssertNotEqual(match?.category, "Math")
+    }
 }

@@ -161,6 +161,17 @@ public enum ScreenClassificationPolicy {
                 ? Decision(category: "Recruiting", reason: "A page about jobs or internships, not coding", uncertain: false)
                 : Decision(category: nil, reason: "A page about software jobs or companies is not coding", uncertain: true)
         },
+        // 12/7 (custom categories): LinkedIn profiles, a "2026 Grad … Job Market" YouTube video and Blind threads
+        // were Coursework for 10+ min, auto-switching Leisure → Coursework; the SWE rule above never saw them.
+        Rule(id: "model-study-career-page", stage: .modelGuard) { i in
+            guard i.source == .model, let c = i.category, c != "SWE", c != "Recruiting", c != "Break", c != "Class",
+                  !FocusCategories.isLife(c), !isCareerCategoryName(c), !isCodeEditor(app: i.app),
+                  showsCareerTitle(i.title) || showsCareerTalk(normalized(String(i.title.prefix(240))) + "\n" + normalized(String(i.text.prefix(2400)))),
+                  !showsCodingProblem(title: i.title, text: i.text) else { return nil }
+            return (showsCareerTitle(i.title) && WorkspaceTaxonomy.active.tagNames.contains("Recruiting") && supportsRecruiting(title: i.title, text: i.text))
+                ? Decision(category: "Recruiting", reason: "A page about jobs or careers, not study", uncertain: false)
+                : Decision(category: nil, reason: "A page about jobs or careers is not \(c)", uncertain: true)
+        },
         Rule(id: "model-interview-mail", stage: .modelGuard) { i in
             guard WorkspaceTaxonomy.active.tagNames.contains("Recruiting"),
                   i.source == .model, i.category == nil || i.category == "Admin" || i.category == "SWE",
@@ -398,6 +409,21 @@ public enum ScreenClassificationPolicy {
         return page.contains("internship") || showsCareerTalk(page)
     }
 
+    static func showsCareerTitle(_ raw: String) -> Bool {
+        let title = normalized(String(raw.prefix(240)))
+        if title.hasSuffix("| linkedin") || title.hasSuffix("- linkedin") || title.hasSuffix("linkedin") { return true }
+        let marks = ["tier list", "company ranking", "companies ranked", "best companies", "careers", "internship", "new grad",
+                     "job market", "hiring", "layoffs", "salary", "salaries", "levels.fyi", "glassdoor", "blind - anonymous",
+                     "| tech industry", "offer negotiation"]
+        return marks.contains(where: title.contains)
+    }
+
+    /// A user category that is itself about the job search ("Recruiting", "Job search", "Interview Prep").
+    static func isCareerCategoryName(_ name: String) -> Bool {
+        let n = name.lowercased()
+        return ["recruit", "job", "career", "interview", "internship", "application", "networking"].contains(where: n.contains)
+    }
+
     public static func showsInterviewInvite(title: String, text: String) -> Bool {
         let title = normalized(String(title.prefix(240)))
         guard !title.hasPrefix("inbox") else { return false }
@@ -424,6 +450,11 @@ public enum ScreenClassificationPolicy {
 
     public static func supportsRecruiting(title: String, text: String) -> Bool {
         if showsJobApplication(title: title, text: text) { return true }
+        // 12/7: a Claude chat "Anduril full-time offer negotiation" read no label, then Admin, for 10 min.
+        let offerPage = normalized(String(title.prefix(240))) + " " + normalized(String(text.prefix(2400)))
+        let offerMarks = ["offer negotiation", "negotiating the offer", "negotiate the offer", "full-time offer", "full time offer",
+                          "return offer", "competing offer", "signing bonus", "sign-on bonus", "base salary", "total comp"]
+        if offerMarks.contains(where: offerPage.contains) { return true }
         // 11/29: a ChatGPT chat on getting users for the user's own interview app ("Recruiting Discord",
         // "recruiting season" as channels) was Recruiting for 69 min across two auto-switches.
         if showsProductGrowth(title: title, text: text) { return false }

@@ -348,10 +348,12 @@ public enum WorkContext {
                         fallbackCourses: courseContext.courses
                     ) else { continue }
                     let id = Self.threadID(course: mention.course, assignment: mention.assignment, artifact: nil, fallbackTopic: mention.label)
+                    // The planning chat's own title and summary describe the whole chat, not this course (12/7: MATH 244
+                    // took "anduril, quant, internships" from a priorities chat and then claimed an offer-negotiation chat).
                     let rawTerms = Self.extractKeywords(
-                        title: signal.title,
-                        topic: signal.topic,
-                        summary: signal.summary,
+                        title: "",
+                        topic: "",
+                        summary: "",
                         concepts: signal.concepts,
                         text: mention.contextSnippet
                     )
@@ -631,6 +633,7 @@ public enum WorkContext {
             let pageArtifacts = Set(Self.extractArtifacts(app: app, title: title, url: url, text: String(text.prefix(1200))))
 
             let candidates = rankedActiveThreads(at: now, limit: 12)
+            let careerPage = ScreenClassificationPolicy.showsCareerPage(title: title, text: text)
             var best: Match?
 
             for thread in candidates {
@@ -741,6 +744,7 @@ public enum WorkContext {
                 }
 
                 guard passes else { continue }
+                if careerPage, thread.category != "Recruiting", !hasArtifactHit, !hasCourseHit { continue }
 
                 // Final safety pass against policy invariants (skip `model-swe-editor-source-file` by passing `.learned`
                 // while still keeping hard invariants and AI/Recruiting evidence intact).
@@ -993,8 +997,15 @@ public enum WorkContext {
                         if let name = CoachCourse.name(of: course) { return "\(course) · \(name)" }
                         return course
                     }()
+                    let lineSnippet: String = {
+                        guard let pos else { return windowSnippet }
+                        let lineStart = lower[..<pos].lastIndex(of: "\n").map { lower.index(after: $0) } ?? lower.startIndex
+                        let start = max(lineStart, lower.index(pos, offsetBy: -80, limitedBy: lower.startIndex) ?? lower.startIndex)
+                        let end = lower.index(pos, offsetBy: 220, limitedBy: lower.endIndex) ?? lower.endIndex
+                        return String(lower[start..<end])
+                    }()
                     out.append(Mention(course: course, assignment: localAssignment, label: label,
-                                       hasPriorityCue: hasCue, contextSnippet: windowSnippet))
+                                       hasPriorityCue: hasCue, contextSnippet: lineSnippet))
                 }
             } else if let a = assignments.first {
                 let hasCue = priorityCues.contains { lower.contains($0) }
