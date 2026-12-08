@@ -23,10 +23,10 @@ class OnboardingWindowController: ObservableObject {
         let w = NSWindow(contentViewController: vc)
         w.title = "Welcome to Focus"
         w.titleVisibility = .hidden
-        w.titlebarAppearsTransparent = true
+        w.titlebarAppearsTransparent = false
         w.setContentSize(NSSize(width: 680, height: 660))
-        w.minSize = NSSize(width: 600, height: 580)
-        w.styleMask = [.titled, .closable, .fullSizeContentView]
+        w.minSize = NSSize(width: 620, height: 600)
+        w.styleMask = [.titled, .closable]
         w.isReleasedWhenClosed = false
         w.center()
         w.makeKeyAndOrderFront(nil)
@@ -62,7 +62,7 @@ struct OnboardingView: View {
     @State private var finishing = false
 
     private let accent = CategoryGroup.school.color
-    private let totalSteps = 4
+    private let totalSteps = 5
     private let permissionTimer = Timer.publish(every: 1.5, on: .main, in: .common).autoconnect()
 
     private static let draftStepKey = "onboarding.draftStep"
@@ -104,8 +104,9 @@ struct OnboardingView: View {
                 Group {
                     switch step {
                     case 0: howFocusWorksPage
-                    case 1: setupCategoriesPage
-                    case 2: screenVerificationPage
+                    case 1: pomodoroAndToolsPage
+                    case 2: setupCategoriesPage
+                    case 3: screenVerificationPage
                     default: circleJoinPage
                     }
                 }
@@ -122,15 +123,12 @@ struct OnboardingView: View {
             restoreDraftIfPresent()
             if let initialStep {
                 step = max(0, min(totalSteps - 1, initialStep))
-                if synthesizedPlan == nil && step >= 2 {
+                if synthesizedPlan == nil && step >= 3 {
                     synthesizedPlan = currentPlan
                 }
             }
             if draftDisplayName.isEmpty && social.hasCustomDisplayName {
                 draftDisplayName = social.displayName
-            }
-            if draftDescription.isEmpty && !profileStore.profile.userLifeDescription.isEmpty {
-                draftDescription = profileStore.profile.userLifeDescription
             }
             if let pending = social.pendingInviteCode, !pending.isEmpty {
                 draftInviteCode = pending
@@ -138,7 +136,7 @@ struct OnboardingView: View {
             screenPermissionGranted = CGPreflightScreenCaptureAccess()
         }
         .onReceive(permissionTimer) { _ in
-            if step == 2 {
+            if step == 3 {
                 screenPermissionGranted = CGPreflightScreenCaptureAccess()
             }
         }
@@ -277,11 +275,11 @@ struct OnboardingView: View {
     private func advanceFromCategoriesStep() {
         let plan = currentPlan
         synthesizedPlan = plan
-        saveDraft(nextStep: 2, plan: plan)
-        withAnimation(.easeInOut(duration: 0.2)) { step = 2 }
+        saveDraft(nextStep: 3, plan: plan)
+        withAnimation(.easeInOut(duration: 0.2)) { step = 3 }
 
         if let client = Coach.client {
-            let desc = trimmedDescription.isEmpty ? plan.personaSummary : trimmedDescription
+            let desc = plan.personaSummary
             Task { @MainActor in
                 if let enriched = await TaxonomyEvolver.enrichCustomCategories(plan: plan, description: desc, grokClient: client) {
                     synthesizedPlan = enriched
@@ -377,11 +375,11 @@ struct OnboardingView: View {
                 .buttonStyle(.plainHit)
             }
             Spacer()
-            if step == 2 && !screenPermissionGranted {
+            if step == 3 && !screenPermissionGranted {
                 Button {
                     settings.screenWatch = false
-                    saveDraft(nextStep: 3, plan: synthesizedPlan)
-                    withAnimation(.easeInOut(duration: 0.2)) { step = 3 }
+                    saveDraft(nextStep: 4, plan: synthesizedPlan)
+                    withAnimation(.easeInOut(duration: 0.2)) { step = 4 }
                 } label: {
                     Text("Skip for now")
                         .font(.system(size: 13, weight: .medium))
@@ -392,12 +390,12 @@ struct OnboardingView: View {
                 .buttonStyle(.plainHit)
             }
             Button {
-                if step == 1 {
+                if step == 2 {
                     advanceFromCategoriesStep()
                 } else if step >= totalSteps - 1 {
                     completeOnboarding()
                 } else {
-                    if step == 2 { saveDraft(nextStep: 3, plan: synthesizedPlan) }
+                    if step == 3 { saveDraft(nextStep: 4, plan: synthesizedPlan) }
                     withAnimation(.easeInOut(duration: 0.2)) { step += 1 }
                 }
             } label: {
@@ -423,20 +421,20 @@ struct OnboardingView: View {
 
     private var continueEnabled: Bool {
         switch step {
-        case 1: return !trimmedName.isEmpty
+        case 2: return !trimmedName.isEmpty
         default: return true
         }
     }
 
-    // MARK: - Step 0: How Focus Works (Zero Manual Needed)
+    // MARK: - Step 0: The Menu Bar & Always-On Tracking
 
     private var howFocusWorksPage: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Focus tracks your whole day — automatically.")
+                Text("Focus tracks your day from the menu bar.")
                     .font(.system(size: 23, weight: .bold))
                     .fixedSize(horizontal: false, vertical: true)
-                Text("No timers to remember and no manual to read. Just use your Mac normally while Focus tracks your work, catches scrolling, and logs sleep on its own.")
+                Text("You don't have to remember to press Start. Focus watches your Mac locally and tracks what you're working on automatically.")
                     .font(.system(size: 12.5))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -446,31 +444,122 @@ struct OnboardingView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 pillarCard(
-                    icon: "menubar.rectangle",
+                    icon: "wand.and.stars",
                     color: accent,
-                    title: "Tracks automatically from your menu bar",
-                    body: "Focus tells your classes and research apart from email (Admin) and news, Facebook, Reddit & YouTube (Leisure). Click the menu bar anytime to switch or teach it a rule in plain English."
+                    title: "Always-on tracking — no need to click Start",
+                    body: "Open a paper, editor, terminal, or email and Focus automatically starts and switches categories within ~45 seconds. News, Facebook, Reddit, and unrelated YouTube log as Leisure."
                 )
                 pillarCard(
-                    icon: "flame.fill",
+                    icon: "hand.tap.fill",
                     color: CategoryGroup.career.color,
-                    title: "Catches distractions & tracks unbroken stretches",
-                    body: "Shows your live distraction-free flame in the menu bar and nudges you gently when news, Facebook, or unrelated YouTube break your streak."
+                    title: "When DO you click the menu bar?",
+                    body: "Click the dot & clock at the top of your screen to start immediately for off-screen work (paper, whiteboard, iPad), take a Break, run a Pomodoro, or click + Add rule if a label is wrong."
                 )
                 pillarCard(
                     icon: "figure.walk.arrival",
                     color: CategoryGroup.wellbeing.color,
-                    title: "Away from your Mac? Just type one sentence",
-                    body: "Open your laptop after working out or lunch, type \"went to the gym\", and Focus logs it as Exercise. Overnight Sleep logs automatically."
-                )
-                pillarCard(
-                    icon: "person.2.fill",
-                    color: Color.good,
-                    title: "Private accountability in Circle",
-                    body: "Share only verified focus rings and category timeline blocks with close friends or family. Screenshots, window titles, and URLs never leave your Mac."
+                    title: "Away from your Mac & overnight Sleep",
+                    body: "Overnight Sleep logs automatically. When you come back from the gym, lunch, or a lecture, a corner card asks what you were doing — just type one sentence or tap a chip."
                 )
             }
         }
+    }
+
+    // MARK: - Step 1: Pomodoro & Built-In Tools
+
+    private var pomodoroAndToolsPage: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Pomodoro timers & built-in focus tools.")
+                    .font(.system(size: 23, weight: .bold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Everything runs on top of your automatic timeline — use Pomodoro whenever you want structured work blocks with scheduled breaks.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            pomodoroPreviewCard
+
+            VStack(alignment: .leading, spacing: 8) {
+                pillarCard(
+                    icon: "timer",
+                    color: accent,
+                    title: "Commit to a focus block anytime",
+                    body: "Click Pomodoro in the menu bar or sidebar to pick a category, Focus total (e.g. 1h), and Break every (e.g. 30m with 5m breaks). Calm corner cards nudge you for breaks and when it's time to jump back in."
+                )
+                pillarCard(
+                    icon: "square.and.pencil",
+                    color: CategoryGroup.learning.color,
+                    title: "Notes & Reading List in the main window",
+                    body: "Dump stray thoughts into Notes instead of opening distracting tabs, and save articles, arXiv papers, or PDFs into Reading List for distraction-free reading."
+                )
+                pillarCard(
+                    icon: "hand.raised.fill",
+                    color: CategoryGroup.career.color,
+                    title: "Site Blocker, Insights & Review day",
+                    body: "Block Facebook or news during focus in Settings → Tools, see unbroken focus stretches & AI usage in Insights, and tap Review day at night to fix gaps."
+                )
+            }
+        }
+    }
+
+    private var pomodoroPreviewCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: "timer")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(accent)
+                Text("1h Research")
+                    .font(.system(size: 13.5, weight: .semibold))
+                Text("· 16:00 left until 5m break")
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Color.secondaryText)
+                Spacer()
+                Text("Round 1/2")
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(accent.opacity(0.14)))
+            }
+
+            HStack(spacing: 5) {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.primary.opacity(0.09))
+                        Capsule().fill(accent).frame(width: geo.size.width * 0.47)
+                    }
+                }
+                .frame(height: 6)
+                Circle().fill(Color.primary.opacity(0.22)).frame(width: 6, height: 6)
+                Capsule().fill(Color.primary.opacity(0.09)).frame(height: 6)
+            }
+
+            HStack(spacing: 6) {
+                Text("14m of 1h done · 30m work / 5m break")
+                    .font(.system(size: 11.5).monospacedDigit())
+                    .foregroundStyle(Color.secondaryText)
+                Spacer()
+                Text("+5m")
+                    .font(.system(size: 11, weight: .semibold))
+                    .padding(.horizontal, 9).padding(.vertical, 3)
+                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+                HStack(spacing: 4) {
+                    Circle().fill(TimerView.breakBlue).frame(width: 6, height: 6)
+                    Text("Break now")
+                }
+                .font(.system(size: 11, weight: .semibold))
+                .padding(.horizontal, 9).padding(.vertical, 3)
+                .background(Capsule().fill(TimerView.breakBlue.opacity(0.18)))
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(accent.opacity(0.075))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(accent.opacity(0.18), lineWidth: 1))
+        )
     }
 
     private var menuBarPreviewCard: some View {
@@ -706,16 +795,6 @@ struct OnboardingView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(Color.attention)
                 }
-
-                TextField(
-                    "Optional note for AI (e.g. theoretical chemistry PhD; stop reading news & Facebook)",
-                    text: $draftDescription
-                )
-                .textFieldStyle(.plain)
-                .font(.system(size: 12))
-                .padding(.horizontal, 10)
-                .frame(height: 30)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
             }
             .padding(11)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
@@ -810,7 +889,7 @@ struct OnboardingView: View {
                     HStack(spacing: 8) {
                         if requestedScreenAccess {
                             Button {
-                                saveDraft(nextStep: 2, plan: plan)
+                                saveDraft(nextStep: 3, plan: plan)
                                 relaunchApp()
                             } label: {
                                 Text("Relaunch Focus")
@@ -825,7 +904,7 @@ struct OnboardingView: View {
                         Button {
                             settings.screenWatch = true
                             requestedScreenAccess = true
-                            saveDraft(nextStep: 2, plan: plan)
+                            saveDraft(nextStep: 3, plan: plan)
                             _ = CGRequestScreenCaptureAccess()
                             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
                                 NSWorkspace.shared.open(url)
@@ -863,7 +942,7 @@ struct OnboardingView: View {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 12))
                     .foregroundStyle(Color.secondaryText)
-                Text("Private by default: Passwords, Messages, Apple Mail contents, and Incognito windows are never captured.")
+                Text("Private by default: Passwords, Messages, Apple Mail contents, and Incognito windows are never captured. You can also add the Chrome extension later in Settings → Tracking for site blocking & exact tab titles.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)

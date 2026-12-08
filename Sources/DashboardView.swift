@@ -152,11 +152,12 @@ class DashboardWindowController: NSObject, ObservableObject, NSWindowDelegate {
         let w = NSWindow(contentViewController: vc)
         w.title = "Focus"
         w.titleVisibility = .hidden
-        w.titlebarAppearsTransparent = true
+        w.titlebarAppearsTransparent = false
         w.setContentSize(NSSize(width: 1240, height: 820))
         w.minSize = NSSize(width: 900, height: 600)
-        w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-        w.toolbarStyle = .unified
+        // Standard titled window (no fullSizeContentView/unified toolbar without an NSToolbar)
+        // so macOS 26 NavigationSplitView never shifts SidebarTimerCard or dateHeaderBar under the traffic lights.
+        w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         w.isReleasedWhenClosed = false
         w.setFrameAutosaveName("FocusMainWindow")
         if !w.setFrameUsingName("FocusMainWindow") { w.center() }
@@ -507,6 +508,9 @@ struct DashboardView: View {
         guard !isSelectedDayToday else { dayWhy = nil; return }
         let targetDay = selectedDay
         let dayEnd = cal.date(byAdding: .day, value: 1, to: targetDay)!
+        // Don't show "Why no focus" for past days before the user had any tracked history at all.
+        let hasHistoryUpToDay = sessionStore.sessions.contains { $0.startTime < dayEnd }
+        guard hasHistoryUpToDay else { dayWhy = nil; return }
         let tracked = sessions.map {
             DayStory.Tracked(start: $0.startTime, end: TimeIntegrity.end(of: $0),
                              label: $0.type == .work ? ($0.label ?? "Focus") : "Break")
@@ -1010,6 +1014,18 @@ struct DashboardView: View {
                 }
                 dayNavButton(systemImage: "chevron.left") { shiftSelectedDay(by: -1) }
                 dayNavButton(systemImage: "chevron.right", disabled: isSelectedDayToday) { shiftSelectedDay(by: 1) }
+                if destination == .day {
+                    Divider().frame(height: 20).padding(.horizontal, 4)
+                    Button { openReview() } label: {
+                        Label("Review day", systemImage: "moon")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .padding(.horizontal, 10)
+                            .frame(height: 36)
+                            .foregroundStyle(Color.primary)
+                    }
+                    .buttonStyle(.plainHit)
+                    .help("End-of-day review: fill gaps and check your categories")
+                }
                 if layout == "classic" || destination == .week {
                     Divider().frame(height: 20).padding(.horizontal, 4)
                     Button { showTrackedLog.toggle() } label: {
@@ -1743,7 +1759,7 @@ private struct SidebarTimerCard: View {
         if onBreak { return "Break" }
         if timer.isActive && !timer.currentLabel.isEmpty { return timer.currentLabel }
         if timer.labelPickedByHand && !timer.currentLabel.isEmpty { return timer.currentLabel }
-        return "Ready"
+        return (settings.screenWatch && settings.screenAutoAlways) ? "Auto-tracking" : "Ready"
     }
 
     private var renamesRunning: Bool {
@@ -1970,7 +1986,9 @@ private struct SidebarTimerCard: View {
                     }
                 }
                 if !timer.isActive {
-                    Text("Auto-tracks from your menu bar, or tap a pill to switch.")
+                    Text(settings.screenWatch && settings.screenAutoAlways
+                         ? "Starts automatically once you work, or tap a category / Pomodoro."
+                         : "Tap a category pill or Pomodoro to start tracking.")
                         .font(.system(size: 10.5))
                         .foregroundStyle(Color.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)

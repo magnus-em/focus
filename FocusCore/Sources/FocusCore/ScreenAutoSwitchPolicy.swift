@@ -149,7 +149,7 @@ public enum ScreenAutoSwitchPolicy {
             let secs = screenAutoAll ? autoLeaveFocusSeconds : Double(max(1, suggestMinutes)) * 60
             return RunRequirement(seconds: secs, minHits: 4)
         }
-        if enteringFocus || allLearned || allHighConfidence {
+        if enteringFocus || (running == nil && screenAutoAll) || allLearned || allHighConfidence {
             return RunRequirement(seconds: fastRunSeconds, minHits: 3)
         }
         return RunRequirement(seconds: Double(max(1, suggestMinutes)) * 60, minHits: 4)

@@ -127,10 +127,6 @@ struct CategoryRulesSheet: View {
                         .controlSize(.small)
                         .disabled(newCatName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                TextField("Optional AI hint (e.g. Sakurai textbook, bCourses, Overleaf derivations)", text: $newCatHint)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12))
-                    .onSubmit { addCategory() }
             }
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))

@@ -766,7 +766,7 @@ public enum TaxonomyEvolver {
             icon: "graduationcap.fill",
             classifierHint: "attending a scheduled class, lecture, seminar, lab meeting, or office hours"
         )
-        var modules: Set<FocusModule> = []
+        var modules: Set<FocusModule> = [.notes, .reader, .siteBlocker, .aiUsage]
         if plan.enableCourses { modules.insert(.courses) }
         return WorkspaceProfile(
             preset: .custom,

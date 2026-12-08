@@ -141,6 +141,14 @@ final class ScreenAutoSwitchTests: XCTestCase {
             screenEverySwitch: false, screenAutoAll: true, suggestMinutes: 2
         )
         XCTAssertEqual(rawFocusFlip, .init(seconds: 120, minHits: 4))
+
+        // Starting from idle with automatic tracking on kicks in fast (45s / 3 hits), even on Admin
+        let idleAdminStart = ScreenAutoSwitchPolicy.runRequirement(
+            running: nil, candidate: "Admin",
+            allProjectAdmin: false, allHardRule: false, allLearned: false, allHighConfidence: false,
+            screenEverySwitch: false, screenAutoAll: true, suggestMinutes: 2
+        )
+        XCTAssertEqual(idleAdminStart, .init(seconds: 45, minHits: 3))
     }
 
     func testManualNudgeCoordinatesWithAutopilotWithoutFightingOrFreezing() {

@@ -351,9 +351,8 @@ struct DayCalendarPage: View {
             }
 
             if model.story != nil {
-                if fixes.isEmpty {
-                    fact("Log check", "Clean", "Matches your calendar and screen", color: .good)
-                } else {
+                let hasAnyActivity = focusMinutes >= 1 || !model.lanes.tracked.isEmpty || !model.lanes.screen.isEmpty
+                if !fixes.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Log check").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondaryText)
                         Button(action: startReview) {
@@ -375,6 +374,12 @@ struct DayCalendarPage: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: 210, alignment: .leading)
+                } else if hasAnyActivity {
+                    fact("Log check", "Clean", "Matches your calendar and screen", color: .good)
+                } else if isToday {
+                    fact("Tracking", settings.screenWatch ? "Automatic" : "Manual",
+                         settings.screenWatch ? "Starts on its own as soon as you work" : "Click Start or Pomodoro in the menu bar",
+                         color: settings.screenWatch ? .good : .secondaryText)
                 }
             }
         }

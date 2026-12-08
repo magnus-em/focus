@@ -550,7 +550,7 @@ struct TimerView: View {
         if timer.labelPickedByHand && !timer.currentLabel.isEmpty {
             return profileStore.isLegacyPersonalInstall ? CategoryGroup.of(timer.currentLabel).displayName : timer.currentLabel
         }
-        return "Ready to focus"
+        return (settings.screenWatch && settings.screenAutoAlways) ? "Watching screen" : "Ready"
     }
 
     /// 1-click activity switcher right inside the menu bar popover — no dropdown hunting needed.
@@ -751,7 +751,8 @@ struct TimerView: View {
             }
         }
         .font(.system(size: 12))
-        .lineLimit(1)
+        .lineLimit(timer.isActive ? 1 : 2)
+        .fixedSize(horizontal: false, vertical: true)
         .minimumScaleFactor(0.85)
     }
 
@@ -801,7 +802,11 @@ struct TimerView: View {
             if timer.isBlockingActive { parts.append("Sites blocked") }
             return parts.joined(separator: " · ")
         }
-        guard timer.isActive else { return "Just start working — Focus tracks automatically" }
+        guard timer.isActive else {
+            return (settings.screenWatch && settings.screenAutoAlways)
+                ? "Auto-starts when you work — or tap Start for paper/iPad"
+                : "Pick a category or Pomodoro to start"
+        }
         var parts: [String] = []
         if isCountingUp, let start = timer.sessionStartTime {
             parts.append("Since \(clock(start))")
@@ -1307,7 +1312,7 @@ struct FocusTransportControls: View {
     private var title: String {
         if returning { return "Back to \(timer.currentLabel)" }
         if timer.isRunning { return "Pause" }
-        return timer.isActive ? "Resume" : "Start"
+        return timer.isActive ? "Resume" : "Start now"
     }
 
     var body: some View {

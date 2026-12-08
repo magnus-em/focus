@@ -30,7 +30,6 @@ struct SettingsView: View {
     @State private var showSpecializedPacks = false
     @State private var showFocusModes = false
     @State private var draftDisplayName = ""
-    @State private var draftLifeDescription = ""
     @State private var customSocialURL = ""
     @State private var customSocialToken = ""
     @AppStorage("settingsTab") private var selectedTab: SettingsTab = .general
@@ -126,7 +125,6 @@ struct SettingsView: View {
         }
         .onAppear {
             draftDisplayName = social.displayName
-            draftLifeDescription = profileStore.profile.userLifeDescription
             if !visibleTabs.contains(selectedTab) { selectedTab = .general }
         }
         .onChange(of: visibleTabs) { _, tabs in
@@ -159,29 +157,6 @@ struct SettingsView: View {
                 .controlSize(.small)
             }
             Divider().opacity(0.35)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Optional context note for AI tracking")
-                    .font(.system(size: 12, weight: .medium))
-                TextEditor(text: $draftLifeDescription)
-                    .font(.system(size: 12))
-                    .frame(minHeight: 62, maxHeight: 96)
-                    .padding(6)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
-                HStack(spacing: 8) {
-                    Button("Save guidance") {
-                        profileStore.setUserLifeDescription(draftLifeDescription)
-                    }
-                    .controlSize(.small)
-                    .disabled(draftLifeDescription.trimmingCharacters(in: .whitespacesAndNewlines) == profileStore.profile.userLifeDescription)
-                    Spacer()
-                    Button(evolution.refining ? "Refining…" : "Refine categories now") {
-                        Task { await evolution.refineNow(trigger: "settings") }
-                    }
-                    .controlSize(.small)
-                    .disabled(evolution.refining)
-                }
-            }
             ToggleRow(
                 label: "Let Focus refine categories from my real activity",
                 isOn: Binding(
@@ -195,7 +170,7 @@ struct SettingsView: View {
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Focus uses your description as guidance and refines hints, tools, and categories automatically as it watches what you work on.")
+                Text("Focus automatically tunes hints and rules as it learns what apps and sites belong to each category.")
                     .font(.system(size: 11))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -614,8 +589,7 @@ struct SettingsView: View {
             }
         }
 
-        if profileStore.isLegacyPersonalInstall {
-            SettingsCard("Dark pages") {
+        SettingsCard("Dark pages") {
             HStack {
                 Text("Darken bright sites in Chrome")
                     .font(.system(size: 12, weight: .medium))
@@ -654,7 +628,6 @@ struct SettingsView: View {
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                 chromeExtensionRow
-            }
             }
         }
 

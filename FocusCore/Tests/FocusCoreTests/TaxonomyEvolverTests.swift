@@ -29,7 +29,12 @@ final class TaxonomyEvolverTests: XCTestCase {
         XCTAssertFalse(profile.isLegacyPersonalInstall)
         XCTAssertFalse(profile.enableFocusProjectAdminRule)
         XCTAssertTrue(profile.enabledModules.contains(.courses))
+        XCTAssertTrue(profile.enabledModules.contains(.notes))
+        XCTAssertTrue(profile.enabledModules.contains(.reader))
+        XCTAssertTrue(profile.enabledModules.contains(.siteBlocker))
+        XCTAssertTrue(profile.enabledModules.contains(.aiUsage))
         XCTAssertFalse(profile.enabledModules.contains(.interviewPrep))
+        XCTAssertFalse(profile.enabledModules.contains(.recruiting))
         XCTAssertEqual(profile.userLifeDescription, desc.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
