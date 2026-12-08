@@ -34,6 +34,9 @@ struct TimerView: View {
     @ObservedObject private var autopilot = AutopilotToast.shared
     @ObservedObject private var social = SocialStore.shared
     @ObservedObject private var updater = AppUpdater.shared
+    @ObservedObject private var rulesStore = TrackingRulesStore.shared
+    @State private var showTeachBar = false
+    @State private var teachContextSnapshot: TeachingCompiler.ScreenContext? = nil
     @ObservedObject private var profileStore = WorkspaceProfileStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isVisible = false
@@ -171,7 +174,18 @@ struct TimerView: View {
                 }
                 .buttonStyle(.plainHit)
             }
-            detailsButton
+            if showTeachBar {
+                TeachFocusBar(
+                    settings: settings,
+                    runningBlock: running,
+                    compact: true,
+                    autoFocus: true,
+                    capturedContext: teachContextSnapshot
+                )
+                .padding(9)
+                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.04)))
+            }
+            footerBar
             if detent == .large {
                 Divider().opacity(0.45)
                 focusTotals
@@ -191,10 +205,14 @@ struct TimerView: View {
         .padding(.bottom, 6)
         .onAppear {
             isVisible = true
+            teachContextSnapshot = rulesStore.currentScreenContext(runningBlock: running)
             refreshFocusTotals(store.sessions)
             refreshAttention()
         }
-        .onDisappear { isVisible = false }
+        .onDisappear {
+            isVisible = false
+            showTeachBar = false
+        }
         .onReceive(store.$sessions) {
             refreshFocusTotals($0)
             if isVisible { refreshAttention() }
@@ -1045,15 +1063,41 @@ struct TimerView: View {
         FocusTransportControls(timer: timer, returnsFromBreak: true)
     }
 
+    private var footerBar: some View {
+        HStack(spacing: 8) {
+            detailsButton
+            Button {
+                if !showTeachBar {
+                    teachContextSnapshot = rulesStore.currentScreenContext(runningBlock: running)
+                }
+                withAnimation(.easeInOut(duration: 0.16)) { showTeachBar.toggle() }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: showTeachBar ? "sparkles.rectangle.stack.fill" : "sparkles")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(showTeachBar ? "Close" : "Teach")
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                .foregroundStyle(showTeachBar ? Color.accentColor : Color.secondaryText)
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .background(Capsule().fill(showTeachBar ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06)))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plainHit)
+            .help("Tell Focus in plain English how to classify what you're doing")
+        }
+    }
+
     private var detailsButton: some View {
         Button { detent = detent == .small ? .large : .small } label: {
-            HStack(spacing: 6) {
-                Text(detent == .large ? "Hide today's timeline" : "Today's timeline & log")
-                    .font(.system(size: 12, weight: .medium))
+            HStack(spacing: 5) {
+                Text(detent == .large ? "Hide timeline" : "Timeline & log")
+                    .font(.system(size: 11.5, weight: .medium))
                 Image(systemName: detent == .large ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 9.5, weight: .semibold))
             }
-            .frame(maxWidth: .infinity, minHeight: 30)
+            .frame(maxWidth: .infinity, minHeight: 28)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plainHit)

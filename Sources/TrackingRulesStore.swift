@@ -9,10 +9,20 @@ import FocusCore
 final class TrackingRulesStore: ObservableObject {
     static let shared = TrackingRulesStore()
 
+    struct TeachingOutcome: Equatable {
+        let teachingID: String
+        let summary: String
+        let relabeledTo: String?
+        let ruleCount: Int
+        let usedGrok: Bool
+    }
+
     @Published private(set) var userRules: [TrackingRule] = []
+    @Published private(set) var teachings: [UserTeaching] = []
     @Published private(set) var remoteConfig: RemoteConfigPayload = RemoteConfigPayload()
     @Published private(set) var lastRemoteSyncAt: Date?
     @Published private(set) var syncingRemote = false
+    @Published private(set) var teachingInFlight = false
     @Published private(set) var remoteStatus: String = ""
     @Published private(set) var sendingDiagnostics = false
     @Published private(set) var diagnosticsStatus: String = ""
@@ -21,6 +31,10 @@ final class TrackingRulesStore: ObservableObject {
 
     nonisolated private static var userFileURL: URL {
         FocusModelContainer.appSupportFocusDir.appendingPathComponent("user-rules.json")
+    }
+
+    nonisolated private static var teachingsFileURL: URL {
+        FocusModelContainer.appSupportFocusDir.appendingPathComponent("user-teachings.json")
     }
 
     nonisolated private static var remoteFileURL: URL {
@@ -37,6 +51,10 @@ final class TrackingRulesStore: ObservableObject {
         if let data = try? Data(contentsOf: Self.userFileURL),
            let loaded = try? dec.decode([TrackingRule].self, from: data) {
             userRules = loaded
+        }
+        if let data = try? Data(contentsOf: Self.teachingsFileURL),
+           let loaded = try? dec.decode([UserTeaching].self, from: data) {
+            teachings = loaded
         }
         if let data = try? Data(contentsOf: Self.remoteFileURL),
            let loaded = try? dec.decode(RemoteConfigPayload.self, from: data) {
@@ -83,6 +101,144 @@ final class TrackingRulesStore: ObservableObject {
     func removeUserRule(id: String) {
         userRules.removeAll { $0.id == id }
         saveUserRules()
+        publishRegistry()
+    }
+
+    /// Captures the last real non-Focus, non-private window so clicking the menu bar icon or Focus window
+    /// preserves what "stuff like this" refers to.
+    func currentScreenContext(runningBlock: String? = nil) -> TeachingCompiler.ScreenContext? {
+        let now = Date()
+        if let r = FocusStreakStore.shared.reading,
+           !r.bundle.isEmpty,
+           !ScreenWatcher.isOwnBundle(r.bundle),
+           !ScreenWatcher.privateApps.contains(r.bundle),
+           r.category != WindowTimeline.privateCategory {
+            let url = latestBrowserURL(matchingBundle: r.bundle, at: now)
+            return TeachingCompiler.ScreenContext(
+                app: r.app,
+                bundle: r.bundle,
+                title: r.title,
+                url: url,
+                summary: r.detail,
+                currentCategory: r.category,
+                runningBlock: runningBlock
+            )
+        }
+        if let s = ScreenWatcher.shared.samples.last(where: {
+            now.timeIntervalSince($0.date) < 15 * 60
+                && !ScreenWatcher.isOwnBundle($0.bundleID)
+                && !ScreenWatcher.privateApps.contains($0.bundleID)
+                && $0.summary != "Private"
+        }) {
+            let url = latestBrowserURL(matchingBundle: s.bundleID, at: now)
+            return TeachingCompiler.ScreenContext(
+                app: s.app,
+                bundle: s.bundleID,
+                title: s.title,
+                url: url,
+                summary: s.summary,
+                currentCategory: s.category,
+                runningBlock: runningBlock
+            )
+        }
+        return nil
+    }
+
+    private func latestBrowserURL(matchingBundle bundle: String, at now: Date) -> String? {
+        guard bundle == "com.google.Chrome",
+              let tab = BrowserBridge.shared.activeTab,
+              now.timeIntervalSince(tab.at) < 180,
+              !tab.url.isEmpty else { return nil }
+        return tab.url
+    }
+
+    /// Compiles a plain-English teaching note ("when I'm doing stuff like this that means Research")
+    /// using Grok (when configured) or instant local heuristics, persists both the prompt instruction
+    /// and any compiled deterministic rules, and relabels the current window when referenced.
+    func teach(
+        _ rawText: String,
+        context: TeachingCompiler.ScreenContext?,
+        settings: AppSettings
+    ) async -> TeachingOutcome? {
+        let cleaned = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, !teachingInFlight else { return nil }
+        teachingInFlight = true
+        defer { teachingInFlight = false }
+
+        let allCategories = settings.tags
+        let focusCategories = settings.tags.filter { !FocusCategories.isLife($0) }
+        let compiled = await TeachingCompiler.compile(
+            instruction: cleaned,
+            context: context,
+            categories: allCategories,
+            focusCategories: focusCategories,
+            grokClient: Coach.client
+        )
+        guard !compiled.promptInstruction.isEmpty else { return nil }
+
+        var savedRuleIDs: [String] = []
+        for rule in compiled.rules {
+            let saved = addUserRule(rule)
+            savedRuleIDs.append(saved.id)
+        }
+
+        let teaching = UserTeaching(
+            rawText: cleaned,
+            promptInstruction: compiled.promptInstruction,
+            generatedRuleIDs: savedRuleIDs,
+            targetCategory: compiled.targetCategory,
+            contextSummary: context?.shortDescription
+        )
+        teachings.insert(teaching, at: 0)
+        if teachings.count > 40 {
+            teachings = Array(teachings.prefix(40))
+        }
+        saveTeachings()
+        publishRegistry()
+
+        // Immediately apply relabeling & streak healing when the user referred to the current window.
+        if let relabel = compiled.relabelCurrentAs, let ctx = context, !ctx.bundle.isEmpty {
+            let now = Date()
+            if !ScreenWatcher.isGeneric(title: ctx.title, app: ctx.app) {
+                let key = ScreenWatcher.memoryKey(bundle: ctx.bundle, title: ctx.title)
+                ScreenWatcher.learn([key], as: relabel)
+                ScreenWatcher.shared.relabelRecentSample(memoryKey: key, to: relabel, since: now.addingTimeInterval(-300))
+            }
+            if !FocusCategories.isLife(relabel) && relabel != "Break" {
+                WorkContextStore.shared.ingestUserCorrection(
+                    app: ctx.app, title: ctx.title, category: relabel, course: nil, at: now
+                )
+                FocusStreakStore.shared.healDistraction(now: now)
+                FocusStreakStore.shared.corrected(category: relabel, course: nil)
+            }
+        }
+
+        SyncLog.event("userTeachingAdded", [
+            "target": compiled.targetCategory ?? "",
+            "rules": savedRuleIDs.count,
+            "grok": compiled.usedGrok,
+            "relabel": compiled.relabelCurrentAs ?? "",
+        ])
+
+        return TeachingOutcome(
+            teachingID: teaching.id,
+            summary: compiled.summary,
+            relabeledTo: compiled.relabelCurrentAs,
+            ruleCount: savedRuleIDs.count,
+            usedGrok: compiled.usedGrok
+        )
+    }
+
+    func removeTeaching(id: String) {
+        if let existing = teachings.first(where: { $0.id == id }) {
+            let dropIDs = Set(existing.generatedRuleIDs)
+            if !dropIDs.isEmpty {
+                userRules.removeAll { dropIDs.contains($0.id) }
+                saveUserRules()
+            }
+        }
+        teachings.removeAll { $0.id == id }
+        saveTeachings()
         publishRegistry()
     }
 
@@ -226,6 +382,7 @@ final class TrackingRulesStore: ObservableObject {
             "screenWatcherStatus": watcher.status,
             "coachStatus": watcher.coachStatus,
             "rules": ruleSummaries,
+            "teachings": teachings.prefix(20).map { ["raw": $0.rawText, "prompt": $0.promptInstruction, "target": $0.targetCategory ?? ""] },
             "recentSamples": recentSamples,
             "recentNudges": recentNudges,
         ]
@@ -281,9 +438,20 @@ final class TrackingRulesStore: ObservableObject {
             TrackingRuleSet(
                 userRules: userRules,
                 remoteRules: remoteConfig.rules,
+                teachings: teachings,
                 driftConfig: remoteConfig.driftConfig
             )
         )
+    }
+
+    private func saveTeachings() {
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? enc.encode(teachings) {
+            try? FileManager.default.createDirectory(at: Self.teachingsFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: Self.teachingsFileURL, options: .atomic)
+        }
     }
 
     private func saveUserRules() {

@@ -1223,7 +1223,7 @@ struct DashboardView: View {
                                  timerManager: timerManager, openAsk: openAskPrompt)
             }
             DayCalendarPage(
-                model: dayModel, day: selectedDay, focusMinutes: selectedDayFocusMinutes,
+                model: dayModel, settings: settings, day: selectedDay, focusMinutes: selectedDayFocusMinutes,
                 goalHours: Double(settings.dailyGoal), categories: settings.tags + ["Break"],
                 why: dayWhy, strip: stripDays,
                 fixByTyping: fixByTyping,

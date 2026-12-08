@@ -2,7 +2,7 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-12-07 (Extensible Simple Focus Mode, Honest Real-Time Drift Accountability Nudges, Full Post-Onboarding Category/Rules Customization, OTA Remote Rules & 1-Click Diagnostics + Silent Auto-Update ChromeExtension Sync).
+Last touched: 2026-12-07 (Natural-Language "Teach Focus" in Menu Bar & Main App via `TeachingCompiler` + `UserTeaching`, plus Extensible Simple Focus Mode, Honest Drift Accountability Nudges, OTA Remote Rules & 1-Click Diagnostics).
 
 ## Next Up — Half-Day Fresh-User Self-Test & Brother Launch Roadmap (Tracked 12/07)
 

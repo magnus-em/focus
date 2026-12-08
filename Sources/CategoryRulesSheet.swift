@@ -10,7 +10,7 @@ import FocusCore
 struct CategoryRulesSheet: View {
     enum Tab: String, CaseIterable, Identifiable {
         case categories = "Categories"
-        case rules = "Tracking Rules"
+        case rules = "Teach & Rules"
         case diagnostics = "Report Issue"
         var id: String { rawValue }
     }
@@ -265,12 +265,78 @@ struct CategoryRulesSheet: View {
         }
     }
 
-    // MARK: - Rules Tab
+    // MARK: - Teach & Rules Tab
 
     private var rulesTab: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Add a tracking rule")
+                Text("Teach Focus in plain English")
+                    .font(.system(size: 13, weight: .semibold))
+                Text("Tell Focus how your workflow works — like talking to a teammate. Focus remembers your rules in both on-device and Cloud AI tracking, and compiles website/app rules automatically.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                TeachFocusBar(settings: settings, compact: false)
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.accentColor.opacity(0.06)))
+
+            if !rulesStore.teachings.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("What you've taught Focus (\(rulesStore.teachings.count))")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Color.secondaryText)
+                    ForEach(rulesStore.teachings) { t in
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .padding(.top, 2)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(t.promptInstruction)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                HStack(spacing: 6) {
+                                    if let cat = t.targetCategory {
+                                        Text(cat)
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(categoryColor(cat))
+                                    }
+                                    if !t.generatedRuleIDs.isEmpty {
+                                        Text("· \(t.generatedRuleIDs.count) instant rule\(t.generatedRuleIDs.count == 1 ? "" : "s")")
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(Color.secondaryText)
+                                    }
+                                    if let ctx = t.contextSummary, !ctx.isEmpty {
+                                        Text("· from \(ctx)")
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(Color.secondaryText)
+                                            .lineLimit(1)
+                                    }
+                                }
+                            }
+                            Spacer(minLength: 4)
+                            Button {
+                                rulesStore.removeTeaching(id: t.id)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Color.secondaryText)
+                            }
+                            .buttonStyle(.plainHit)
+                            .help("Forget this instruction and its generated rules")
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.04)))
+                    }
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Add a specific app or website rule")
                     .font(.system(size: 12.5, weight: .semibold))
                 Text("Override how Focus classifies any website, Mac app, or window title keyword. Your rules always beat AI guesses.")
                     .font(.system(size: 11.5))
@@ -464,6 +530,152 @@ struct CategoryRulesSheet: View {
                         .textSelection(.enabled)
                 }
                 Spacer()
+            }
+        }
+    }
+}
+
+/// Compact natural-language teaching composer usable in both the Menu Bar popover and the main Focus app.
+/// Snapshots the last non-Focus screen window so phrases like "when I'm doing stuff like this that's Research"
+/// resolve against what the user was just looking at.
+struct TeachFocusBar: View {
+    @ObservedObject var settings: AppSettings
+    var runningBlock: String? = nil
+    var compact: Bool = true
+    var autoFocus: Bool = false
+    var capturedContext: TeachingCompiler.ScreenContext? = nil
+    @ObservedObject private var rulesStore = TrackingRulesStore.shared
+
+    @State private var draft = ""
+    @State private var context: TeachingCompiler.ScreenContext?
+    @State private var lastOutcome: TrackingRulesStore.TeachingOutcome?
+    @FocusState private var fieldFocused: Bool
+
+    private var primaryFocusCategory: String {
+        settings.tags.first(where: { !FocusCategories.isLife($0) }) ?? "Focus"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: compact ? 6 : 8) {
+            if let ctx = context, !ctx.shortDescription.isEmpty {
+                HStack(spacing: 5) {
+                    Circle().fill(Color.accentColor.opacity(0.8)).frame(width: 5, height: 5)
+                    Text("Right now: \(ctx.shortDescription)")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Color.secondaryText)
+                        .lineLimit(1)
+                    if let cur = ctx.currentCategory {
+                        Text("(\(cur))")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color.secondaryText.opacity(0.8))
+                    }
+                }
+            }
+
+            HStack(spacing: 6) {
+                TextField(
+                    "e.g. When I'm doing stuff like this, that's \(primaryFocusCategory)…",
+                    text: $draft
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: compact ? 11.5 : 12.5))
+                .padding(.horizontal, 9)
+                .frame(height: compact ? 28 : 32)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                )
+                .focused($fieldFocused)
+                .disabled(rulesStore.teachingInFlight)
+                .onSubmit { submit() }
+
+                Button {
+                    submit()
+                } label: {
+                    if rulesStore.teachingInFlight {
+                        ProgressView().controlSize(.mini).frame(width: 44, height: compact ? 28 : 32)
+                    } else {
+                        Text("Teach")
+                            .font(.system(size: compact ? 11.5 : 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 11)
+                            .frame(height: compact ? 28 : 32)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(canSubmit ? Color.accentColor : Color.secondary.opacity(0.35))
+                            )
+                    }
+                }
+                .buttonStyle(.plainHit)
+                .disabled(!canSubmit || rulesStore.teachingInFlight)
+            }
+
+            if !compact {
+                FlowLayout(spacing: 6) {
+                    ForEach(exampleChips, id: \.self) { ex in
+                        Button(ex) {
+                            draft = ex
+                            fieldFocused = true
+                        }
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 8).padding(.vertical, 3.5)
+                        .background(Capsule().fill(Color.accentColor.opacity(0.10)))
+                        .buttonStyle(.plainHit)
+                    }
+                }
+            }
+
+            if let outcome = lastOutcome {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.good)
+                    Text(outcome.summary)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button("Undo") {
+                        rulesStore.removeTeaching(id: outcome.teachingID)
+                        lastOutcome = nil
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.secondaryText)
+                    .buttonStyle(.plainHit)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.good.opacity(0.10)))
+            }
+        }
+        .onAppear {
+            context = capturedContext ?? rulesStore.currentScreenContext(runningBlock: runningBlock)
+            if autoFocus { fieldFocused = true }
+        }
+    }
+
+    private var canSubmit: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var exampleChips: [String] {
+        [
+            "Stuff like this means \(primaryFocusCategory)",
+            "Quantum & STEM YouTube lectures are \(primaryFocusCategory), not distraction",
+            "News and sports sites are always distraction",
+        ]
+    }
+
+    private func submit() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !rulesStore.teachingInFlight else { return }
+        let snap = context ?? rulesStore.currentScreenContext(runningBlock: runningBlock)
+        Task { @MainActor in
+            if let outcome = await rulesStore.teach(text, context: snap, settings: settings) {
+                draft = ""
+                lastOutcome = outcome
             }
         }
     }

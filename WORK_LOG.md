@@ -1,5 +1,12 @@
 # Focus implementation work log
 
+## Natural-Language "Teach Focus" in Menu Bar & Main App — 2026-12-07
+
+- Added plain-English task-flow teaching so users can tell Focus in their own words how their workflow works (e.g., *"when I'm doing stuff like this that means I'm doing Research"*, *"watching quantum mechanics lectures on YouTube is Focus, not distraction"*) directly from the Menu Bar popover or the main app:
+  - Built `UserTeaching` (`FocusCore/TrackingRules.swift`, persisted in `Focus/user-teachings.json`) and `TeachingCompiler` (`FocusCore/TeachingCompiler.swift`): snapshots the last real non-Focus window (`TrackingRulesStore.currentScreenContext`) so clicking the menu bar preserves what *"like this"* refers to, compiles via fast `grok-4.3` (`reasoningEffort: "low"`, `timeout: 12s`) with deterministic offline heuristic fallback into (1) a normalized `promptInstruction` injected directly into `ScreenLabeler`, `CoachEpisode`, `SessionContinuity`, and `CoachDay`, (2) optional safely scoped deterministic `TrackingRule`s (refusing blanket browser/`youtube.com` Always-Focus rules), and (3) immediate current-window relabeling + streak healing with 1-click Undo (`removeTeaching` atomically removes both the teaching and any generated rules).
+  - Surfaced `TeachFocusBar` in the Menu Bar popover (`TimerView.swift` → **Teach** toggle with live *"Right now: <app · window>"* preview), inline on `Today` (`DayCalendarView.swift`), and in `CategoryRulesSheet.swift` (**Teach & Rules** tab showing all saved instructions + examples + 1-click delete).
+- Verified `522/522` `FocusCore` tests (`TrackingRulesTests`), both local (`-DFOCUS_LOCAL`) and public Developer-ID `v2.3.2` builds (`ZERO_LOCAL_LEAKS`, `DMG_CODESIGN_OK`, `DMG_CHROME_EXT_OK`), refreshed `/Users/Shared/Focus.dmg`, and upgraded live `~/Applications/Focus.app`.
+
 ## Extensible Simple Focus, Honest Drift Accountability & Zero-Touch Remote Ops — 2026-12-07
 
 - Re-architected the fresh-user tracking model and remote operations loop so new users (starting with Magnus's brother) get zero-friction accuracy on Day 1, full post-onboarding customization, and silent remote fixes without reinstalls:

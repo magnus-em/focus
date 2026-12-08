@@ -204,4 +204,61 @@ final class TrackingRulesTests: XCTestCase {
         XCTAssertEqual(payload.rules.count, 1)
         XCTAssertEqual(payload.rules[0].source, .remote)
     }
+
+    func testTeachingCompilerDeicticContextAndNegationAndPromptInjection() {
+        let profile = WorkspaceProfile.forPreset(.researcher)
+        WorkspaceTaxonomy.apply(profile)
+        CoachCourse.setRoster([], allowEmpty: true)
+
+        let overleafCtx = TeachingCompiler.ScreenContext(
+            app: "Google Chrome",
+            bundle: "com.google.Chrome",
+            title: "Quantum Paper - Overleaf",
+            url: "https://www.overleaf.com/project/abc",
+            summary: "LaTeX draft",
+            currentCategory: "Admin",
+            runningBlock: "Writing"
+        )
+        let deictic = TeachingCompiler.compileHeuristic(
+            instruction: "when I'm doing stuff like this that means I'm doing Writing",
+            context: overleafCtx,
+            categories: profile.tagNames,
+            focusCategories: profile.focusTagNames
+        )
+        XCTAssertEqual(deictic.targetCategory, "Writing")
+        XCTAssertEqual(deictic.relabelCurrentAs, "Writing")
+        XCTAssertEqual(deictic.rules.first?.matchKind, .domain)
+        XCTAssertEqual(deictic.rules.first?.pattern, "overleaf.com")
+
+        // Negation ("not Leisure") must NOT mis-target Leisure, and must NOT whitelist all of youtube.com.
+        let ytTeaching = TeachingCompiler.compileHeuristic(
+            instruction: "watching quantum mechanics lectures on youtube.com is Literature, not Leisure",
+            context: nil,
+            categories: profile.tagNames,
+            focusCategories: profile.focusTagNames
+        )
+        XCTAssertEqual(ytTeaching.targetCategory, "Literature")
+        XCTAssertTrue(ytTeaching.rules.isEmpty, "Must not create blanket youtube.com focus rule")
+
+        // Explicit distraction domain compiles cleanly.
+        let newsTeaching = TeachingCompiler.compileHeuristic(
+            instruction: "nytimes.com is always distraction",
+            context: nil,
+            categories: profile.tagNames,
+            focusCategories: profile.focusTagNames
+        )
+        XCTAssertEqual(newsTeaching.targetCategory, "Leisure")
+        XCTAssertEqual(newsTeaching.rules.first?.pattern, "nytimes.com")
+        XCTAssertTrue(newsTeaching.rules.first?.action.isDistraction == true)
+
+        // Active teachings are injected into Grok & local prompt builders.
+        let saved = UserTeaching(
+            rawText: "Quantum YouTube lectures are Literature",
+            promptInstruction: "YouTube lectures on quantum mechanics count as Literature, not Leisure."
+        )
+        TrackingRulesRegistry.apply(TrackingRuleSet(teachings: [saved]))
+        XCTAssertTrue(CoachEpisode.system.contains("quantum mechanics"))
+        XCTAssertTrue(SessionContinuity.visionDisambiguationSystem.contains("quantum mechanics"))
+        XCTAssertTrue(CoachDay.system.contains("quantum mechanics"))
+    }
 }

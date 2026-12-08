@@ -158,6 +158,7 @@ struct DayCalendarPage: View {
     @ObservedObject private var coachWorker = CoachDayWorker.shared
     @ObservedObject private var rulesStore = TrackingRulesStore.shared
     @ObservedObject var model: DayStoryModel
+    @ObservedObject var settings: AppSettings
     let day: Date
     let focusMinutes: Double
     let goalHours: Double
@@ -1501,8 +1502,12 @@ struct DayCalendarPage: View {
             timeBars
             workDigestSideCard
             screenTruthSideCard
-            if !profileStore.isLegacyPersonalInstall && isToday {
-                adaptiveCategoriesSideCard
+            if isToday {
+                if !profileStore.isLegacyPersonalInstall {
+                    adaptiveCategoriesSideCard
+                } else {
+                    legacyTeachSideCard
+                }
             }
             if profileStore.isEnabled(.interviewPrep), let prep { prepSideCard(prep) }
             if let story = model.story {
@@ -1619,16 +1624,37 @@ struct DayCalendarPage: View {
         }
     }
 
+    private var legacyTeachSideCard: some View {
+        card {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Teach Focus").font(.system(size: 14, weight: .semibold))
+                    Text("Plain-English rules for your task flow (\(rulesStore.teachings.count) saved)")
+                        .font(.system(size: 11.5)).foregroundStyle(Color.secondaryText)
+                }
+                Spacer(minLength: 4)
+                if let openCategoriesRules {
+                    Button("Manage…") { openCategoriesRules(.rules) }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .buttonStyle(.plainHit)
+                }
+            }
+            TeachFocusBar(settings: settings, compact: true)
+        }
+    }
+
     private var adaptiveCategoriesSideCard: some View {
         let focusTags = profileStore.profile.focusTagNames
         let simple = profileStore.profile.isSimpleFocusMode
         let ruleCount = rulesStore.userRules.count + rulesStore.remoteRules.count
+        let teachCount = rulesStore.teachings.count
         return card {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(simple ? "Focus & rules" : "Categories & rules").font(.system(size: 14, weight: .semibold))
                     Text(simple
-                         ? "Simple Focus vs. Distractions · \(ruleCount) custom rule\(ruleCount == 1 ? "" : "s")"
+                         ? "Simple Focus vs. Distractions · \(teachCount + ruleCount) taught"
                          : "Shown on your timeline & shared in Circle")
                         .font(.system(size: 11.5)).foregroundStyle(Color.secondaryText)
                 }
@@ -1650,14 +1676,9 @@ struct DayCalendarPage: View {
                     .background(Capsule().fill(categoryColor(tag).opacity(0.11)))
                 }
             }
+            TeachFocusBar(settings: settings, compact: true)
             if !evolution.lastStatus.isEmpty && !simple {
                 Text(evolution.lastStatus)
-                    .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text(simple
-                     ? "Add categories, rename them, or teach Focus custom website/app rules anytime — without redoing setup."
-                     : "Add, rename, merge categories, or teach Focus custom website/app rules anytime.")
                     .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }

@@ -185,22 +185,72 @@ public struct TrackingRuleMatch: Equatable, Sendable {
     }
 }
 
+/// A plain-English teaching note typed by the user ("when I'm watching quantum mechanics videos on YouTube
+/// that's Research", "stuff like this means Coding"). Persisted and injected directly into both on-device
+/// and Cloud AI classifiers alongside any compiled deterministic `TrackingRule`s.
+public struct UserTeaching: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var rawText: String
+    public var promptInstruction: String
+    public var generatedRuleIDs: [String]
+    public var targetCategory: String?
+    public var contextSummary: String?
+    public var createdAt: Date
+
+    public init(
+        id: String = UUID().uuidString,
+        rawText: String,
+        promptInstruction: String,
+        generatedRuleIDs: [String] = [],
+        targetCategory: String? = nil,
+        contextSummary: String? = nil,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.rawText = rawText
+        self.promptInstruction = promptInstruction
+        self.generatedRuleIDs = generatedRuleIDs
+        self.targetCategory = targetCategory
+        self.contextSummary = contextSummary
+        self.createdAt = createdAt
+    }
+}
+
 public struct TrackingRuleSet: Equatable, Sendable {
     public var userRules: [TrackingRule]
     public var remoteRules: [TrackingRule]
+    public var teachings: [UserTeaching]
     public var driftConfig: DriftConfig
 
     public init(
         userRules: [TrackingRule] = [],
         remoteRules: [TrackingRule] = [],
+        teachings: [UserTeaching] = [],
         driftConfig: DriftConfig = .default
     ) {
         self.userRules = userRules
         self.remoteRules = remoteRules
+        self.teachings = teachings
         self.driftConfig = driftConfig
     }
 
     public var allRules: [TrackingRule] { userRules + remoteRules }
+
+    /// Concise, bounded bullet list of the user's plain-English teaching instructions for classifier prompts.
+    public func promptGuidance(maxItems: Int = 15, maxChars: Int = 1200) -> String {
+        guard !teachings.isEmpty else { return "" }
+        var lines: [String] = []
+        var total = 0
+        for t in teachings.prefix(maxItems) {
+            let clean = t.promptInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { continue }
+            let line = "- \(clean)"
+            if total + line.count + 1 > maxChars, !lines.isEmpty { break }
+            lines.append(line)
+            total += line.count + 1
+        }
+        return lines.joined(separator: "\n")
+    }
 
     /// Evaluates rules in strict priority order:
     /// 1. User domain/keyword  2. User app  3. Remote domain/keyword  4. Remote app.
