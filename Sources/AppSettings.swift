@@ -307,7 +307,7 @@ class AppSettings: ObservableObject {
             "screenAutoAlways": true,
             "distractionNudge": true,
             "menuBarStyle": MenuBarStyle.minimal.rawValue,
-            "menuBarStreak": false,
+            "menuBarStreak": !isLegacy,
             "menuBarReading": false,
             "screenEverySwitch": false,
             "screenAutoAllUntil": 0.0,

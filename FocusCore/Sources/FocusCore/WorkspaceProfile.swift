@@ -330,13 +330,13 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
             ),
             CategoryDefinition(
                 name: "Admin", role: .life, icon: "tray.full.fill",
-                classifierHint: "email, calendars, forms, system settings, and general logistics",
-                appPriors: ["mail", "calendar", "system settings", "settings", "gmail", "outlook"]
+                classifierHint: "email (Gmail, Berkeley Mail, Apple Mail, Outlook), calendars, forms, system settings, and general logistics",
+                appPriors: ["mail", "calendar", "system settings", "settings", "gmail", "outlook", "bmail"]
             ),
             CategoryDefinition(
                 name: "Leisure", role: .freeTime, icon: "gamecontroller.fill",
-                classifierHint: "entertainment, streaming, games, social media feeds, and casual browsing",
-                appPriors: ["youtube.com", "netflix", "twitch", "reddit.com", "instagram", "tiktok", "x.com", "twitter.com", "spotify"]
+                classifierHint: "reading or watching news, Facebook, Reddit, X, Instagram, TikTok, casual YouTube, streaming, games, shopping, and casual browsing",
+                appPriors: ["youtube.com", "netflix", "twitch", "reddit.com", "instagram", "tiktok", "x.com", "twitter.com", "facebook.com", "spotify"]
             ),
             CategoryDefinition(
                 name: "Social", role: .freeTime, icon: "person.2.fill",
@@ -716,7 +716,7 @@ public enum Tier0ScreenClassifier {
         "reddit.com", "instagram.com", "tiktok.com", "x.com", "twitter.com",
         "netflix.com", "twitch.tv", "hulu.com", "disneyplus.com", "espn.com",
         "news.ycombinator.com", "youtube.com/shorts", "threads.net", "threads.com",
-        "facebook.com", "bsky.app"
+        "facebook.com", "fb.com", "messenger.com", "bsky.app",
     ]
 
     public static func isDistractionURL(_ url: String?) -> Bool {
@@ -766,6 +766,12 @@ public enum Tier0ScreenClassifier {
                 return Result(category: leisure, reason: "Social feed or distraction site")
             }
         }
+        if ScreenClassificationPolicy.isNewspaper(title: title, url: url)
+            || ScreenClassificationPolicy.isNewsVideo(title: title, text: text) {
+            if let leisure = pick("Leisure") {
+                return Result(category: leisure, reason: "News site or broadcast")
+            }
+        }
         for domain in distractionDomains where titleLow.contains(domain) {
             if let leisure = pick("Leisure") {
                 return Result(category: leisure, reason: "Distraction site (\(domain))")
@@ -799,7 +805,7 @@ public enum Tier0ScreenClassifier {
         }
 
         // 3. Mail threads cleanly resolve to Admin without needing the LLM.
-        if ScreenClassificationPolicy.isMailThread(app: app, title: title), let admin = pick("Admin") {
+        if ScreenClassificationPolicy.isMailThread(app: app, title: title, url: url), let admin = pick("Admin") {
             return Result(category: admin, reason: "Email (\(app))")
         }
 

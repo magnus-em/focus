@@ -185,6 +185,7 @@ final class FocusStreakStore: ObservableObject {
     /// obvious scrolling/media windows so stretches break within 5s even on a brand-new tab,
     /// then the same title within 4 h, else whatever it last read in the same app in the last minute.
     private func label(for f: WindowTimelineRecorder.Front, now: Date) -> (String?, String?, ScreenSample?) {
+        if f.bundle == "com.apple.mail" { return ("Admin", "instant-mail", nil) }
         if ScreenWatcher.privateApps.contains(f.bundle) { return (WindowTimeline.privateCategory, nil, nil) }
         let title = f.title ?? ""
         let url = f.url
@@ -198,6 +199,7 @@ final class FocusStreakStore: ObservableObject {
             if ScreenClassificationPolicy.isYouTubeHome(title: title)
                 || ScreenClassificationPolicy.isSocialFeed(title: title)
                 || ScreenClassificationPolicy.isNewspaper(title: title, url: url)
+                || ScreenClassificationPolicy.isNewsVideo(title: title)
                 || Tier0ScreenClassifier.isDistractionURL(url) {
                 return ("Leisure", "instant-distraction", nil)
             }

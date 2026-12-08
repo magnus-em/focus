@@ -117,7 +117,9 @@ public enum ScreenLabeler {
             """
             : """
             User context: \(profile.personaSummary)
-            Work documents, papers, derivations, notebooks, spreadsheets, code editors, terminals, and active coursework belong to their matching work category, never Reading.
+            Work documents, papers, derivations, notebooks, spreadsheets, code editors, terminals, and active coursework belong to their matching work/class category, never Reading.
+            Reading or watching the news (NYT, WSJ, BBC, CNN, MSNBC, Fox, NPR, Apple News, news clips on YouTube) and social feeds (Facebook, Reddit, X, Instagram, TikTok, casual YouTube) are ALWAYS Leisure.
+            Email (Gmail, Berkeley Mail, Apple Mail, Outlook) is ALWAYS Admin.
             """
         let simpleModeNote: String = profile.isSimpleFocusMode
             ? "Simple Focus mode is active: ALL real work, study, research, coding, writing, papers, problem sets, and educational/technical videos belong to Focus. Do not mark real work Uncertain just because it spans coding, math, and reading. Only off-task scrolling, news, social feeds, unrelated YouTube entertainment, and shopping are Leisure; email, forms, and settings are Admin.\n"

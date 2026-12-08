@@ -50,6 +50,9 @@ final class AwayCoach {
             // Let peer commands (phone switched while away) land first.
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { self?.handleReturn(span) }
         }
+        monitor.onBackfillMerged = { [weak self] in
+            self?.applyOvernightSleep()
+        }
         monitor.start()
         // After the power-log backfill, so a night the app slept through counts.
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in self?.applyOvernightSleep() }
@@ -333,16 +336,24 @@ final class AwayCoach {
             return
         }
 
-        guard !timer.isActive, days.isDayStarted, span.minutes >= minMinutes else { return }
+        guard !timer.isActive, span.minutes >= minMinutes else { return }
+        if !days.isDayStarted {
+            guard !days.isDayEnded, !settings.commitmentEnabled else { return }
+            days.startDay()
+        }
         guard let gap = store.untrackedGaps(from: span.start, to: span.end, minMinutes: minMinutes)
             .max(by: { $0.minutes < $1.minutes }) else { return }
         var options = store.suggestions(for: gap, tags: settings.tags)
+        if options.isEmpty {
+            let defaults = ["Exercise", "Meals", "Class", "Social"]
+            options = defaults.filter { settings.tags.contains($0) }.map { Optional($0) }
+        }
         if !options.contains(where: { $0 == nil }) { options.append(nil) }
         let m = AwayPromptModel(
             icon: overnight ? "moon.zzz" : "figure.walk.arrival",
             title: "Away \(fmt(gap.minutes))",
             subtitle: "\(clock(gap.start)) – \(clock(gap.end)) · nothing was tracked",
-            question: "What was this time?",
+            question: "What were you doing?",
             keep: nil, options: options, tags: settings.tags
         )
         m.onPick = { [weak self] label in
@@ -371,7 +382,17 @@ final class AwayCoach {
                 if !text.isEmpty {
                     try self.monitor.saveActivityNote(start: gap.start, end: gap.end, text: text)
                 }
+                let rangeText = "\(self.clock(gap.start)) – \(self.clock(gap.end))"
                 model.onPick?(category == "Break" ? nil : category)
+                if !text.isEmpty {
+                    MainActor.assumeIsolated {
+                        AutopilotToast.shared.showNotice(
+                            title: "Logged \(rangeText) as \(category)",
+                            detail: text,
+                            accent: category == "Break" ? Color(red: 0.27, green: 0.62, blue: 0.83) : categoryColor(category)
+                        )
+                    }
+                }
             } catch {
                 model.message = "Your note couldn’t be saved. Try again."
                 model.onResize?()
@@ -417,8 +438,15 @@ final class AwayCoach {
         if timer.isRunning, let start = timer.sessionStartTime {
             blocks.append(.init(start: start, end: now, label: timer.isOnBreak ? nil : timer.currentLabel, running: true))
         }
-        let fixes = OvernightSleep.fixes(away: away, activity: activity, blocks: blocks, now: now)
+        let runningFixes = OvernightSleep.fixes(away: away, activity: activity, blocks: blocks, now: now)
             .filter { f in !handled.contains { $0[0] < f.night.end.timeIntervalSince1970 && $0[1] > f.night.start.timeIntervalSince1970 } }
+        let coveredNights = Set(runningFixes.map(\.night))
+        let untrackedFixes = OvernightSleep.untrackedNights(away: away, activity: activity, blocks: blocks, now: now)
+            .filter { f in
+                !coveredNights.contains(f.night)
+                && !handled.contains { $0[0] < f.night.end.timeIntervalSince1970 && $0[1] > f.night.start.timeIntervalSince1970 }
+            }
+        let fixes = (runningFixes + untrackedFixes).sorted { $0.start < $1.start }
         guard !fixes.isEmpty else { return false }
         for night in Set(fixes.map(\.night)) {
             handled.append([night.start.timeIntervalSince1970, night.end.timeIntervalSince1970])
@@ -452,7 +480,9 @@ final class AwayCoach {
     private func showSlept(_ fixes: [OvernightSleep.Fix], from: Date, to: Date, undos: [SessionStore.ReviewUndo]) {
         guard !(ScreenCoach.shared?.isBusy ?? false) else { return }
         var names: [String] = []
-        for f in fixes { let n = f.label ?? "Break"; if !names.contains(n) { names.append(n) } }
+        for f in fixes {
+            if let n = f.label, !names.contains(n) { names.append(n) }
+        }
         let running = fixes.first(where: \.running)
         let resume = running?.label
         var options: [String?] = []
@@ -461,10 +491,11 @@ final class AwayCoach {
                 .filter { $0 != "Sleep" && $0 != resume }
             options = Array(options.prefix(3))
         }
+        let subtitleDetail = names.isEmpty ? "Mac was asleep overnight" : "\(names.joined(separator: ", ")) was running"
         let m = AwayPromptModel(
             icon: "moon.zzz",
             title: "Logged your night as Sleep",
-            subtitle: "\(clock(from)) – \(clock(to)) · \(names.joined(separator: ", ")) was running",
+            subtitle: "\(clock(from)) – \(clock(to)) · \(subtitleDetail)",
             question: options.isEmpty ? "No Mac, iPhone or iPad use all that time." : "What are you doing now?",
             keep: running != nil && resume != nil ? "Still \(resume!)" : "OK",
             options: options, tags: settings.tags.filter { $0 != "Sleep" }
@@ -588,6 +619,9 @@ final class AwayPromptModel: ObservableObject {
     }
 
     private static func inferCategory(_ text: String, categories: [String]) async -> String? {
+        if let direct = AwayDescriptionClassifier.classify(text, categories: categories) {
+            return direct
+        }
         #if canImport(FoundationModels)
         if #available(macOS 26, *), SystemLanguageModel.default.availability == .available {
             do {
@@ -596,7 +630,7 @@ final class AwayPromptModel: ObservableObject {
                 ]), dependencies: [])
                 let extraRule = WorkspaceTaxonomy.enableFocusProjectAdminRule
                     ? "Building the Focus app is Admin. Attending a lecture is Class. Coding interview practice is LeetCode."
-                    : "Match the user's described activity to the closest category from the allowed list."
+                    : "Match the user's described activity to the closest category from the allowed list. Gym/workouts = Exercise; eating/coffee = Meals; lectures/seminars = Class; news/Facebook/TV/scrolling = Leisure; email/errands = Admin."
                 let session = LanguageModelSession(instructions: """
                     Classify the main activity the person describes while away from their Mac. Select one of their categories.
                     \(extraRule)
@@ -604,10 +638,13 @@ final class AwayPromptModel: ObservableObject {
                     """)
                 let result = try await session.respond(to: text, schema: schema, options: GenerationOptions(temperature: 0))
                 let category = try result.content.value(String.self, forProperty: "category")
-                return categories.contains(category) ? category : nil
-            } catch { return nil }
+                if categories.contains(category) { return category }
+            } catch {}
         }
         #endif
+        if let client = Coach.client {
+            return await AwayDescriptionClassifier.classifyWithGrok(text, categories: categories, grokClient: client)
+        }
         return nil
     }
 
@@ -790,16 +827,16 @@ struct AwayPromptView: View {
             }
 
             if model.saveDescription != nil {
-                TextField("What were you doing?", text: $model.draft)
+                TextField("What were you doing? (e.g. went to the gym, lunch, lecture)", text: $model.draft)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { model.submitDescription() }
                     .onChange(of: model.draft) { _, _ in model.touched = true }
                     .disabled(model.classifying)
-                HStack {
-                    Button(model.classifying ? "Finding category…" : "Log activity") { model.submitDescription() }
+                HStack(spacing: 8) {
+                    Button(model.classifying ? "Logging…" : "Log") { model.submitDescription() }
                         .buttonStyle(.borderedProminent)
                         .disabled(model.sentence.isEmpty || model.classifying)
-                    Menu("Choose category") {
+                    Menu("Pick category") {
                         ForEach(model.categories, id: \.self) { category in
                             Button(category) {
                                 model.saveDescription?(model.sentence, category)
@@ -807,12 +844,23 @@ struct AwayPromptView: View {
                         }
                     }
                     .fixedSize().disabled(model.classifying)
+                    Spacer(minLength: 0)
+                    if let keep = model.keep {
+                        chip(keep, color: .secondary, primary: true) { model.onKeep?() }
+                    }
+                }
+                if !model.options.isEmpty {
+                    FlowLayout(spacing: 6) {
+                        ForEach(Array(model.options.prefix(5).enumerated()), id: \.offset) { _, o in
+                            let label = o ?? "Break"
+                            chip(label, color: o.map(categoryColor) ?? breakColor, primary: false) {
+                                model.saveDescription?(model.sentence, label)
+                            }
+                        }
+                    }
                 }
                 if !model.message.isEmpty {
                     Text(model.message).font(.caption).foregroundStyle(Color.secondaryText)
-                }
-                if let keep = model.keep {
-                    chip(keep, color: .secondary, primary: true) { model.onKeep?() }
                 }
             } else {
                 if !model.question.isEmpty {

@@ -65,11 +65,12 @@ public enum DriftNudgePolicy {
         let lowerName = name.lowercased()
         if lowerName == "news"
             || bundle.lowercased() == "com.apple.news"
-            || ScreenClassificationPolicy.isNewspaper(title: title, url: url) {
+            || ScreenClassificationPolicy.isNewspaper(title: title, url: url)
+            || ScreenClassificationPolicy.isNewsVideo(title: title) {
             return .news
         }
         if lowerName == "email" || lowerName == "mail"
-            || ScreenClassificationPolicy.isMailThread(app: app, title: title) {
+            || ScreenClassificationPolicy.isMailThread(app: app, title: title, url: url) {
             return .email
         }
         if lowerName == "youtube"

@@ -257,6 +257,193 @@ public enum TaxonomyEvolver {
         )
     }
 
+    /// Builds an instant, battle-tested plan directly from the classes a user enters
+    /// (zero hardwiring — works for any class names) plus their selected core work categories
+    /// (e.g. Research, Coding, Writing, Math) and optional plain-English context note.
+    public static func makeClassAwarePlan(
+        classes: [String],
+        extraFocus: [String],
+        description: String = ""
+    ) -> InitialPlan {
+        let cleanClasses = classes
+            .map { sanitizeCategoryName($0) }
+            .filter { !$0.isEmpty && !reservedLifeNames.contains($0.lowercased()) }
+        let cleanExtras = extraFocus
+            .map { sanitizeCategoryName($0) }
+            .filter { !$0.isEmpty && !reservedLifeNames.contains($0.lowercased()) }
+
+        var picks: [StarterCategory] = []
+        func appendUnique(_ cat: StarterCategory) {
+            guard picks.count < maxFocusCategories,
+                  !picks.contains(where: { $0.name.caseInsensitiveCompare(cat.name) == .orderedSame }) else {
+                return
+            }
+            picks.append(cat)
+        }
+
+        // 1. Each entered class becomes its own Focus category (bucket 0 = school/study blue),
+        //    with subject-aware hints & academic tool priors inferred directly from the class name.
+        for cls in cleanClasses {
+            let (hint, priors) = classHintAndPriors(for: cls)
+            appendUnique(StarterCategory(name: cls, hint: hint, appPriors: priors, bucket: 0))
+        }
+
+        // 2. User's other core focus work (Research, Coding, Writing, Math, AI / ML, Projects…)
+        //    carrying Magnus's battle-tested heuristics without LeetCode/Recruiting clutter.
+        let orderedExtras = cleanExtras.isEmpty && cleanClasses.isEmpty
+            ? ["Coursework", "Research", "Coding"]
+            : (cleanExtras.isEmpty ? ["Research"] : cleanExtras)
+
+        for (idx, name) in orderedExtras.enumerated() {
+            let bucket = cleanClasses.isEmpty ? (idx % 3) : ((idx + 1) % 3)
+            appendUnique(starterCategory(named: name, description: description, bucket: bucket))
+        }
+
+        if picks.count < minFocusCategories {
+            appendUnique(starterCategory(named: "Research", description: description, bucket: 1))
+            appendUnique(starterCategory(named: "Coding", description: description, bucket: 2))
+        }
+
+        let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        let goalHours = extractGoalHours(from: trimmed.lowercased()) ?? 4
+        let persona: String = {
+            if !trimmed.isEmpty { return String(trimmed.prefix(260)) }
+            if !cleanClasses.isEmpty {
+                return "Taking \(cleanClasses.joined(separator: " and ")) alongside \(orderedExtras.joined(separator: ", ")), tracking focused work vs. news, Facebook, YouTube, and email."
+            }
+            return "Tracking \(picks.map(\.name).joined(separator: ", ")) alongside everyday life categories, with news and social feeds as Leisure and email as Admin."
+        }()
+
+        return InitialPlan(
+            personaSummary: persona,
+            categories: picks,
+            bucketNames: normalizedBucketNames(from: picks),
+            dailyGoalHours: goalHours,
+            enableCourses: false,
+            watchOutFor: extractWatchOutFor(from: trimmed.lowercased()),
+            rationale: "Built from your classes and core focus work, with built-in heuristics for news, social feeds, email, and overnight sleep.",
+            engine: "class-starter"
+        )
+    }
+
+    private static func classHintAndPriors(for className: String) -> (hint: String, priors: [String]) {
+        let low = className.lowercased()
+        let basePriors = ["bcourses.berkeley.edu", "canvas", "gradescope", "piazza", "edstem", "overleaf"]
+        if low.contains("quantum") || low == "qm" {
+            return (
+                "\(className) coursework: lectures, textbooks (Sakurai, Griffiths, Shankar), problem sets, wavefunctions, Hamiltonians, operators, perturbation theory, and derivations",
+                basePriors + ["sakurai", "griffiths", "quantum", "hamiltonian", "schrodinger", "mit 8.04", "mit 8.05"]
+            )
+        }
+        if low.contains("stat") && (low.contains("mech") || low.contains("therm") || low.contains("phys")) {
+            return (
+                "\(className) coursework: lectures, textbooks (McQuarrie, Pathria, Kardar), problem sets, partition functions, Boltzmann ensembles, entropy, thermodynamics, and derivations",
+                basePriors + ["mcquarrie", "pathria", "kardar", "statistical mechanics", "stat mech", "partition function", "boltzmann"]
+            )
+        }
+        if low.contains("chem") {
+            return (
+                "\(className) coursework: chemistry lectures, textbooks, problem sets, molecular orbitals, spectroscopy, kinetics, thermodynamics, and lab writeups",
+                basePriors + ["pubs.acs.org", "libretexts.org", "chemdraw", "pymol", "chemistry"]
+            )
+        }
+        if low.contains("phys") || low.contains("electrodynamics") || low.contains("mechanics") {
+            return (
+                "\(className) coursework: physics lectures, textbooks, problem sets, derivations, Lagrangians, equations, and exam review",
+                basePriors + ["physics.stackexchange", "aps.org", "arxiv.org", "griffiths", "goldstein"]
+            )
+        }
+        if low.contains("math") || low.contains("algebra") || low.contains("calc") || low.contains("prob") || low.contains("analysis") {
+            return (
+                "\(className) coursework: math lectures, proofs, theorems, equations, problem sets, textbooks, and derivations",
+                basePriors + ["math.stackexchange", "wolframalpha", "desmos", "mathematica", ".tex"]
+            )
+        }
+        if low.contains("cs") || low.contains("comp") || low.contains("alg") || low.contains("system") || low.contains("ml") || low.contains("machine learning") {
+            return (
+                "\(className) coursework: CS lectures, coding assignments, problem sets, slides, repos, and exam prep",
+                basePriors + ["github.com", "visual studio code", "cursor", "jupyter"]
+            )
+        }
+        let cleanToken = low.components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 4 && !["class", "course", "intro", "advanced", "grad", "graduate"].contains($0) }
+        return (
+            "\(className) coursework: lectures, readings, textbooks, problem sets, derivations, notes, and exam study for \(className)",
+            basePriors + Array(cleanToken.prefix(4))
+        )
+    }
+
+    private static func starterCategory(named name: String, description: String, bucket: Int) -> StarterCategory {
+        switch name.lowercased() {
+        case "research":
+            return StarterCategory(
+                name: "Research",
+                hint: "grad or independent research: simulations, calculations, notebooks, lab code, derivations, reading academic papers, Zotero, arXiv, and drafting manuscripts in LaTeX/Overleaf",
+                appPriors: [
+                    "overleaf", "texshop", "texmaker", ".tex", "zotero", "mendeley", "arxiv.org",
+                    "scholar.google.com", "semanticscholar.org", "pubs.acs.org", "pubs.aip.org",
+                    "journals.aps.org", "nature.com", "science.org", "mathematica", "wolfram",
+                    "jupyter", "pyscf", "q-chem", "gaussian", "pymol", "avogadro", "skim", "savio", "slurm",
+                ],
+                bucket: bucket
+            )
+        case "coding", "swe":
+            return StarterCategory(
+                name: name,
+                hint: "writing, debugging, testing, and running code in editors, notebooks, terminals, and repos (Python, C++, MATLAB, scripts, GitHub, technical documentation)",
+                appPriors: [
+                    "visual studio code", "cursor", "xcode", "zed", "terminal", "iterm", "warp", "ghostty",
+                    "github.com", "stackoverflow.com", "jupyter", "matlab", "rstudio", ".py", ".ipynb", ".cpp", ".swift",
+                ],
+                bucket: bucket
+            )
+        case "writing":
+            return StarterCategory(
+                name: "Writing",
+                hint: "drafting papers, LaTeX manuscripts, reports, essays, derivations, grants, and structured notes",
+                appPriors: ["overleaf", "texshop", "texmaker", ".tex", "obsidian", "notion", "docs.google.com", "word", "pages"],
+                bucket: bucket
+            )
+        case "math":
+            return StarterCategory(
+                name: "Math",
+                hint: "mathematics work: proofs, derivations, linear algebra, probability, equations, math problem sets, and math lectures",
+                appPriors: ["overleaf", "wolframalpha", "desmos", "mathematica", "math.stackexchange", ".tex"],
+                bucket: bucket
+            )
+        case "ai / ml", "ai", "ml & ai":
+            return StarterCategory(
+                name: name,
+                hint: "studying or researching machine learning and deep learning: papers, neural networks, training code, PyTorch, and experiments",
+                appPriors: ["arxiv.org", "pytorch.org", "huggingface.co", "wandb.ai", "jupyter"],
+                bucket: bucket
+            )
+        case "coursework", "hw":
+            return StarterCategory(
+                name: name,
+                hint: "classes, problem sets, homework, lecture notes, textbooks, and exam prep",
+                appPriors: ["bcourses.berkeley.edu", "canvas", "gradescope", "piazza", "edstem", "overleaf", "pset", "homework"],
+                bucket: bucket
+            )
+        case "projects":
+            return StarterCategory(
+                name: "Projects",
+                hint: "hands-on independent building, side projects, analysis, and deliverables",
+                appPriors: ["github.com", "terminal", "notion", "obsidian", "linear.app", "figma"],
+                bucket: bucket
+            )
+        default:
+            let baseline = synthesizeHeuristic(description: description)
+            let priors = inferPriorsForCategory(name: name, hint: description, fallbackFrom: baseline.categories)
+            return StarterCategory(
+                name: name,
+                hint: "focused work on \(name)",
+                appPriors: priors,
+                bucket: bucket
+            )
+        }
+    }
+
     /// Builds an instant `InitialPlan` preserving exact user-specified custom category names
     /// while inferring smart starter hints and Tier-0 app priors from the description.
     public static func makeCustomPlan(
@@ -567,19 +754,25 @@ public enum TaxonomyEvolver {
         let focusDefs: [CategoryDefinition] = plan.categories.enumerated().map { idx, cat in
             CategoryDefinition(
                 name: cat.name,
-                role: .deepWork(bucket: idx % 3),
+                role: .deepWork(bucket: cat.bucket % 3),
                 icon: nil,
                 classifierHint: cat.hint,
                 appPriors: cat.appPriors
             )
         }
+        let classDef = CategoryDefinition(
+            name: "Class",
+            role: .scheduled,
+            icon: "graduationcap.fill",
+            classifierHint: "attending a scheduled class, lecture, seminar, lab meeting, or office hours"
+        )
         var modules: Set<FocusModule> = []
         if plan.enableCourses { modules.insert(.courses) }
         return WorkspaceProfile(
             preset: .custom,
             enabledModules: modules,
             bucketNames: normalizedBucketNames(from: plan.categories),
-            categories: focusDefs + WorkspaceProfile.standardLifeCategories,
+            categories: focusDefs + [classDef] + WorkspaceProfile.standardLifeCategories,
             personaSummary: plan.personaSummary,
             defaultDailyGoalHours: plan.dailyGoalHours,
             deepStretchTargetMinutes: 45,

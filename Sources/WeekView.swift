@@ -232,14 +232,20 @@ struct WhereTimeWentSection: View {
             prev.minutesByCategory.filter { !lifeSet.contains($0.key) && $0.value >= 30 }.keys
         )).sorted { (week.minutesByCategory[$0] ?? 0) > (week.minutesByCategory[$1] ?? 0) }
 
-        let groupCandidates: [CategoryGroup] = isLegacy
-            ? CategoryGroup.allCases
-            : [.wellbeing, .sleep, .life, .freeTime]
-        let groups = groupCandidates.filter { (week.minutesByGroup[$0] ?? 0) >= 1 || (prev.minutesByGroup[$0] ?? 0) >= 30 }
+        let customLifeCats: [String] = isLegacy ? [] : Array(Set(
+            week.minutesByCategory.filter { lifeSet.contains($0.key) && $0.value >= 1 }.keys
+        ).union(
+            prev.minutesByCategory.filter { lifeSet.contains($0.key) && $0.value >= 30 }.keys
+        )).sorted { (week.minutesByCategory[$0] ?? 0) > (week.minutesByCategory[$1] ?? 0) }
+
+        let groups: [CategoryGroup] = isLegacy
+            ? CategoryGroup.allCases.filter { (week.minutesByGroup[$0] ?? 0) >= 1 || (prev.minutesByGroup[$0] ?? 0) >= 30 }
+            : []
 
         let maxFocus = customFocusCats.map { week.minutesByCategory[$0] ?? 0 }.max() ?? 0
+        let maxLife = customLifeCats.map { week.minutesByCategory[$0] ?? 0 }.max() ?? 0
         let maxGroup = groups.map { week.minutesByGroup[$0] ?? 0 }.max() ?? 0
-        let maxM = max(1, maxFocus, maxGroup, week.untrackedMinutes)
+        let maxM = max(1, maxFocus, maxLife, maxGroup, week.untrackedMinutes)
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -254,6 +260,13 @@ struct WhereTimeWentSection: View {
                 let now = week.minutesByCategory[cat] ?? 0
                 groupRow(name: cat, color: categoryColor(cat), inside: nil, minutes: now, max: maxM,
                          perDay: now / days, delta: now - (prev.minutesByCategory[cat] ?? 0), good: 1, bold: true)
+            }
+            ForEach(customLifeCats, id: \.self) { cat in
+                let now = week.minutesByCategory[cat] ?? 0
+                let c = cat == WeekLedger.breakKey ? CategoryGroup.freeTime.color : categoryColor(cat)
+                let good = cat == "Leisure" ? -1 : (cat == "Exercise" || cat == "Reading" ? 1 : 0)
+                groupRow(name: cat, color: c, inside: nil, minutes: now, max: maxM,
+                         perDay: now / days, delta: now - (prev.minutesByCategory[cat] ?? 0), good: good, bold: false)
             }
             ForEach(groups, id: \.self) { g in
                 let now = week.minutesByGroup[g] ?? 0
@@ -340,7 +353,7 @@ struct WhereTimeWentSection: View {
                         : (abs(focusDelta) >= 15 ? "\(focusDelta > 0 ? "+" : "−")\(hm(abs(focusDelta))) vs last wk" : "same as last wk"),
                      subColor: prev.focusMinutes >= 1 && focusDelta >= 15 ? green : Color.secondaryText)
                 stat(sleepAvg.map { hm($0 * 60) } ?? "–", "sleep a night",
-                     sub: week.nights.isEmpty ? "log Sleep to see this" : "\(week.nights.count) night\(week.nights.count == 1 ? "" : "s") of 3 h or more")
+                     sub: week.nights.isEmpty ? "logged automatically overnight" : "\(week.nights.count) night\(week.nights.count == 1 ? "" : "s") of 3 h or more")
                 stat(bed.map(clock) ?? "–", "bedtime",
                      sub: spread.map { "±\(Int($0))m" + (wake.map { " · up \(clock($0))" } ?? "") } ?? (wake.map { "up \(clock($0))" } ?? ""))
             }

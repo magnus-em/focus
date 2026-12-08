@@ -545,8 +545,11 @@ final class ScreenWatcher: ObservableObject {
             practiceObservations.send(.init(at: now, slug: nil))
             // Keep taskContext and sessionContinuity intact across brief Messages/private glances;
             // they expire naturally on TTL and reset on away/sleep/lock (`resetEvidence()`).
-            record(ScreenSample(date: now, app: appName, bundleID: bundle, title: "", summary: "Private", category: nil,
-                                active: idle < 90))
+            // Apple Mail stays completely private (zero capture/OCR/title) while still resolving cleanly to Admin.
+            let privateCategory: String? = (bundle == "com.apple.mail" && candidateCategories().contains("Admin")) ? "Admin" : nil
+            record(ScreenSample(date: now, app: appName, bundleID: bundle, title: "", summary: "Private", category: privateCategory,
+                                active: idle < 90, source: privateCategory != nil ? "app-rule" : nil,
+                                reason: privateCategory != nil ? "Email (private, not captured)" : nil))
             return
         }
 
@@ -667,7 +670,7 @@ final class ScreenWatcher: ObservableObject {
             : labelSource == "your rule" ? "user-rule"
             : labelSource == "remote rule" ? "remote-rule"
             : labelSource == "your Focus project rule" ? "rule"
-            : (labelSource == "personal media app" || labelSource == "news site") ? "app-rule"
+            : (labelSource == "personal media app" || labelSource == "news site" || labelSource == "social feed" || labelSource == "email rule") ? "app-rule"
             : ["LeetCode practice site", "coding practice site", "journal app", "visible ML study rule"].contains(labelSource) ? "hard-rule"
             : labelSource.hasPrefix("working context") ? "context"
             : labelSource.hasPrefix("active work thread") ? "thread"
@@ -1923,10 +1926,27 @@ final class ScreenWatcher: ObservableObject {
             labelReason = "Your rule: work on the Focus project is Admin"
             return ("Admin", fallbackSummary)
         }
-        if candidates.contains("Leisure"), ScreenClassificationPolicy.isNewspaper(title: title, url: url) {
+        if candidates.contains("Leisure"),
+           ScreenClassificationPolicy.isNewspaper(title: title, url: url)
+            || ScreenClassificationPolicy.isNewsVideo(title: title, text: text) {
             labelSource = "news site"
-            labelReason = "News site or article"
+            labelReason = "News site, article, or broadcast"
             return ("Leisure", fallbackSummary)
+        }
+        if candidates.contains("Leisure"),
+           ScreenClassificationPolicy.isSocialFeed(title: title)
+            || Tier0ScreenClassifier.isDistractionURL(url)
+            || ScreenClassificationPolicy.isYouTubeHome(title: title) {
+            labelSource = "social feed"
+            labelReason = "Social feed or browsing site"
+            return ("Leisure", fallbackSummary)
+        }
+        if candidates.contains("Admin"),
+           ScreenClassificationPolicy.isMailThread(app: app, title: title, url: url),
+           !(candidates.contains("Recruiting") && ScreenClassificationPolicy.showsInterviewInvite(title: title, text: text)) {
+            labelSource = "email rule"
+            labelReason = "Email"
+            return ("Admin", fallbackSummary)
         }
         if candidates.contains(FocusCategories.leetCode), ScreenClassificationPolicy.isLeetCodePractice(title: title, url: url) {
             labelSource = "LeetCode practice site"
@@ -2566,11 +2586,16 @@ final class ScreenCoach {
     private func consider() {
         let say = { [watcher] (s: String) in watcher.coachStatus = s }
         guard settings.screenSuggest else { return say("Suggestions are off") }
-        // Switching without asking includes opening the day once real work shows (even late night).
+        // Switching without asking includes opening the day once activity shows.
+        // Focus work starts the day at any hour; Admin/Leisure start the day during daytime hours (5 AM+) when no morning gate is on.
         if !days.isDayStarted, settings.screenAutoAlways, !days.isDayEnded,
-           let run = trailingRun(notBefore: nil, running: nil), !FocusCategories.isLife(run.category) {
-            days.startDay()
-            SyncLog.event("autoStartDay", ["category": run.category])
+           let run = trailingRun(notBefore: nil, running: nil) {
+            let hour = Calendar.current.component(.hour, from: Date())
+            let allowLifeAutoStart = !settings.commitmentEnabled && hour >= 5
+            if !FocusCategories.isLife(run.category) || allowLifeAutoStart {
+                days.startDay()
+                SyncLog.event("autoStartDay", ["category": run.category])
+            }
         }
         guard days.isDayStarted else { return say("Day not started") }
         // A passive "Back to X?" distraction nudge must NOT block autonomous task switching

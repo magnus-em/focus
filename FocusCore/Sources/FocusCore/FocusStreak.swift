@@ -52,7 +52,9 @@ public enum FocusStreak {
            let customLabel, !customLabel.isEmpty {
             return customLabel
         }
-        if ScreenClassificationPolicy.isNewspaper(title: title ?? "", url: url) || app.lowercased() == "news" {
+        if ScreenClassificationPolicy.isNewspaper(title: title ?? "", url: url)
+            || ScreenClassificationPolicy.isNewsVideo(title: title ?? "")
+            || app.lowercased() == "news" {
             return "News"
         }
         if ScreenClassificationPolicy.isMailThread(app: app, title: title ?? "", url: url) {

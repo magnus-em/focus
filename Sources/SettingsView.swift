@@ -145,9 +145,22 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var generalTab: some View {
-        SettingsCard("Your work & adaptive categories") {
+        SettingsCard("Your work, classes & rules") {
+            HStack {
+                Text("\(settings.tags.filter { !FocusCategories.isLife($0) }.count) focus categories · \(rulesStore.teachings.count + rulesStore.userRules.count) taught rules")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.secondaryText)
+                Spacer()
+                Button("Edit categories, classes & rules…") {
+                    categoryRulesInitialTab = .categories
+                    showCategoryRulesSheet = true
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+            Divider().opacity(0.35)
             VStack(alignment: .leading, spacing: 6) {
-                Text("Tell Focus what your days look like")
+                Text("Optional context note for AI tracking")
                     .font(.system(size: 12, weight: .medium))
                 TextEditor(text: $draftLifeDescription)
                     .font(.system(size: 12))
@@ -464,8 +477,8 @@ struct SettingsView: View {
                 IntRow(label: "After being away", value: $settings.awayPromptMinutes, range: 5...120, suffix: "min")
             }
             ToggleRow(label: "Nudge when nothing's running", isOn: $settings.idleNudge)
-            ToggleRow(label: "Overnight blocks become Sleep", isOn: $settings.autoSleepOvernight)
-            Text("Focus blocks and prep stopwatches stop automatically (backdated, with Undo) after 5 min with the screen off, locked, or asleep — or 30 min idle. Life categories stay running; overnight blocks 3h+ over 1–6 AM become Sleep.")
+            ToggleRow(label: "Log overnight Sleep automatically", isOn: $settings.autoSleepOvernight)
+            Text("Focus blocks stop automatically (backdated, with Undo) after 5 min with the screen off, locked, or asleep — or 30 min idle. Overnight stretches 3h+ across 1–6 AM log as Sleep automatically, even if no timer was running.")
                 .font(.system(size: 11))
                 .foregroundStyle(Color.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)

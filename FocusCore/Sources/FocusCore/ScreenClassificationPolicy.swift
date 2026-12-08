@@ -51,6 +51,10 @@ public enum ScreenClassificationPolicy {
             (WorkspaceTaxonomy.isModuleEnabled(.interviewPrep) && WorkspaceTaxonomy.active.tagNames.contains("SWE") && isCodingPractice(title: i.title))
                 ? Decision(category: "SWE", reason: "A coding practice site", uncertain: false) : nil
         },
+        Rule(id: "news-video", stage: .hardInvariant) { i in
+            isNewsVideo(title: i.title, text: i.text)
+                ? Decision(category: "Leisure", reason: "Watching a news clip or broadcast", uncertain: false) : nil
+        },
         Rule(id: "journal-app", stage: .hardInvariant) { i in
             isJournalApp(app: i.app)
                 ? Decision(category: "Journaling", reason: "A journal app", uncertain: false) : nil
@@ -155,7 +159,7 @@ public enum ScreenClassificationPolicy {
         // 12/4: an Apple Note "SWE Internship" (behavioral round, Anduril) switched Recruiting → SWE, and
         // a "SWE Tier List: Tech Company Rankings" page plus the user's own LinkedIn profile switched Leisure → SWE.
         Rule(id: "model-swe-career-page", stage: .modelGuard) { i in
-            guard i.source == .model, i.category == "SWE", !isCodeEditor(app: i.app),
+            guard i.source == .model, isCodingCategoryName(i.category), !isCodeEditor(app: i.app),
                   showsCareerPage(title: i.title, text: i.text), !showsCodingProblem(title: i.title, text: i.text) else { return nil }
             return (WorkspaceTaxonomy.active.tagNames.contains("Recruiting") && supportsRecruiting(title: i.title, text: i.text))
                 ? Decision(category: "Recruiting", reason: "A page about jobs or internships, not coding", uncertain: false)
@@ -192,16 +196,16 @@ public enum ScreenClassificationPolicy {
             return nil
         },
         Rule(id: "model-swe-slides", stage: .modelGuard) { i in
-            (i.source == .model && i.category == "SWE" && isSlideEditor(app: i.app, title: i.title))
+            (i.source == .model && isCodingCategoryName(i.category) && isSlideEditor(app: i.app, title: i.title))
                 ? Decision(category: nil, reason: "Editing slides is not coding", uncertain: true) : nil
         },
         Rule(id: "model-swe-reading-about-programming", stage: .modelGuard) { i in
-            guard i.source == .model, i.category == "SWE", browsers.contains(normalized(i.app)),
+            guard i.source == .model, isCodingCategoryName(i.category), browsers.contains(normalized(i.app)),
                   isVideo(title: i.title) ? !showsProgrammingSubject(i.title) : showsResearchWriteup(title: i.title, text: i.text) else { return nil }
             return Decision(category: nil, reason: "Reading or watching something about programming is not coding", uncertain: true)
         },
         Rule(id: "model-swe-editor-source-file", stage: .modelGuard) { i in
-            (i.source == .model && i.category == "SWE" && isCodeEditor(app: i.app)
+            (i.source == .model && isCodingCategoryName(i.category) && isCodeEditor(app: i.app)
              && !editsSourceFile(title: i.title) && !isCodeWorkspaceOrAssignment(title: i.title, text: i.text))
                 ? Decision(category: nil, reason: "A code editor without a source file open does not show coding", uncertain: true) : nil
         },
@@ -508,9 +512,16 @@ public enum ScreenClassificationPolicy {
                 "podcasts", "news", "apple news", "spotify", "chess", "steam"].contains(normalized(app))
     }
 
+    static func isCodingCategoryName(_ name: String?) -> Bool {
+        guard let name else { return false }
+        let n = name.lowercased()
+        return n == "swe" || n == "coding"
+    }
+
     public static func isSocialFeed(title: String) -> Bool {
         let title = normalized(String(title.prefix(240)))
         return ["• threads", "• instagram", "instagram photos", "tiktok", "facebook"].contains { title.contains($0) }
+            || title == "facebook" || title.hasSuffix(" - facebook") || title.hasSuffix(" | facebook")
             || title.hasSuffix("instagram") || title.hasSuffix(" / x")
             || title == "reddit" || title.hasSuffix(" - reddit") || title.hasSuffix(" | reddit")
             || title.hasPrefix("r/") || title.contains(" : r/")
@@ -551,12 +562,17 @@ public enum ScreenClassificationPolicy {
         let title = normalized(String(title.prefix(240)))
         if let host = TrackingRuleSet.normalizedHost(from: url) {
             if ["mail.google.com", "outlook.live.com", "outlook.office.com", "outlook.office365.com",
-                "mail.yahoo.com", "app.fastmail.com", "mail.proton.me", "superhuman.com"].contains(host) {
+                "mail.yahoo.com", "app.fastmail.com", "mail.proton.me", "superhuman.com",
+                "icloud.com", "bmail.berkeley.edu"].contains(host) {
+                if host == "icloud.com" {
+                    return url?.lowercased().contains("/mail") == true || title.contains("mail")
+                }
                 return true
             }
         }
-        return ["mail", "outlook", "spark", "superhuman", "mimestream", "airmail"].contains(normalized(app))
-            || ["- gmail", "university mail", "- outlook", "- mail", "- berkeley mail", "bmail", "- fastmail", "- proton mail"].contains(where: title.hasSuffix)
+        return ["mail", "outlook", "spark", "superhuman", "mimestream", "airmail", "thunderbird"].contains(normalized(app))
+            || ["- gmail", "university mail", "- outlook", "- mail", "- berkeley mail", "bmail", "- fastmail",
+                "- proton mail", "- yahoo mail", "- icloud mail"].contains(where: title.hasSuffix)
             || title.contains("yale.edu - yale university")
             || title.contains("berkeley.edu - ")
             || title.contains("gmail.com - gmail")
@@ -595,8 +611,30 @@ public enum ScreenClassificationPolicy {
             && stemWords.contains(where: { containsWordBeginning($0, in: content) })
     }
 
-    public static func isTechnicalVideo(title: String, text: String = "") -> Bool {
+    public static func isNewsVideo(title: String, text: String = "") -> Bool {
         guard isVideo(title: title), !isYouTubeHome(title: title) else { return false }
+        let t = normalized(String(title.prefix(240)))
+        let body = normalized(String(text.prefix(1200)))
+        let channels = [
+            "cnn", "msnbc", "fox news", "bbc news", "cnbc", "bloomberg television", "bloomberg news",
+            "nbc news", "abc news", "cbs news", "pbs newshour", "sky news", "al jazeera", "npr",
+            "the daily show", "last week tonight", "breaking points", "democracy now",
+            "wall street journal", "new york times", "washington post", "associated press", "reuters",
+        ]
+        if channels.contains(where: { c in
+            t.contains(" | \(c)") || t.contains(" - \(c)") || t.hasPrefix("\(c):") || t.hasPrefix("\(c) ")
+                || body.contains("\n\(c)\n") || body.contains("\(c) verified")
+        }) {
+            return true
+        }
+        if t.contains("breaking news") || t.contains("live news") || t.contains("evening news") || t.contains("world news tonight") {
+            return true
+        }
+        return false
+    }
+
+    public static func isTechnicalVideo(title: String, text: String = "") -> Bool {
+        guard isVideo(title: title), !isYouTubeHome(title: title), !isNewsVideo(title: title, text: text) else { return false }
         let t = normalized(String(title.prefix(240)))
         if ["saturday night live", "movie trailer", "i told my ai job interviewer", "caught with", "bodycam",
             "comedy", "vlog", "prank", "podcast"].contains(where: t.contains) {
@@ -849,9 +887,12 @@ public enum ScreenClassificationPolicy {
             let newsHosts = [
                 "nytimes.com", "wsj.com", "washingtonpost.com", "theguardian.com", "bbc.com", "bbc.co.uk",
                 "cnn.com", "reuters.com", "apnews.com", "bloomberg.com", "economist.com", "ft.com",
-                "politico.com", "axios.com", "vox.com", "slate.com",
+                "politico.com", "axios.com", "vox.com", "slate.com", "msnbc.com", "cnbc.com", "npr.org",
+                "pbs.org", "aljazeera.com", "sky.com", "thehill.com", "thedailybeast.com",
+                "businessinsider.com", "forbes.com", "huffpost.com",
                 "theverge.com", "techcrunch.com", "nypost.com", "latimes.com", "usatoday.com",
                 "nbcnews.com", "abcnews.go.com", "cbsnews.com", "foxnews.com", "espn.com", "bleacherreport.com",
+                "sfgate.com", "sfchronicle.com", "dailycal.org",
                 "news.google.com", "news.yahoo.com", "drudgereport.com",
             ]
             if newsHosts.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
@@ -863,6 +904,8 @@ public enum ScreenClassificationPolicy {
         let papers = ["the new york times", "nytimes.com", "the washington post", "the wall street journal", "wsj",
                       "the guardian", "bbc news", "bbc", "cnn", "reuters", "bloomberg", "politico", "axios", "financial times",
                       "the economist", "los angeles times", "usa today", "nbc news", "abc news", "cbs news", "fox news", "ap news",
+                      "msnbc", "cnbc", "npr", "pbs newshour", "al jazeera", "sky news", "the hill", "business insider",
+                      "sfgate", "san francisco chronicle", "the daily californian",
                       "the verge", "techcrunch", "vox", "slate", "espn", "the new york post",
                       "yale daily news", "google news"]
         // 11/23: WSJ's front page, Chrome-cut to "The Wall Street Journal - Brea…mic News…", was Reading.

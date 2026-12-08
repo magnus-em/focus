@@ -329,21 +329,21 @@ struct DayCalendarPage: View {
 
             if h.longestStretchMinutes >= 1 {
                 let caption = h.breaksCount == 0
-                    ? "Unbroken without a distraction"
+                    ? "Unbroken without drifting to news/feeds"
                     : "Unbroken · broke \(h.breaksCount)× today"
                 fact("Deepest stretch", durationText(minutes: h.longestStretchMinutes), caption, color: .primary)
             } else if isToday {
-                fact("Deepest stretch", "–", "Unbroken distraction-free run", color: .secondaryText)
+                fact("Deepest stretch", "–", "Longest run without drifting", color: .secondaryText)
             }
 
             if h.scrollingMinutes >= 1 {
                 let named = h.culprits.filter { !$0.name.hasSuffix(" browsing") }.prefix(2)
                 let topText = named.map { "\($0.name) \(durationText(minutes: $0.minutes))" }.joined(separator: " · ")
-                fact("Scrolling & feeds", durationText(minutes: h.scrollingMinutes),
-                     topText.isEmpty ? "Seen on your screen today" : topText,
+                fact("Scrolling & news", durationText(minutes: h.scrollingMinutes),
+                     topText.isEmpty ? "News, Facebook & feeds seen today" : topText,
                      color: h.scrollingMinutes >= 30 ? .attention : .primary)
             } else if isToday {
-                fact("Scrolling & feeds", "0m", "None seen on screen yet", color: .secondaryText)
+                fact("Scrolling & news", "0m", "No news or social feeds yet", color: .secondaryText)
             }
 
             if profileStore.isEnabled(.courses), let c = model.story?.courses.first {
@@ -542,16 +542,16 @@ struct DayCalendarPage: View {
                 }
             }
             VStack(alignment: .leading, spacing: 10) {
-                SectionTitle("Your day", subtitle: "Drag over a stretch to log it as something else, drag a block's edge to move it, click a block to change it.")
+                SectionTitle("Your day", subtitle: "Wide blocks are your timeline; the thin bar on the right is what Focus saw on screen. Click any block or drag a gap to edit.")
                 if isToday && model.lanes.tracked.isEmpty && model.lanes.screen.isEmpty {
                     HStack(spacing: 12) {
                         Image(systemName: "menubar.rectangle")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(Color.accentColor)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Ready — Focus is watching quietly from your menu bar")
+                            Text("Ready — Focus is running quietly from your menu bar")
                                 .font(.system(size: 13.5, weight: .semibold))
-                            Text("Just open your work and Focus will start tracking automatically, or click any category pill in the sidebar or menu bar to start right now.")
+                            Text("Just open your work, email, or browser and your day fills in automatically. When you step away and return, Focus asks one sentence to log off-Mac time; Sleep logs overnight.")
                                 .font(.system(size: 12))
                                 .foregroundStyle(Color.secondaryText)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -1652,15 +1652,16 @@ struct DayCalendarPage: View {
         return card {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(simple ? "Focus & rules" : "Categories & rules").font(.system(size: 14, weight: .semibold))
+                    Text(simple ? "Focus & rules" : "Your categories & rules").font(.system(size: 14, weight: .semibold))
                     Text(simple
-                         ? "Simple Focus vs. Distractions · \(teachCount + ruleCount) taught"
-                         : "Shown on your timeline & shared in Circle")
+                         ? "Wrong label? Type a rule below · \(teachCount + ruleCount) taught"
+                         : "Wrong category? Type a plain-English rule below, or edit your classes & categories.")
                         .font(.system(size: 11.5)).foregroundStyle(Color.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
                 if let openCategoriesRules {
-                    Button("Manage…") { openCategoriesRules(.categories) }
+                    Button("Edit…") { openCategoriesRules(.categories) }
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(Color.accentColor)
                         .buttonStyle(.plainHit)
@@ -1717,8 +1718,8 @@ struct DayCalendarPage: View {
         if h.verifiedFocusMinutes >= 1 || h.scrollingMinutes >= 1 || h.longestStretchMinutes >= 1 {
             card {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("On-device screen check").font(.system(size: 14, weight: .semibold))
-                    Text("Verified locally from what was on screen")
+                    Text("Screen honesty check").font(.system(size: 14, weight: .semibold))
+                    Text("Real focus vs. news, Facebook & scrolling seen on screen")
                         .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
                 }
                 if h.verifiedFocusMinutes >= 1 {
@@ -1780,12 +1781,12 @@ struct DayCalendarPage: View {
         } else {
             let lifeSet = Set(profileStore.profile.lifeTagNames + ["Break"])
             var focusTotals: [String: Double] = [:]
-            var lifeTotals: [CategoryGroup: [String: Double]] = [:]
+            var lifeTotals: [String: Double] = [:]
             for t in model.lanes.tracked {
                 let m = min(t.end, limit).timeIntervalSince(max(t.start, dayStart)) / 60
                 guard m > 0 else { continue }
                 if lifeSet.contains(t.label) {
-                    lifeTotals[CategoryGroup.of(t.label, isBreak: t.label == "Break"), default: [:]][t.label, default: 0] += m
+                    lifeTotals[t.label, default: 0] += m
                 } else {
                     focusTotals[t.label, default: 0] += m
                 }
@@ -1793,13 +1794,9 @@ struct DayCalendarPage: View {
             for (cat, mins) in focusTotals.sorted(by: { $0.value > $1.value }) {
                 rows.append((cat, mins, categoryColor(cat), nil))
             }
-            for g in [CategoryGroup.wellbeing, .sleep, .life, .freeTime] {
-                guard let parts = lifeTotals[g] else { continue }
-                let sorted = parts.sorted { $0.value > $1.value }
-                let displayName = g.displayName
-                let inside: String? = sorted.count == 1 ? (sorted[0].key == displayName ? nil : sorted[0].key)
-                    : sorted.map { "\($0.key) \($0.value < 1 ? "<1m" : durationText(minutes: $0.value))" }.joined(separator: " · ")
-                rows.append((displayName, sorted.reduce(0) { $0 + $1.value }, g.color, inside))
+            for (cat, mins) in lifeTotals.sorted(by: { $0.value > $1.value }) {
+                let color = cat == "Break" ? CategoryGroup.freeTime.color : categoryColor(cat)
+                rows.append((cat, mins, color, nil))
             }
         }
         let unlogged = gaps.reduce(0.0) { $0 + $1.end.timeIntervalSince($1.start) / 60 }

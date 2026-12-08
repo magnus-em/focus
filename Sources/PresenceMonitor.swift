@@ -60,6 +60,8 @@ final class PresenceMonitor: ObservableObject {
     var onAwayTick: ((Date, AwayReason, Date) -> Void)?
     /// Fired on return from any away stretch ≥ 1 min, before `minSpanSeconds` filters `onReturn`.
     var onAwayEnded: ((AwaySpan) -> Void)?
+    /// Fired after the launch `pmset` power-log backfill merges into `spans`.
+    var onBackfillMerged: (() -> Void)?
     /// Returns true while the frontmost window is actively playing a video/lecture
     /// so hands-free watching isn't cut off as `.idle` away at 10 minutes.
     var isActivelyWatchingMedia: (() -> Bool)?
@@ -131,7 +133,10 @@ final class PresenceMonitor: ObservableObject {
         poll = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.check() }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let backfill = Self.displayOffSpansFromPowerLog()
-            DispatchQueue.main.async { self?.merge(backfill) }
+            DispatchQueue.main.async {
+                self?.merge(backfill)
+                self?.onBackfillMerged?()
+            }
         }
     }
 

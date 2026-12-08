@@ -53,9 +53,9 @@ struct CategoryRulesSheet: View {
         VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Categories, Rules & Diagnostics")
+                    Text("Categories, Classes & Rules")
                         .font(.system(size: 16, weight: .bold))
-                    Text("Customize what counts as Focus or Distraction anytime — changes take effect immediately.")
+                    Text("Add classes, rename or merge categories, or teach Focus in plain English — changes take effect right away.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color.secondaryText)
                 }
@@ -103,38 +103,8 @@ struct CategoryRulesSheet: View {
 
     private var categoriesTab: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if !profileStore.isLegacyPersonalInstall {
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(profileStore.profile.isSimpleFocusMode ? "Simple Focus mode active" : "Custom categories mode")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(profileStore.profile.isSimpleFocusMode
-                             ? "Tracks Focus vs. Distractions cleanly and pieces together what you worked on automatically. Add a category below anytime to split your timeline."
-                             : "Your focus categories appear on your timeline and in Circle. You can rename, merge, edit AI hints, or switch back to Simple Focus anytime.")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(Color.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
-                    if !profileStore.profile.isSimpleFocusMode {
-                        Button("Simple Focus only") { confirmSimpleMode = true }
-                            .controlSize(.small)
-                    }
-                }
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
-                .confirmationDialog("Switch to Simple Focus only?", isPresented: $confirmSimpleMode) {
-                    Button("Use single Focus category") {
-                        profileStore.switchToSimpleFocus(settings: settings)
-                    }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("Past sessions keep their labels. Focus will track Focus vs. Distractions and group what you worked on automatically.")
-                }
-            }
-
             VStack(alignment: .leading, spacing: 8) {
-                Text("Focus categories")
+                Text("Focus categories & classes")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(Color.secondaryText)
 
@@ -144,11 +114,11 @@ struct CategoryRulesSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("Add a category")
+                Text("Add a class or focus category")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(Color.secondaryText)
                 HStack(spacing: 8) {
-                    TextField("Name (e.g. Research, Quantum, Writing)", text: $newCatName)
+                    TextField("Name (e.g. Quantum Mechanics, Stat Mech, Research)", text: $newCatName)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12.5))
                         .onSubmit { addCategory() }
@@ -157,13 +127,45 @@ struct CategoryRulesSheet: View {
                         .controlSize(.small)
                         .disabled(newCatName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                TextField("Optional AI guidance (e.g. Overleaf papers, PySCF scripts, quantum lectures)", text: $newCatHint)
+                TextField("Optional AI hint (e.g. Sakurai textbook, bCourses, Overleaf derivations)", text: $newCatHint)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
                     .onSubmit { addCategory() }
             }
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Built-in everyday categories (automatic)")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.secondaryText)
+                Text("Admin = email & errands · Leisure = news, Facebook, YouTube & scrolling · Reading = books & long-form articles · Exercise, Meals, Class, Social, Chores, Commute (1-sentence away prompt) · Sleep = logged automatically overnight.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.03)))
+
+            if !profileStore.isLegacyPersonalInstall && !profileStore.profile.isSimpleFocusMode {
+                HStack(alignment: .center, spacing: 12) {
+                    Text("Prefer just one single Focus bucket instead of separate categories?")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.secondaryText)
+                    Spacer(minLength: 8)
+                    Button("Simple Focus only") { confirmSimpleMode = true }
+                        .controlSize(.small)
+                }
+                .padding(.top, 2)
+                .confirmationDialog("Switch to Simple Focus only?", isPresented: $confirmSimpleMode) {
+                    Button("Use single Focus category") {
+                        profileStore.switchToSimpleFocus(settings: settings)
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Past sessions keep their labels. Focus will track Focus vs. Distractions and group what you worked on automatically.")
+                }
+            }
         }
     }
 

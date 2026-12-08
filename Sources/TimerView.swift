@@ -175,13 +175,18 @@ struct TimerView: View {
                 .buttonStyle(.plainHit)
             }
             if showTeachBar {
-                TeachFocusBar(
-                    settings: settings,
-                    runningBlock: running,
-                    compact: true,
-                    autoFocus: true,
-                    capturedContext: teachContextSnapshot
-                )
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Tell Focus how to classify what you're doing")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.secondaryText)
+                    TeachFocusBar(
+                        settings: settings,
+                        runningBlock: running,
+                        compact: true,
+                        autoFocus: true,
+                        capturedContext: teachContextSnapshot
+                    )
+                }
                 .padding(9)
                 .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.04)))
             }
@@ -315,40 +320,58 @@ struct TimerView: View {
     /// card below is about problems.
     @ViewBuilder
     private var focusTotals: some View {
+        let isLegacy = profileStore.isLegacyPersonalInstall
         let byGroup = todayFocusByCategory.filter { $0.value > 0.5 }
             .reduce(into: [CategoryGroup: [String: Double]]()) { $0[CategoryGroup.of($1.key, isLife: false), default: [:]][$1.key] = $1.value }
         let groups = [CategoryGroup.school, .career, .learning].filter { (byGroup[$0]?.values.reduce(0, +) ?? 0) > 2 }
-        if groups.count > 1 || possibleDrift >= 1 || todayScrollingMinutes >= 1 {
+        let directCats = todayFocusByCategory.filter { $0.value > 2 }.sorted { $0.value > $1.value }
+        let hasFocusPills = isLegacy ? groups.count > 1 : !directCats.isEmpty
+        if hasFocusPills || possibleDrift >= 1 || todayScrollingMinutes >= 1 {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("Focus")
+                    Text("Focus today")
                         .font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondaryText)
                     Spacer()
                     if todayScrollingMinutes >= 1 {
                         let culprit = topScrollCulprit.flatMap { $0.hasSuffix(" browsing") ? nil : " · \($0)" } ?? ""
                         Text("\(hm(todayScrollingMinutes)) scrolling\(culprit)")
                             .font(.system(size: 12)).foregroundStyle(todayScrollingMinutes >= 30 ? Color.attention : Color.secondaryText)
-                            .help("Screen-seen scrolling and social/entertainment windows today (including before focus blocks).")
+                            .help("Screen-seen news, Facebook, social, and entertainment windows today.")
                     } else if possibleDrift >= 1 {
                         Text("\(hm(possibleDrift)) off-task")
                             .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
-                            .help("The screen showed a non-focus category during focus blocks. Not taken off your focus time: the screen can be wrong, and work on paper or the iPad doesn't show here.")
+                            .help("The screen showed a non-focus category during focus blocks.")
                     }
                 }
-                if !groups.isEmpty { FlowLayout(spacing: 8) {
-                    ForEach(groups, id: \.self) { g in
-                        let parts = (byGroup[g] ?? [:]).sorted { $0.value > $1.value }
-                        HStack(spacing: 6) {
-                            Circle().fill(g.color).frame(width: 7, height: 7)
-                            Text(g.displayName).font(.system(size: 13, weight: .medium))
-                            Text(hm(parts.reduce(0) { $0 + $1.value })).font(.system(size: 13).monospacedDigit()).foregroundStyle(Color.secondaryText)
+                if isLegacy {
+                    if !groups.isEmpty { FlowLayout(spacing: 8) {
+                        ForEach(groups, id: \.self) { g in
+                            let parts = (byGroup[g] ?? [:]).sorted { $0.value > $1.value }
+                            HStack(spacing: 6) {
+                                Circle().fill(g.color).frame(width: 7, height: 7)
+                                Text(g.displayName).font(.system(size: 13, weight: .medium))
+                                Text(hm(parts.reduce(0) { $0 + $1.value })).font(.system(size: 13).monospacedDigit()).foregroundStyle(Color.secondaryText)
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 8)
+                            .background(Capsule().fill(Color.primary.opacity(0.05)))
+                            .accessibilityElement(children: .combine)
+                            .help(parts.map { "\($0.key) \(hm($0.value))" }.joined(separator: " · "))
                         }
-                        .padding(.horizontal, 10).padding(.vertical, 8)
-                        .background(Capsule().fill(Color.primary.opacity(0.05)))
-                        .accessibilityElement(children: .combine)
-                        .help(parts.map { "\($0.key) \(hm($0.value))" }.joined(separator: " · "))
+                    } }
+                } else if !directCats.isEmpty {
+                    FlowLayout(spacing: 8) {
+                        ForEach(directCats, id: \.key) { cat, mins in
+                            HStack(spacing: 6) {
+                                Circle().fill(categoryColor(cat)).frame(width: 7, height: 7)
+                                Text(cat).font(.system(size: 13, weight: .medium))
+                                Text(hm(mins)).font(.system(size: 13).monospacedDigit()).foregroundStyle(Color.secondaryText)
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 8)
+                            .background(Capsule().fill(Color.primary.opacity(0.05)))
+                            .accessibilityElement(children: .combine)
+                        }
                     }
-                } }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -554,25 +577,52 @@ struct TimerView: View {
             .help("Take a break")
 
             if !lifeTags.isEmpty {
+                let onScreen = lifeTags.filter { ["Admin", "Leisure", "Reading"].contains($0) }
+                let awayLife = lifeTags.filter { !["Admin", "Leisure", "Reading"].contains($0) }
                 Menu {
-                    ForEach(lifeTags, id: \.self) { tag in
-                        Button(tag) { switchActivity(tag) }
+                    if !onScreen.isEmpty {
+                        Section("On screen") {
+                            ForEach(onScreen, id: \.self) { tag in
+                                Button(lifeMenuLabel(tag)) { switchActivity(tag) }
+                            }
+                        }
+                    }
+                    if !awayLife.isEmpty {
+                        Section("Away & everyday") {
+                            ForEach(awayLife, id: \.self) { tag in
+                                Button(tag) { switchActivity(tag) }
+                            }
+                        }
                     }
                 } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(Color.secondaryText)
-                        .frame(width: 26, height: 24)
-                        .background(Capsule().fill(Color.primary.opacity(0.045)))
+                    HStack(spacing: 3) {
+                        Text("Other")
+                            .font(.system(size: 11.5, weight: .medium))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8.5, weight: .bold))
+                    }
+                    .foregroundStyle(Color.secondaryText)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.primary.opacity(0.045)))
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plainHit)
                 .menuIndicator(.hidden)
-                .help("Switch to life categories (Meals, Admin, Leisure, Sleep…)")
-                .accessibilityLabel("More categories")
+                .help("Switch to Admin, Leisure, Exercise, Meals, Class, Sleep…")
+                .accessibilityLabel("Other categories")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func lifeMenuLabel(_ tag: String) -> String {
+        switch tag {
+        case "Admin": return "Admin (email & errands)"
+        case "Leisure": return "Leisure (news, Facebook, browsing)"
+        case "Reading": return "Reading (books & articles)"
+        default: return tag
+        }
     }
 
     private func switchActivity(_ tag: String) {
@@ -602,7 +652,10 @@ struct TimerView: View {
             HStack(alignment: .center, spacing: 8) {
                 Circle().fill(categoryColor(label)).frame(width: 7, height: 7)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(label).font(.system(size: 12, weight: .semibold))
+                    HStack(spacing: 5) {
+                        Text(label).font(.system(size: 12, weight: .semibold))
+                        Text("· on screen").font(.system(size: 10.5)).foregroundStyle(Color.secondaryText.opacity(0.8))
+                    }
                     if let seen, !seen.isEmpty {
                         Text(seen)
                             .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
@@ -693,7 +746,7 @@ struct TimerView: View {
     }
 
     private var sublineText: String {
-        guard timer.isActive else { return "Press Start; Focus names it from your screen" }
+        guard timer.isActive else { return "Just start working — Focus tracks automatically" }
         var parts: [String] = []
         if isCountingUp, let start = timer.sessionStartTime {
             parts.append("Since \(clock(start))")

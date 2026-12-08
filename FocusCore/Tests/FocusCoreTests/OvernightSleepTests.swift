@@ -129,4 +129,42 @@ final class OvernightSleepTests: XCTestCase {
         // Bed at 3:30 AM, back at 11.
         XCTAssertEqual(OvernightSleep.nights(away: [span(27.5, 35)], activity: [], calendar: cal).count, 1)
     }
+
+    func testUntrackedNightWithNoRunningTimerBecomesSleep() {
+        // Closed laptop at 11:30 PM with nothing running; opened at 8:00 AM.
+        let fixes = OvernightSleep.untrackedNights(
+            away: [span(23.5, 32)],
+            activity: [],
+            blocks: [.init(start: t(21), end: t(23), label: "Research")],
+            now: t(32.1),
+            calendar: cal
+        )
+        XCTAssertEqual(fixes.count, 1)
+        XCTAssertEqual(fixes[0].start, t(23.5))
+        XCTAssertEqual(fixes[0].end, t(32))
+        XCTAssertNil(fixes[0].label)
+        XCTAssertFalse(fixes[0].running)
+    }
+
+    func testUntrackedNightSkipsAlreadyLoggedSleep() {
+        let fixes = OvernightSleep.untrackedNights(
+            away: [span(23.5, 32)],
+            activity: [],
+            blocks: [.init(start: t(23.5), end: t(32), label: "Sleep")],
+            now: t(32.1),
+            calendar: cal
+        )
+        XCTAssertTrue(fixes.isEmpty)
+    }
+
+    func testUntrackedAfternoonAwayIsNotLoggedAsSleep() {
+        let fixes = OvernightSleep.untrackedNights(
+            away: [span(13, 18)],
+            activity: [],
+            blocks: [],
+            now: t(19),
+            calendar: cal
+        )
+        XCTAssertTrue(fixes.isEmpty)
+    }
 }

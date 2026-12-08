@@ -93,6 +93,31 @@ public enum OvernightSleep {
         return out.sorted { $0.start < $1.start }
     }
 
+    /// Untracked overnight stretches where nobody touched any device for 3h+ across 1–6 AM
+    /// (for example when no timer was running before bed, or `autoStopAwayFocus` stopped an
+    /// evening block when the lid closed). Leaves any already-logged blocks untouched.
+    public static func untrackedNights(away: [DateInterval], activity: [DateInterval], blocks: [Block],
+                                       now: Date, calendar: Calendar = .current) -> [Fix] {
+        let logged = blocks.compactMap { b -> DateInterval? in
+            let end = min(b.end, now)
+            guard end > b.start else { return nil }
+            return DateInterval(start: b.start, end: end)
+        }
+        let wakes = blocks.map(\.start).filter { p in
+            away.contains { p > $0.start.addingTimeInterval(leaveSlack) && p < $0.end }
+        }
+        var out: [Fix] = []
+        for night in nights(away: away, activity: activity, wakes: wakes, calendar: calendar) {
+            let clipped = DateInterval(start: night.start, end: min(night.end, now))
+            guard clipped.duration >= minNight else { continue }
+            let uncovered = subtract(logged, from: clipped).filter { $0.duration >= minNight }
+            for gap in uncovered {
+                out.append(Fix(start: gap.start, end: gap.end, label: nil, running: false, night: night))
+            }
+        }
+        return out.sorted { $0.start < $1.start }
+    }
+
     static func merged(_ list: [DateInterval], within gap: TimeInterval) -> [DateInterval] {
         var out: [DateInterval] = []
         for i in list.sorted(by: { $0.start < $1.start }) {

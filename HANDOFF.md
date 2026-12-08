@@ -2,7 +2,21 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-12-07 (Natural-Language "Teach Focus" in Menu Bar & Main App via `TeachingCompiler` + `UserTeaching`, plus Extensible Simple Focus Mode, Honest Drift Accountability Nudges, OTA Remote Rules & 1-Click Diagnostics).
+Last touched: 2026-12-08 (Zero-Manual UX Polish, Class-First Onboarding, Battle-Tested Life/News/Facebook/Email Heuristics, 1-Sentence Away Return Classifier, and Automatic Overnight Sleep for Untracked Nights).
+
+## Zero-Manual UX, Class-First Setup & Battle-Tested Heuristics — 12/08
+
+- **Class-First Onboarding & Restored Battle-Tested Categories** (`FocusCore/TaxonomyEvolver.swift`, `Sources/OnboardingView.swift`, `Sources/CategoryRulesSheet.swift`, `Sources/SettingsView.swift`):
+  - Removed the confusing Simple-vs-Custom mode fork from onboarding. Step 1 now directly asks **"What classes are you taking right now?"** (dynamic rows, zero hardwiring — each entered class becomes a focus category with subject-aware hints/priors + silent background Grok enrichment) plus 1-click work presets (`Research`, `Coding`, `Writing`, `Math`, `AI / ML`, `Projects`) and transparently shows all built-in everyday life categories (`Admin = email`, `Leisure = news, Facebook, YouTube, scrolling`, `Reading = books & articles`, `Exercise`, `Meals`, `Class`, `Sleep = auto overnight`, `Social`, `Chores`, `Commute`), with `Class` always included in `TaxonomyEvolver.makeProfile`.
+  - Defaulted `menuBarStreak = true` on fresh non-legacy installs (`Sources/AppSettings.swift`) so the menu bar matches onboarding from minute one.
+- **News/Facebook → `Leisure`, Email → `Admin` & Generalized Coding Heuristics** (`FocusCore/ScreenClassificationPolicy.swift`, `FocusCore/WorkspaceProfile.swift`, `FocusCore/FocusStreak.swift`, `FocusCore/DriftNudgePolicy.swift`, `FocusCore/ScreenLabeler.swift`, `FocusCore/CoachEpisode.swift`, `FocusCore/SessionContinuity.swift`, `Sources/ScreenWatcher.swift`, `Sources/FocusStreakStore.swift`):
+  - Expanded `isNewspaper` (MSNBC, CNBC, NPR, PBS, Al Jazeera, SFGate, SF Chronicle, Daily Cal, etc.), added `isNewsVideo` (news broadcasts on YouTube → `Leisure` / `"News"`), expanded `isSocialFeed` / `Tier0ScreenClassifier` for Facebook (`fb.com`, `messenger.com`, `Facebook`), and added deterministic hard rules in `ScreenWatcher.classifyOnDevice` for news/social → `Leisure` and mail threads → `Admin`.
+  - Kept `com.apple.mail` 100% private (zero capture/OCR/title) while labeling it `Admin` (with the 60s email grace window in `FocusStreakStore`), generalized `SWE` policy guards to `"Coding"`, and enabled daytime auto-start (`5 AM+`) on `Admin`/`Leisure` when `screenAutoAlways && !commitmentEnabled`.
+- **1-Sentence Away Return & Automatic Overnight Sleep for Untracked Nights** (`FocusCore/AwayDescriptionClassifier.swift`, `FocusCore/OvernightSleep.swift`, `Sources/AwayPanel.swift`, `Sources/PresenceMonitor.swift`):
+  - Added pure `AwayDescriptionClassifier` (instant offline keyword + user-class matching → Apple Intelligence → fast Grok fallback) + 1-tap default chips (`Exercise`, `Meals`, `Class`, `Social`, `Break`) + confirmation toast on `AwayPromptView`, and auto-started the day on daytime return so morning workouts always get the 1-sentence check-in.
+  - Added `OvernightSleep.untrackedNights(...)` and `PresenceMonitor.onBackfillMerged` so overnight away stretches (`3h+` across `1–6 AM`) log as `Sleep` automatically even when no timer was running or the Mac restarted.
+- **Self-Explanatory UI Across Every Screen** (`Sources/TimerView.swift`, `Sources/DayCalendarView.swift`, `Sources/WeekView.swift`, `Sources/DashboardView.swift`, `Sources/CategoryRulesSheet.swift`, `Sources/SettingsView.swift`):
+  - Surfaced actual category names (`Quantum Mechanics`, `Research`, `Leisure`, `Admin`, `Exercise`, `Sleep`…) directly on `Today`, `Week`, and the expanded menu bar popover instead of collapsing into generic `Life` / `Free time` buckets; replaced bare `•••` pill with grouped `Other ▾`, added `"· on screen"` & inline plain-English helpers everywhere, and added `Ask Focus…` to sidebar `More tools`.
 
 ## Next Up — Half-Day Fresh-User Self-Test & Brother Launch Roadmap (Tracked 12/07)
 

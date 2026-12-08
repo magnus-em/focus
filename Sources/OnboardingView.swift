@@ -24,8 +24,8 @@ class OnboardingWindowController: ObservableObject {
         w.title = "Welcome to Focus"
         w.titleVisibility = .hidden
         w.titlebarAppearsTransparent = true
-        w.setContentSize(NSSize(width: 660, height: 620))
-        w.minSize = NSSize(width: 580, height: 540)
+        w.setContentSize(NSSize(width: 680, height: 660))
+        w.minSize = NSSize(width: 600, height: 580)
         w.styleMask = [.titled, .closable, .fullSizeContentView]
         w.isReleasedWhenClosed = false
         w.center()
@@ -46,14 +46,13 @@ struct OnboardingView: View {
 
     @State private var step = 0
     @State private var draftDisplayName: String = ""
-    @State private var draftDescription: String = ""
-    @State private var useSimpleFocus = true
-    @State private var draftCategories: [String] = []
-    @State private var didManuallyEditCategories = false
+    @State private var draftClasses: [String] = ["", ""]
+    @State private var selectedWorkPresets: [String] = ["Research", "Coding"]
+    @State private var customExtraCategories: [String] = []
     @State private var newCategoryInput: String = ""
     @State private var categoryInputError: String? = nil
+    @State private var draftDescription: String = ""
     @State private var synthesizedPlan: TaxonomyEvolver.InitialPlan?
-    @State private var suggestingWithAI = false
     @State private var draftInviteCode: String = ""
     @State private var screenPermissionGranted = CGPreflightScreenCaptureAccess()
     @State private var requestedScreenAccess = false
@@ -69,23 +68,31 @@ struct OnboardingView: View {
     private static let draftStepKey = "onboarding.draftStep"
     private static let draftNameKey = "onboarding.draftName"
     private static let draftDescKey = "onboarding.draftDescription"
-    private static let draftSimpleKey = "onboarding.draftSimpleFocus"
-    private static let draftCatsKey = "onboarding.draftCategories"
+    private static let draftClassesKey = "onboarding.draftClasses"
+    private static let draftWorkKey = "onboarding.draftWorkPresets"
+    private static let draftCustomWorkKey = "onboarding.draftCustomWork"
     private static let draftPlanKey = "onboarding.draftPlan"
 
-    private static let examplePrompts: [(label: String, text: String)] = [
-        (
-            "PhD researcher + classes",
-            "I'm a first-year grad student doing theoretical chemistry research, taking catch-up Quantum Mechanics classes, reading papers, writing derivations in LaTeX, running Python simulations, and trying to stop scrolling YouTube and Reddit."
-        ),
-        (
-            "CS student + prep",
-            "I'm a CS student juggling systems and math problem sets, coding projects, and some interview prep, trying to stay off X and YouTube during the day."
-        ),
-        (
-            "Software engineer",
-            "I'm a software engineer building backend features, writing design docs, reviewing PRs, and working on side projects, trying to protect 4-5 hours of uninterrupted deep work."
-        ),
+    private static let workPresetChoices: [(name: String, hint: String)] = [
+        ("Research", "Papers, simulations, derivations, lab work"),
+        ("Coding", "Python, scripts, notebooks, VS Code, terminal"),
+        ("Writing", "LaTeX, Overleaf, manuscripts, notes"),
+        ("Math", "Proofs, equations, problem sets"),
+        ("AI / ML", "ML papers, PyTorch, model training"),
+        ("Projects", "Independent projects & building"),
+    ]
+
+    private static let builtInLifePreview: [(name: String, clue: String)] = [
+        ("Admin", "email & errands"),
+        ("Leisure", "news, Facebook, YouTube, scrolling"),
+        ("Reading", "books & articles"),
+        ("Exercise", "workouts"),
+        ("Meals", "food & coffee"),
+        ("Sleep", "auto overnight"),
+        ("Class", "lectures & seminars"),
+        ("Social", "friends & calls"),
+        ("Chores", "groceries & laundry"),
+        ("Commute", "transit & walks"),
     ]
 
     var body: some View {
@@ -97,13 +104,14 @@ struct OnboardingView: View {
                 Group {
                     switch step {
                     case 0: howFocusWorksPage
-                    case 1: tellFocusAboutYourLifePage
+                    case 1: setupCategoriesPage
                     case 2: screenVerificationPage
                     default: circleJoinPage
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(28)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 18)
             }
 
             Divider().opacity(0.5)
@@ -115,9 +123,7 @@ struct OnboardingView: View {
             if let initialStep {
                 step = max(0, min(totalSteps - 1, initialStep))
                 if synthesizedPlan == nil && step >= 2 {
-                    synthesizedPlan = TaxonomyEvolver.synthesizeHeuristic(
-                        description: draftDescription.isEmpty ? Self.examplePrompts[0].text : draftDescription
-                    )
+                    synthesizedPlan = currentPlan
                 }
             }
             if draftDisplayName.isEmpty && social.hasCustomDisplayName {
@@ -126,22 +132,10 @@ struct OnboardingView: View {
             if draftDescription.isEmpty && !profileStore.profile.userLifeDescription.isEmpty {
                 draftDescription = profileStore.profile.userLifeDescription
             }
-            if draftCategories.isEmpty {
-                if let plan = synthesizedPlan {
-                    draftCategories = plan.categories.map(\.name)
-                } else {
-                    draftCategories = TaxonomyEvolver.synthesizeHeuristic(description: draftDescription).categories.map(\.name)
-                }
-            }
             if let pending = social.pendingInviteCode, !pending.isEmpty {
                 draftInviteCode = pending
             }
             screenPermissionGranted = CGPreflightScreenCaptureAccess()
-        }
-        .onChange(of: draftDescription) { _, newValue in
-            if !didManuallyEditCategories {
-                draftCategories = TaxonomyEvolver.synthesizeHeuristic(description: newValue).categories.map(\.name)
-            }
         }
         .onReceive(permissionTimer) { _ in
             if step == 2 {
@@ -167,6 +161,28 @@ struct OnboardingView: View {
         draftInviteCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
     }
 
+    private var cleanedClasses: [String] {
+        draftClasses
+            .map { TaxonomyEvolver.sanitizeCategoryName($0) }
+            .filter { !$0.isEmpty }
+    }
+
+    private var allExtraFocus: [String] {
+        selectedWorkPresets + customExtraCategories
+    }
+
+    private var currentPlan: TaxonomyEvolver.InitialPlan {
+        TaxonomyEvolver.makeClassAwarePlan(
+            classes: cleanedClasses,
+            extraFocus: allExtraFocus,
+            description: trimmedDescription
+        )
+    }
+
+    private var previewFocusNames: [String] {
+        currentPlan.categories.map(\.name)
+    }
+
     // MARK: - Persistence across Screen Recording relaunch
 
     private func saveDraft(nextStep: Int, plan: TaxonomyEvolver.InitialPlan?) {
@@ -174,8 +190,9 @@ struct OnboardingView: View {
         d.set(nextStep, forKey: Self.draftStepKey)
         d.set(draftDisplayName, forKey: Self.draftNameKey)
         d.set(draftDescription, forKey: Self.draftDescKey)
-        d.set(useSimpleFocus, forKey: Self.draftSimpleKey)
-        d.set(draftCategories, forKey: Self.draftCatsKey)
+        d.set(draftClasses, forKey: Self.draftClassesKey)
+        d.set(selectedWorkPresets, forKey: Self.draftWorkKey)
+        d.set(customExtraCategories, forKey: Self.draftCustomWorkKey)
         if let plan, let data = try? JSONEncoder().encode(plan) {
             d.set(data, forKey: Self.draftPlanKey)
         }
@@ -189,12 +206,14 @@ struct OnboardingView: View {
         if let desc = d.string(forKey: Self.draftDescKey), !desc.isEmpty {
             draftDescription = desc
         }
-        if d.object(forKey: Self.draftSimpleKey) != nil {
-            useSimpleFocus = d.bool(forKey: Self.draftSimpleKey)
+        if let savedClasses = d.stringArray(forKey: Self.draftClassesKey), !savedClasses.isEmpty {
+            draftClasses = savedClasses
         }
-        if let savedCats = d.stringArray(forKey: Self.draftCatsKey), !savedCats.isEmpty {
-            draftCategories = savedCats
-            didManuallyEditCategories = true
+        if let savedWork = d.stringArray(forKey: Self.draftWorkKey) {
+            selectedWorkPresets = savedWork
+        }
+        if let savedCustom = d.stringArray(forKey: Self.draftCustomWorkKey) {
+            customExtraCategories = savedCustom
         }
         if let data = d.data(forKey: Self.draftPlanKey),
            let plan = try? JSONDecoder().decode(TaxonomyEvolver.InitialPlan.self, from: data) {
@@ -211,75 +230,58 @@ struct OnboardingView: View {
         d.removeObject(forKey: Self.draftStepKey)
         d.removeObject(forKey: Self.draftNameKey)
         d.removeObject(forKey: Self.draftDescKey)
-        d.removeObject(forKey: Self.draftSimpleKey)
-        d.removeObject(forKey: Self.draftCatsKey)
+        d.removeObject(forKey: Self.draftClassesKey)
+        d.removeObject(forKey: Self.draftWorkKey)
+        d.removeObject(forKey: Self.draftCustomWorkKey)
         d.removeObject(forKey: Self.draftPlanKey)
     }
 
     // MARK: - Actions
 
+    private func toggleWorkPreset(_ name: String) {
+        categoryInputError = nil
+        if let idx = selectedWorkPresets.firstIndex(of: name) {
+            selectedWorkPresets.remove(at: idx)
+        } else {
+            if cleanedClasses.count + selectedWorkPresets.count + customExtraCategories.count >= TaxonomyEvolver.maxFocusCategories {
+                categoryInputError = "Keep it to \(TaxonomyEvolver.maxFocusCategories) focus categories so your timeline stays clean."
+                return
+            }
+            selectedWorkPresets.append(name)
+        }
+    }
+
     private func addCustomCategory() {
         let clean = TaxonomyEvolver.sanitizeCategoryName(newCategoryInput)
         guard !clean.isEmpty else { return }
         if TaxonomyEvolver.reservedLifeNames.contains(clean.lowercased()) {
-            categoryInputError = "\(clean) is already tracked automatically as an everyday life category."
+            categoryInputError = "\(clean) is already built in as an automatic everyday category."
             return
         }
-        if draftCategories.contains(where: { $0.caseInsensitiveCompare(clean) == .orderedSame }) {
+        let existing = cleanedClasses + selectedWorkPresets + customExtraCategories
+        if existing.contains(where: { $0.caseInsensitiveCompare(clean) == .orderedSame }) {
             categoryInputError = "\(clean) is already in your list."
             return
         }
-        if draftCategories.count >= TaxonomyEvolver.maxFocusCategories {
-            categoryInputError = "Keep it to \(TaxonomyEvolver.maxFocusCategories) core categories — Focus can refine them as you work."
+        if existing.count >= TaxonomyEvolver.maxFocusCategories {
+            categoryInputError = "Keep it to \(TaxonomyEvolver.maxFocusCategories) focus categories — you can add more anytime later."
             return
         }
-        draftCategories.append(clean)
-        didManuallyEditCategories = true
+        customExtraCategories.append(clean)
         newCategoryInput = ""
         categoryInputError = nil
     }
 
-    private func removeCategory(_ name: String) {
-        guard draftCategories.count > TaxonomyEvolver.minFocusCategories else {
-            categoryInputError = "Keep at least \(TaxonomyEvolver.minFocusCategories) categories so Focus can separate your work."
-            return
-        }
-        draftCategories.removeAll { $0 == name }
-        didManuallyEditCategories = true
-        categoryInputError = nil
-    }
-
-    private func suggestCategoriesWithAI() {
-        guard !suggestingWithAI, let client = Coach.client else { return }
-        let desc = trimmedDescription
-        guard desc.count >= 10 else { return }
-        suggestingWithAI = true
-        categoryInputError = nil
-        Task { @MainActor in
-            let plan = await TaxonomyEvolver.synthesizeInitial(description: desc, grokClient: client)
-            synthesizedPlan = plan
-            draftCategories = plan.categories.map(\.name)
-            didManuallyEditCategories = false
-            suggestingWithAI = false
-        }
-    }
-
-    /// Instant step transition — builds the plan immediately from the user's chosen categories
-    /// and enriches classifier hints/appPriors silently in the background if Grok is enabled.
-    private func advanceFromLifeStep() {
-        let desc = trimmedDescription
-        if useSimpleFocus {
-            synthesizedPlan = nil
-            saveDraft(nextStep: 2, plan: nil)
-            withAnimation(.easeInOut(duration: 0.2)) { step = 2 }
-            return
-        }
-        let plan = TaxonomyEvolver.makeCustomPlan(categoryNames: draftCategories, description: desc)
+    /// Instant transition — builds the class-aware plan immediately with battle-tested heuristics
+    /// and enriches hints/priors silently in the background if Cloud AI is configured.
+    private func advanceFromCategoriesStep() {
+        let plan = currentPlan
         synthesizedPlan = plan
         saveDraft(nextStep: 2, plan: plan)
         withAnimation(.easeInOut(duration: 0.2)) { step = 2 }
 
-        if let client = Coach.client, !desc.isEmpty {
+        if let client = Coach.client {
+            let desc = trimmedDescription.isEmpty ? plan.personaSummary : trimmedDescription
             Task { @MainActor in
                 if let enriched = await TaxonomyEvolver.enrichCustomCategories(plan: plan, description: desc, grokClient: client) {
                     synthesizedPlan = enriched
@@ -315,12 +317,8 @@ struct OnboardingView: View {
         guard !finishing else { return }
         finishing = true
         Task { @MainActor in
-            if useSimpleFocus {
-                profileStore.finishOnboardingSimpleFocus(userDescription: trimmedDescription, settings: settings)
-            } else {
-                let plan = synthesizedPlan ?? TaxonomyEvolver.makeCustomPlan(categoryNames: draftCategories, description: trimmedDescription)
-                profileStore.finishOnboardingFromPlan(plan, userDescription: trimmedDescription, settings: settings)
-            }
+            let plan = synthesizedPlan ?? currentPlan
+            profileStore.finishOnboardingFromPlan(plan, userDescription: trimmedDescription, settings: settings)
             clearDraft()
 
             if !trimmedName.isEmpty {
@@ -395,7 +393,7 @@ struct OnboardingView: View {
             }
             Button {
                 if step == 1 {
-                    advanceFromLifeStep()
+                    advanceFromCategoriesStep()
                 } else if step >= totalSteps - 1 {
                     completeOnboarding()
                 } else {
@@ -425,51 +423,51 @@ struct OnboardingView: View {
 
     private var continueEnabled: Bool {
         switch step {
-        case 1: return !trimmedName.isEmpty && draftCategories.count >= TaxonomyEvolver.minFocusCategories
+        case 1: return !trimmedName.isEmpty
         default: return true
         }
     }
 
-    // MARK: - Step 0: Teach What Focus Actually Does & Where It Lives
+    // MARK: - Step 0: How Focus Works (Zero Manual Needed)
 
     private var howFocusWorksPage: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Focus tracks everything you do — automatically.")
-                    .font(.system(size: 25, weight: .bold))
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Focus tracks your whole day — automatically.")
+                    .font(.system(size: 23, weight: .bold))
                     .fixedSize(horizontal: false, vertical: true)
-                Text("No timers to remember and no manual logging. Just work on your Mac normally while Focus builds an honest record of your day from your menu bar.")
-                    .font(.system(size: 13))
+                Text("No timers to remember and no manual to read. Just use your Mac normally while Focus tracks your work, catches scrolling, and logs sleep on its own.")
+                    .font(.system(size: 12.5))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             menuBarPreviewCard
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 pillarCard(
                     icon: "menubar.rectangle",
                     color: accent,
-                    title: "Runs quietly from your menu bar",
-                    body: "Focus reads what's on your screen locally, starts and switches blocks automatically, and pauses when you step away. Click the menu bar anytime to switch activity in 1 click."
+                    title: "Tracks automatically from your menu bar",
+                    body: "Focus tells your classes and research apart from email (Admin) and news, Facebook, Reddit & YouTube (Leisure). Click the menu bar anytime to switch or teach it a rule in plain English."
                 )
                 pillarCard(
                     icon: "flame.fill",
                     color: CategoryGroup.career.color,
-                    title: "Sees how long you can actually stay focused",
-                    body: "Measures your longest unbroken stretches without distractions, catches you gently when YouTube, Reddit, or X pull you off task, and shows your real deep work vs. scrolling."
+                    title: "Catches distractions & tracks unbroken stretches",
+                    body: "Shows your live distraction-free flame in the menu bar and nudges you gently when news, Facebook, or unrelated YouTube break your streak."
                 )
                 pillarCard(
-                    icon: "wand.and.stars",
-                    color: CategoryGroup.learning.color,
-                    title: "Learns your workflow & adapts categories",
-                    body: "At the end of each day, review your timeline and see whether you need new categories — Focus also refines them automatically as it watches your real apps, papers, and code."
+                    icon: "figure.walk.arrival",
+                    color: CategoryGroup.wellbeing.color,
+                    title: "Away from your Mac? Just type one sentence",
+                    body: "Open your laptop after working out or lunch, type \"went to the gym\", and Focus logs it as Exercise. Overnight Sleep logs automatically."
                 )
                 pillarCard(
                     icon: "person.2.fill",
                     color: Color.good,
                     title: "Private accountability in Circle",
-                    body: "Share only verified focus rings and your category timeline with friends. Raw screenshots, window titles, and URLs never leave your Mac."
+                    body: "Share only verified focus rings and category timeline blocks with close friends or family. Screenshots, window titles, and URLs never leave your Mac."
                 )
             }
         }
@@ -514,7 +512,7 @@ struct OnboardingView: View {
             .padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
 
-            Text("Look at the top of your screen once you start — Focus lives in your menu bar so you don't even have to keep this window open.")
+            Text("Look at the top of your Mac once you finish setup — Focus runs from your menu bar so you don't even have to keep this window open.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(Color.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -542,239 +540,221 @@ struct OnboardingView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(12)
+        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.04)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
     }
 
-    // MARK: - Step 1: Natural-Language Life & Custom Categories Setup
+    // MARK: - Step 1: Classes & Categories Setup (Zero Mode Confusion)
 
-    private var tellFocusAboutYourLifePage: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Tell Focus about your work")
-                    .font(.system(size: 24, weight: .bold))
-                Text("Describe your days in plain English, or type the exact categories you want to track. Focus adapts as it watches you work.")
-                    .font(.system(size: 13))
+    private var setupCategoriesPage: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Set up your categories")
+                    .font(.system(size: 22, weight: .bold))
+                Text("Tell Focus what classes you're taking and what counts as focus work. Everyday life categories are already built in.")
+                    .font(.system(size: 12.5))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("What should your friends call you?")
-                    .font(.system(size: 13, weight: .semibold))
+            HStack(spacing: 10) {
+                Text("Your name")
+                    .font(.system(size: 12.5, weight: .semibold))
                 TextField("e.g. Nils", text: $draftDisplayName)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 14))
-                    .padding(.horizontal, 12)
-                    .frame(height: 36)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
+                    .font(.system(size: 13.5))
+                    .padding(.horizontal, 11)
+                    .frame(height: 32)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.06)))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
                             .strokeBorder(trimmedName.isEmpty ? accent.opacity(0.45) : Color.primary.opacity(0.08), lineWidth: 1)
                     )
             }
 
+            // Classes section (dynamic, never hardwired)
             VStack(alignment: .leading, spacing: 7) {
-                Text("What do your days look like, and what are you trying to track or avoid?")
-                    .font(.system(size: 13, weight: .semibold))
-
-                ZStack(alignment: .topLeading) {
-                    TextEditor(text: $draftDescription)
-                        .font(.system(size: 13))
-                        .scrollContentBackground(.hidden)
-                        .padding(9)
-                        .frame(minHeight: 84, maxHeight: 112)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
-                        )
-                    if trimmedDescription.isEmpty {
-                        Text("e.g. \"1st-year theoretical chemistry PhD student taking quantum mechanics classes, running Python simulations, reading papers, and trying to stop scrolling YouTube and Reddit.\"")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(Color.secondaryText.opacity(0.65))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 16)
-                            .allowsHitTesting(false)
-                    }
-                }
-
-                HStack(spacing: 6) {
-                    Text("Examples:")
-                        .font(.system(size: 11.5))
+                HStack {
+                    Text("What classes are you taking right now?")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text("Optional")
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Color.secondaryText)
-                    ForEach(Self.examplePrompts, id: \.label) { ex in
-                        Button(ex.label) {
-                            didManuallyEditCategories = false
-                            draftDescription = ex.text
+                    Spacer()
+                    if draftClasses.count < 4 {
+                        Button {
+                            draftClasses.append("")
+                        } label: {
+                            Label("Add class", systemImage: "plus")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(accent)
                         }
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(accent)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(accent.opacity(0.10)))
                         .buttonStyle(.plainHit)
                     }
                 }
-            }
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("How should Focus organize your timeline?")
-                        .font(.system(size: 13, weight: .semibold))
-                    Spacer()
-                }
-
-                HStack(spacing: 8) {
-                    modeChoiceButton(
-                        selected: useSimpleFocus,
-                        title: "Simple: Focus vs. Distractions",
-                        subtitle: "Recommended · no categories to maintain; Focus pieces together what you worked on automatically."
-                    ) {
-                        useSimpleFocus = true
-                    }
-                    modeChoiceButton(
-                        selected: !useSimpleFocus,
-                        title: "Custom categories",
-                        subtitle: "Track separate colored buckets on your timeline & Circle."
-                    ) {
-                        useSimpleFocus = false
-                    }
-                }
-
-                if !useSimpleFocus {
-                    HStack {
-                        Text("Categories Focus will track")
-                            .font(.system(size: 12.5, weight: .semibold))
-                        Spacer()
-                        if Coach.client != nil && trimmedDescription.count >= 10 {
-                            Button {
-                                suggestCategoriesWithAI()
-                            } label: {
-                                HStack(spacing: 5) {
-                                    if suggestingWithAI {
-                                        ProgressView().controlSize(.mini)
-                                    } else {
-                                        Image(systemName: "sparkles").font(.system(size: 10.5, weight: .semibold))
-                                    }
-                                    Text(suggestingWithAI ? "Suggesting…" : "Suggest from description")
-                                        .font(.system(size: 11, weight: .medium))
-                                }
-                                .foregroundStyle(accent)
-                            }
-                            .buttonStyle(.plainHit)
-                            .disabled(suggestingWithAI)
-                        }
-                    }
-
-                    FlowLayout(spacing: 7) {
-                        ForEach(draftCategories, id: \.self) { cat in
-                            HStack(spacing: 5) {
-                                Text(cat)
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                if draftCategories.count > TaxonomyEvolver.minFocusCategories {
-                                    Button {
-                                        removeCategory(cat)
-                                    } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 9, weight: .bold))
-                                            .foregroundStyle(accent.opacity(0.75))
-                                    }
-                                    .buttonStyle(.plainHit)
-                                    .help("Remove \(cat)")
-                                }
-                            }
-                            .foregroundStyle(accent)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(accent.opacity(0.12)))
-                        }
-                    }
-
-                    if draftCategories.count < TaxonomyEvolver.maxFocusCategories {
-                        HStack(spacing: 8) {
-                        TextField("Add your own category (e.g. Lab, Psets, Writing)…", text: $newCategoryInput)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 7) {
+                    ForEach(draftClasses.indices, id: \.self) { idx in
+                        HStack(spacing: 6) {
+                            TextField(
+                                idx == 0 ? "Class 1 (e.g. Quantum Mechanics)"
+                                    : idx == 1 ? "Class 2 (e.g. Statistical Mechanics)"
+                                    : "Class \(idx + 1)",
+                                text: $draftClasses[idx]
+                            )
                             .textFieldStyle(.plain)
                             .font(.system(size: 12.5))
                             .padding(.horizontal, 10)
                             .frame(height: 32)
                             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.06)))
-                            .onSubmit { addCustomCategory() }
 
-                        Button("Add") {
-                            addCustomCategory()
+                            if draftClasses.count > 2 {
+                                Button {
+                                    draftClasses.remove(at: idx)
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(Color.secondaryText)
+                                }
+                                .buttonStyle(.plainHit)
+                                .help("Remove class row")
+                            }
                         }
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(newCategoryInput.trimmingCharacters(in: .whitespaces).isEmpty ? Color.secondaryText : accent)
-                        .padding(.horizontal, 12)
-                        .frame(height: 32)
-                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.07)))
-                        .buttonStyle(.plainHit)
-                        .disabled(newCategoryInput.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
                     }
                 }
 
-                if !useSimpleFocus, let err = categoryInputError {
+                Text("Each class becomes its own focus category so Focus separates studying for each class.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(11)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
+
+            // Core focus work presets + custom add
+            VStack(alignment: .leading, spacing: 8) {
+                Text("What else counts as focus work?")
+                    .font(.system(size: 12.5, weight: .semibold))
+
+                FlowLayout(spacing: 6) {
+                    ForEach(Self.workPresetChoices, id: \.name) { choice in
+                        let on = selectedWorkPresets.contains(choice.name)
+                        Button {
+                            toggleWorkPreset(choice.name)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: on ? "checkmark.circle.fill" : "plus.circle")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text(choice.name)
+                                    .font(.system(size: 12, weight: on ? .semibold : .medium))
+                            }
+                            .foregroundStyle(on ? accent : Color.primary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                Capsule()
+                                    .fill(on ? accent.opacity(0.14) : Color.primary.opacity(0.06))
+                                    .overlay(Capsule().strokeBorder(on ? accent.opacity(0.45) : .clear, lineWidth: 1))
+                            )
+                        }
+                        .buttonStyle(.plainHit)
+                        .help(choice.hint)
+                    }
+
+                    ForEach(customExtraCategories, id: \.self) { cat in
+                        HStack(spacing: 5) {
+                            Text(cat)
+                                .font(.system(size: 12, weight: .semibold))
+                            Button {
+                                customExtraCategories.removeAll { $0 == cat }
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9, weight: .bold))
+                            }
+                            .buttonStyle(.plainHit)
+                            .help("Remove \(cat)")
+                        }
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(accent.opacity(0.14)))
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    TextField("Add another category (e.g. Lab, Thesis)…", text: $newCategoryInput)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+                        .onSubmit { addCustomCategory() }
+
+                    Button("Add") { addCustomCategory() }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(newCategoryInput.trimmingCharacters(in: .whitespaces).isEmpty ? Color.secondaryText : accent)
+                        .padding(.horizontal, 11)
+                        .frame(height: 30)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.07)))
+                        .buttonStyle(.plainHit)
+                        .disabled(newCategoryInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+
+                if let err = categoryInputError {
                     Text(err)
                         .font(.system(size: 11))
                         .foregroundStyle(Color.attention)
                 }
 
-                Text(useSimpleFocus
-                     ? "Focus tracks your focused work vs. distractions (news, aimless email, social feeds, unrelated YouTube) and automatically lists the papers, repos, and apps you actually worked on. You can add custom categories or rules anytime after setup."
-                     : "These categories are what appear on your daily timeline — and what gets shared with friends in Circle. You can add, rename, merge, or switch to Simple Focus anytime after setup.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Color.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+                TextField(
+                    "Optional note for AI (e.g. theoretical chemistry PhD; stop reading news & Facebook)",
+                    text: $draftDescription
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
             }
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.04)))
-        }
-    }
+            .padding(11)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
 
-    private func modeChoiceButton(selected: Bool, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(selected ? accent : Color.secondaryText)
-                    Text(title)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.primary)
-                        .lineLimit(1)
-                }
-                Text(subtitle)
-                    .font(.system(size: 11))
+            // Built-in everyday categories (transparent so no guide is needed)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Already built in — no setup needed")
+                    .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(Color.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+                FlowLayout(spacing: 5) {
+                    ForEach(Self.builtInLifePreview, id: \.name) { item in
+                        HStack(spacing: 3) {
+                            Text(item.name)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.primary.opacity(0.85))
+                            Text("· \(item.clue)")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Color.secondaryText)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.primary.opacity(0.05)))
+                    }
+                }
             }
             .padding(10)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(selected ? accent.opacity(0.10) : Color.primary.opacity(0.04))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .strokeBorder(selected ? accent.opacity(0.5) : Color.primary.opacity(0.08), lineWidth: 1)
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.03)))
         }
-        .buttonStyle(.plainHit)
     }
 
     // MARK: - Step 2: Screen Verification & Starter Categories Preview
 
     private var screenVerificationPage: some View {
-        let plan = synthesizedPlan ?? TaxonomyEvolver.synthesizeHeuristic(description: trimmedDescription)
+        let plan = synthesizedPlan ?? currentPlan
         return VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Turn on on-device verification")
+                Text("Turn on automatic screen tracking")
                     .font(.system(size: 24, weight: .bold))
-                Text("Focus needs Screen Recording permission once so it can automatically tell deep work from scrolling locally on your Mac.")
+                Text("Focus needs Screen Recording permission once so it can recognize your classes, research, email, and news/scrolling locally on your Mac.")
                     .font(.system(size: 13))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -785,43 +765,26 @@ struct OnboardingView: View {
                     Image(systemName: "sparkles")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(accent)
-                    Text(useSimpleFocus ? "Simple Focus tracking ready" : "Focus will start watching for")
+                    Text("Your focus categories")
                         .font(.system(size: 13, weight: .semibold))
                     Spacer()
-                    Text("Change anytime")
+                    Text("Edit anytime")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Color.secondaryText)
                 }
 
-                if useSimpleFocus {
-                    HStack(spacing: 8) {
-                        Text("Focus")
+                FlowLayout(spacing: 8) {
+                    ForEach(plan.categories) { cat in
+                        Text(cat.name)
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(accent)
-                            .padding(.horizontal, 11).padding(.vertical, 5)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5)
                             .background(Capsule().fill(accent.opacity(0.12)))
-                        Text("vs. News, Email, Social & Unrelated YouTube")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.secondaryText)
-                    }
-                } else {
-                    FlowLayout(spacing: 8) {
-                        ForEach(plan.categories) { cat in
-                            Text(cat.name)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(accent)
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 5)
-                                .background(Capsule().fill(accent.opacity(0.12)))
-                        }
                     }
                 }
 
-                Text(useSimpleFocus
-                     ? "Focus will automatically piece together the papers, repos, and apps you actually worked on — and nudge you honestly if you drift into news, aimless email, or unrelated YouTube."
-                     : (plan.enableCourses
-                        ? "Calendar classes & exams enabled too. Focus will refine these categories and learn your tools automatically as you work."
-                        : "Focus will refine these categories and learn your apps, papers, and repos automatically as you work."))
+                Text("Plus built-in Admin (email), Leisure (news, Facebook, YouTube, scrolling), Reading, Exercise, Meals, Class, and automatic overnight Sleep.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -868,7 +831,7 @@ struct OnboardingView: View {
                                 NSWorkspace.shared.open(url)
                             }
                         } label: {
-                            Text(requestedScreenAccess ? "Open Settings" : "Enable verification")
+                            Text(requestedScreenAccess ? "Open Settings" : "Enable tracking")
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 14)
@@ -900,7 +863,7 @@ struct OnboardingView: View {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 12))
                     .foregroundStyle(Color.secondaryText)
-                Text("Private by default: Passwords, Messages, Mail, and private/incognito windows are never captured.")
+                Text("Private by default: Passwords, Messages, Apple Mail contents, and Incognito windows are never captured.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)

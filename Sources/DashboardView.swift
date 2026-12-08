@@ -719,16 +719,21 @@ struct DashboardView: View {
                 let showMathSprint = profileStore.isEnabled(.interviewPrep)
                 HStack(spacing: 6) {
                     Menu {
+                        if Coach.client != nil {
+                            Button {
+                                askChatInitialPrompt = nil
+                                showAskChatSheet = true
+                            } label: { Label("Ask Focus…", systemImage: "bubble.left.and.text.bubble.right") }
+                        }
                         if showMathSprint {
                             Button { openZetamac() } label: { Label("Math Sprint", systemImage: "plus.forwardslash.minus") }
-                            Divider()
                         }
                         Button { openReview() } label: { Label("End of Day Review", systemImage: "moon") }
                         Divider()
                         Button {
                             categoryRulesInitialTab = .categories
                             showCategoryRulesSheet = true
-                        } label: { Label("Categories & Rules…", systemImage: "slider.horizontal.3") }
+                        } label: { Label("Categories, Classes & Rules…", systemImage: "slider.horizontal.3") }
                         Button {
                             categoryRulesInitialTab = .diagnostics
                             showCategoryRulesSheet = true
@@ -987,8 +992,8 @@ struct DashboardView: View {
                 Text(destination == .week ? (Calendar.current.isDateInToday(weekEndDay) ? "This week" : "Week")
                      : isSelectedDayToday ? "Today" : selectedDay.formatted(.dateTime.weekday(.wide)))
                     .font(.system(size: 26, weight: .semibold))
-                Text(destination == .week ? "\(weekRangeText), 7 days"
-                     : isSelectedDayToday ? selectedDay.formatted(.dateTime.weekday(.wide).month(.wide).day())
+                Text(destination == .week ? "\(weekRangeText) · 7-day breakdown, sleep, and focus rhythm"
+                     : isSelectedDayToday ? "\(selectedDay.formatted(.dateTime.weekday(.wide).month(.wide).day())) · Automatic timeline of your work, email, leisure & sleep"
                      : selectedDay.formatted(.dateTime.month(.wide).day().year()))
                     .font(.system(size: 13)).foregroundStyle(Color.secondaryText)
             }
@@ -1937,6 +1942,12 @@ private struct SidebarTimerCard: View {
                         .buttonStyle(.plainHit)
                         .help(selected ? "Currently tracking \(tag)" : "Switch to \(tag)")
                     }
+                }
+                if !timer.isActive {
+                    Text("Auto-tracks from your menu bar, or tap a pill to switch.")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
