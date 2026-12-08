@@ -20,9 +20,13 @@ enum DesignGallery {
 
     static func show<V: View>(_ view: V, name: String, dark: Bool, size: NSSize) {
         let w = NSWindow(contentViewController: NSHostingController(rootView: view))
-        w.title = "Gallery \(name) \(dark ? "dark" : "light")"
         w.styleMask = [.titled, .closable]
         w.setContentSize(size)
+        present(w, name: name, dark: dark)
+    }
+
+    static func present(_ w: NSWindow, name: String, dark: Bool) {
+        w.title = "Gallery \(name) \(dark ? "dark" : "light")"
         w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         w.isReleasedWhenClosed = false
         w.ignoresMouseEvents = true

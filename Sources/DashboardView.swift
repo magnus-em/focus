@@ -145,26 +145,32 @@ class DashboardWindowController: NSObject, ObservableObject, NSWindowDelegate {
             openReview: openReview, openOnboarding: openOnboarding
         )
         .modelContainer(container)
-        let vc = NSHostingController(rootView: view)
-        // The window sets its own sizes; by default SwiftUI re-measured the
-        // whole page for the window's minimum size on every update.
-        vc.sizingOptions = []
-        let w = NSWindow(contentViewController: vc)
-        w.title = "Focus"
-        w.titleVisibility = .hidden
-        w.titlebarAppearsTransparent = false
-        w.setContentSize(NSSize(width: 1240, height: 820))
-        w.minSize = NSSize(width: 900, height: 600)
-        // Standard titled window (no fullSizeContentView/unified toolbar without an NSToolbar)
-        // so macOS 26 NavigationSplitView never shifts SidebarTimerCard or dateHeaderBar under the traffic lights.
-        w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-        w.isReleasedWhenClosed = false
-        w.setFrameAutosaveName("FocusMainWindow")
-        if !w.setFrameUsingName("FocusMainWindow") { w.center() }
+        let w = Self.makeWindow(rootView: view, autosave: true)
         w.delegate = self
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         window = w
+    }
+
+    /// Builds the main Focus window. Keeps default `NSHostingController.sizingOptions`
+    /// so macOS 26 `NavigationSplitView` stays pinned to the window's content bounds
+    /// instead of overflowing symmetrically above and below the frame (`sizingOptions = []`
+    /// detached the split view from window resizing on macOS 26).
+    static func makeWindow<V: View>(rootView: V, autosave: Bool = true) -> NSWindow {
+        let vc = NSHostingController(rootView: rootView)
+        let w = NSWindow(contentViewController: vc)
+        w.title = "Focus"
+        w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        w.setContentSize(NSSize(width: 1240, height: 840))
+        w.minSize = NSSize(width: 900, height: 600)
+        w.isReleasedWhenClosed = false
+        if autosave {
+            w.setFrameAutosaveName("FocusMainWindow")
+            if !w.setFrameUsingName("FocusMainWindow") { w.center() }
+        } else {
+            w.center()
+        }
+        return w
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -602,7 +608,7 @@ struct DashboardView: View {
             detailContent
         }
         .navigationSplitViewStyle(.balanced)
-        .frame(minWidth: 900, minHeight: 600)
+        .frame(minWidth: 900, maxWidth: .infinity, minHeight: 600, maxHeight: .infinity)
         .onAppear {
             liveState.setVisible(navigation.isVisible)
             if navigation.isVisible { refreshDayData() }

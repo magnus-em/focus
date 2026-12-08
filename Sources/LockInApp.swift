@@ -295,6 +295,16 @@ struct FocusApp: App {
             let galleryDay = parts.count > 1 ? ISO8601DateFormatter.dayOnly.date(from: parts[1]) : nil
             let galleryScroll = scrollParts.count > 1 ? scrollParts[1] : nil
             switch base {
+            case "dashboard-window":
+                let view = DashboardView(
+                    sessionStore: store, problemStore: problems, homeworkStore: homework, settings: appSettings,
+                    dayStore: days, timerManager: timer, browserStore: browser,
+                    prepStore: prep, scratchStore: scratch, recallStore: recall,
+                    initialDestination: "Today"
+                )
+                .modelContainer(focusContainer)
+                let realWindow = DashboardWindowController.makeWindow(rootView: view, autosave: true)
+                DesignGallery.present(realWindow, name: name, dark: dark)
             case "dashboard", "dashboard-review", "dashboard-trends", "dashboard-week", "dashboard-calendar", "dashboard-classic",
                  "dashboard-circle", "dashboard-courses", "dashboard-recruiting",
                  "dashboard-insights", "dashboard-prep", "dashboard-ask", "dashboard-reader", "dashboard-notes",
