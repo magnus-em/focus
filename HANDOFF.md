@@ -2,7 +2,16 @@
 
 Short-lived notes between sessions (Claude Code, Codex, whoever picks up next). Durable architecture lives in `CLAUDE.md`, design rules in `DESIGN.md`. Trim aggressively as items land.
 
-Last touched: 2026-12-08 (Zero-Manual UX Polish, Class-First Onboarding, Battle-Tested Life/News/Facebook/Email Heuristics, 1-Sentence Away Return Classifier, and Automatic Overnight Sleep for Untracked Nights).
+Last touched: 2026-12-08 (Orthogonal Pomodoro Commitment & Countdown Timer Layer across Local + Shareable Builds).
+
+## Orthogonal Pomodoro Commitment & Countdown Layer — 12/08
+
+- **Engine & Menu Bar** (`FocusCore/PomodoroEngine.swift`, `FocusCore/MenuBarDisplay.swift`, `PomodoroEngineTests.swift`, `MenuBarDisplayTests.swift`):
+  - Added pure Codable `PomodoroPlan`, `PomodoroPreset` (`30/5 · 1h`, `25/5 · 50m`, `45/5 · 1.5h`, `1h straight`), and `PomodoroSession` layered orthogonally on top of continuous count-up `LiveTimerCore` (zero conflict with session logging, daily focus totals, screen auto-switch, or cross-device `LiveState` sync).
+  - Supports committing to any focus category for a target duration (`25m`–`2h`) with optional scheduled breaks (e.g., break every `30m` with `5m` breaks, or straight-through), optional credit for already-worked time on the active category, honest pause/auto-resume when switching away to `Admin`/`Leisure`/another category, automatic next-round entry on early return from a break, `+5m`/`+10m`/`+2m`/skip-break adjustments, and seamless handoff back to count-up when finished.
+  - Updated `MenuBarDisplay.formatTimer` + `MenuBarTitle` to display active Pomodoro countdowns & round/phase badges (`15:38 · 1/2`, `Break 04:12`) alongside the count-up distraction-free streak flame (`🔥`), and to display real category names on adaptive non-legacy workspaces.
+- **TimerManager, Corner Cards & UI** (`Sources/TimerManager.swift`, `Sources/PomodoroView.swift`, `Sources/TimerView.swift`, `Sources/DashboardView.swift`, `Sources/LockInApp.swift`, `Sources/AppSettings.swift`, `Sources/SettingsView.swift`):
+  - Integrated persisted `pomodoroCheckpointV1` + non-`@Published` 1 Hz `TimerClock` ticking (zero extra popover diffing), calm top-right Liquid Glass corner cards via `AwayPanel` (`PomodoroPrompts`), inline `PomodoroComposerView` + `PomodoroStatusCard` with segmented round progress bar in `TimerView`, `SidebarPomodoroMiniCard` + Pomodoro popover in `SidebarTimerCard`, `NowPlayingBar` round badge, and `Settings → General → Focus & Pomodoro` defaults. Enabled on both local (`-DFOCUS_LOCAL`) and shareable public builds.
 
 ## Zero-Manual UX, Class-First Setup & Battle-Tested Heuristics — 12/08
 

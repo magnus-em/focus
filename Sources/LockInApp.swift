@@ -384,6 +384,58 @@ struct FocusApp: App {
             case "learned-labels":
                 DesignGallery.show(ScrollView { LearnedLabelReviewView(preview: true).padding(16) },
                                    name: name, dark: dark, size: NSSize(width: 360, height: 650))
+            case "popover-pomodoro-setup":
+                DesignGallery.show(
+                    PopoverContent(
+                        timerManager: timer, sessionStore: store, settings: appSettings, problemStore: problems,
+                        homeworkStore: homework, scratchStore: scratch, dayStore: days,
+                        zetamacStore: zetamac,
+                        prepStore: prep, recallStore: recall,
+                        openSection: { _ in }, openOnboarding: {}, openZetamac: {},
+                        initialTab: 0, initialDetent: .small, initialShowPomodoro: true
+                    ).modelContainer(focusContainer),
+                    name: name, dark: dark, size: NSSize(width: 360, height: 760))
+            case "popover-pomodoro-active":
+                let sampleCat: String = (timer.isActive && !timer.isOnBreak && !timer.currentLabel.isEmpty && !FocusCategories.isLife(timer.currentLabel))
+                    ? timer.currentLabel
+                    : (appSettings.tags.first(where: { !appSettings.lifeTags.contains($0) }) ?? "Quantum Mechanics")
+                var samplePomo = PomodoroSession(
+                    category: sampleCat,
+                    plan: .defaultHourSplit,
+                    now: Date().addingTimeInterval(-840)
+                )
+                _ = samplePomo.tick(
+                    now: Date(),
+                    timer: .init(isActive: true, isRunning: true, isOnBreak: false, label: sampleCat)
+                )
+                DesignGallery.show(
+                    PopoverContent(
+                        timerManager: timer, sessionStore: store, settings: appSettings, problemStore: problems,
+                        homeworkStore: homework, scratchStore: scratch, dayStore: days,
+                        zetamacStore: zetamac,
+                        prepStore: prep, recallStore: recall,
+                        openSection: { _ in }, openOnboarding: {}, openZetamac: {},
+                        initialTab: 0, initialDetent: .small, previewPomodoro: samplePomo
+                    ).modelContainer(focusContainer),
+                    name: name, dark: dark, size: NSSize(width: 360, height: 590))
+            case "pomodoro-card":
+                let sampleCat = appSettings.tags.first(where: { !appSettings.lifeTags.contains($0) }) ?? "Quantum Mechanics"
+                var samplePomo = PomodoroSession(
+                    category: sampleCat,
+                    plan: .defaultHourSplit,
+                    now: Date().addingTimeInterval(-1800)
+                )
+                _ = samplePomo.tick(
+                    now: Date(),
+                    timer: .init(isActive: true, isRunning: true, isOnBreak: false, label: sampleCat)
+                )
+                let card = PomodoroPrompts.makeCard(
+                    event: .roundCompleted(round: 1, totalRounds: 2, breakMinutes: 5),
+                    session: samplePomo,
+                    timer: timer,
+                    tags: appSettings.tags
+                )
+                DesignGallery.show(AwayPromptView(model: card).padding(20), name: name, dark: dark, size: NSSize(width: 380, height: 220))
             default:
                 var spec = name.replacingOccurrences(of: "popover-", with: "")
                 let detent: TimerView.Detent? = switch spec.last {
@@ -563,10 +615,19 @@ struct MenuBarTitle: View {
             return MenuBarDisplay.ReadingInfo(head: head, detail: r.detail)
         }()
 
+        let isLegacy = MainActor.assumeIsolated { WorkspaceProfileStore.shared.isLegacyPersonalInstall }
+        let displayGroupName: String = if timer.isOnBreak {
+            "Break"
+        } else if timer.currentLabel.isEmpty {
+            "Focus"
+        } else {
+            isLegacy ? group.displayName : timer.currentLabel
+        }
+
         let p = MenuBarDisplay.formatTimer(
             style: settings.menuBarStyle,
-            groupName: timer.isOnBreak ? "Break" : (timer.currentLabel.isEmpty ? "Focus" : group.displayName),
-            timeText: timer.timeString,
+            groupName: displayGroupName,
+            timeText: timer.primaryClockText,
             isRunning: timer.isRunning,
             isOnBreak: timer.isOnBreak,
             isCoop: SocialStore.shared.activeCoop != nil,
@@ -574,7 +635,9 @@ struct MenuBarTitle: View {
             showReading: settings.menuBarReading,
             streakElapsed: streakElapsed,
             away: awayInfo,
-            reading: readingInfo
+            reading: readingInfo,
+            pomodoroBadge: timer.pomodoroMenuBarBadge,
+            isPomodoroCountdown: timer.isShowingPomodoroCountdown
         )
         return (p, colorKey, color)
     }
@@ -727,6 +790,8 @@ struct PopoverContent: View {
     /// Gallery screenshots open a given page and sheet size.
     var initialTab: Int? = nil
     var initialDetent: TimerView.Detent? = nil
+    var initialShowPomodoro: Bool = false
+    var previewPomodoro: PomodoroSession? = nil
 
     @State private var selectedTab = 0
     @AppStorage("quickPanelDetails") private var expandedStored = false
@@ -1046,7 +1111,9 @@ struct PopoverContent: View {
                     onOpenCircle: { openSection(.circle) },
                     showDayReview: $showDayReview,
                     detent: Binding(get: { detentOverride ?? (expandedStored ? .large : .small) },
-                                    set: { if detentOverride != nil { detentOverride = $0 } else { expandedStored = $0 == .large } })
+                                    set: { if detentOverride != nil { detentOverride = $0 } else { expandedStored = $0 == .large } }),
+                    initialShowPomodoro: initialShowPomodoro,
+                    previewPomodoro: previewPomodoro
                 )
             } else {
                 Group {

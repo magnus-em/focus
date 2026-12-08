@@ -1729,6 +1729,7 @@ private struct SidebarTimerCard: View {
     @ObservedObject var store: SessionStore
     @ObservedObject var settings: AppSettings
     @ObservedObject private var social = SocialStore.shared
+    @State private var showPomodoroPopover = false
 
     private var onBreak: Bool { timer.isActive && timer.isOnBreak }
 
@@ -1825,11 +1826,15 @@ private struct SidebarTimerCard: View {
                 .menuIndicator(.hidden)
                 Spacer(minLength: 4)
                 TimerTicking(clock: timer.clock) {
-                    Text(timer.timeString)
+                    Text(timer.primaryClockText)
                         .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
                         .contentTransition(.numericText())
                         .foregroundStyle(timer.isActive ? .primary : Color.secondaryText)
                 }
+            }
+
+            if timer.hasActivePomodoro {
+                SidebarPomodoroMiniCard(timer: timer)
             }
 
             TimelineView(.everyMinute) { _ in
@@ -1909,6 +1914,27 @@ private struct SidebarTimerCard: View {
                     .buttonStyle(.plainHit)
                     .help("Take a break")
                     .accessibilityLabel("Take a break")
+                }
+
+                if !timer.hasActivePomodoro {
+                    Button { showPomodoroPopover.toggle() } label: {
+                        Image(systemName: "timer").font(.system(size: 11.5, weight: .semibold))
+                            .frame(width: 28, height: 28)
+                            .background(Circle().fill(showPomodoroPopover ? accent.opacity(0.18) : Color.primary.opacity(0.08)))
+                            .foregroundStyle(showPomodoroPopover ? accent : Color.primary)
+                    }
+                    .buttonStyle(.plainHit)
+                    .help("Start a Pomodoro commitment (e.g. 1h with 5m breaks every 30m)")
+                    .accessibilityLabel("Pomodoro timer")
+                    .popover(isPresented: $showPomodoroPopover, arrowEdge: .trailing) {
+                        PomodoroComposerView(
+                            timer: timer,
+                            settings: settings,
+                            onClose: { showPomodoroPopover = false },
+                            compact: false
+                        )
+                        .frame(width: 316)
+                    }
                 }
             }
 

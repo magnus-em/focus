@@ -98,28 +98,34 @@ public enum MenuBarDisplay {
         showReading: Bool = false,
         streakElapsed: TimeInterval? = nil,
         away: AwayInfo? = nil,
-        reading: ReadingInfo? = nil
+        reading: ReadingInfo? = nil,
+        pomodoroBadge: String? = nil,
+        isPomodoroCountdown: Bool = false
     ) -> Presentation {
         let indicator: MenuBarIndicator = !isRunning ? .paused : (isOnBreak ? .ring : .dot)
         let fullName = isOnBreak ? "Break" : (groupName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Focus" : groupName)
         let statusSuffix = isRunning ? "" : " paused"
         let coopSuffix = isCoop ? " 2×" : ""
+        let badgeSuffix = (pomodoroBadge?.isEmpty == false) ? " · \(pomodoroBadge!)" : ""
 
         if style == .iconOnly {
+            var access = "\(fullName)\(statusSuffix), \(timeText)"
+            if isPomodoroCountdown { access += " left" }
+            if let pomodoroBadge, !pomodoroBadge.isEmpty { access += ", pomodoro \(pomodoroBadge)" }
             return Presentation(
                 indicator: indicator,
                 text: nil,
-                accessibilityLabel: "\(fullName)\(statusSuffix), \(timeText)"
+                accessibilityLabel: access
             )
         }
 
         let baseText: String
         switch style {
         case .minimal:
-            baseText = "\(timeText)\(coopSuffix)"
+            baseText = "\(timeText)\(badgeSuffix)\(coopSuffix)"
         case .compact:
             let label = isOnBreak ? "Break" : shortGroupName(fullName)
-            baseText = "\(label) \(timeText)\(coopSuffix)"
+            baseText = "\(label) \(timeText)\(badgeSuffix)\(coopSuffix)"
         case .iconOnly:
             baseText = ""
         }
@@ -139,6 +145,8 @@ public enum MenuBarDisplay {
         }
 
         var access = "\(fullName)\(statusSuffix), \(timeText)"
+        if isPomodoroCountdown { access += " left" }
+        if let pomodoroBadge, !pomodoroBadge.isEmpty { access += ", pomodoro \(pomodoroBadge)" }
         if isCoop { access += ", co-op 2x" }
         if let streakText {
             access += ", \(streakSymbol == nil ? "" : "without a distraction ")\(streakText)"

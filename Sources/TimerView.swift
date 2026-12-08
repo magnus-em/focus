@@ -29,6 +29,8 @@ struct TimerView: View {
     var onOpenCircle: (() -> Void)? = nil
     @Binding var showDayReview: Bool
     @Binding var detent: Detent
+    var initialShowPomodoro: Bool = false
+    var previewPomodoro: PomodoroSession? = nil
     @ObservedObject private var syncMonitor = CloudSyncMonitor.shared
     @ObservedObject private var streak = FocusStreakStore.shared
     @ObservedObject private var autopilot = AutopilotToast.shared
@@ -36,6 +38,7 @@ struct TimerView: View {
     @ObservedObject private var updater = AppUpdater.shared
     @ObservedObject private var rulesStore = TrackingRulesStore.shared
     @State private var showTeachBar = false
+    @State private var showPomodoroComposer = false
     @State private var teachContextSnapshot: TeachingCompiler.ScreenContext? = nil
     @ObservedObject private var profileStore = WorkspaceProfileStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -141,15 +144,22 @@ struct TimerView: View {
         }
     }
 
+    private var activePomodoro: PomodoroSession? {
+        previewPomodoro ?? timer.pomodoro
+    }
+
     var body: some View {
         VStack(spacing: 12) {
             topHeader
             hero
+            if activePomodoro != nil {
+                PomodoroStatusCard(timer: timer, previewSession: previewPomodoro)
+            }
             quickActivityBar
             liveReadingBar
             autopilotAndPeepBar
             circleAmbientRow
-            if !timer.isActive {
+            if !timer.isActive && activePomodoro == nil {
                 if !settings.countUpTimer && !FocusCategories.isLife(timer.currentLabel) { presets }
             }
             if showsPrepCardMain {
@@ -157,6 +167,11 @@ struct TimerView: View {
             }
             attention
             controlBar
+            if showPomodoroComposer && activePomodoro == nil {
+                PomodoroComposerView(timer: timer, settings: settings) {
+                    withAnimation(.easeInOut(duration: 0.16)) { showPomodoroComposer = false }
+                }
+            }
             if updater.isUpdaterAllowed, let staged = updater.stagedVersion {
                 Button {
                     Task { await updater.installAvailableUpdate() }
@@ -210,6 +225,7 @@ struct TimerView: View {
         .padding(.bottom, 6)
         .onAppear {
             isVisible = true
+            if initialShowPomodoro { showPomodoroComposer = true }
             teachContextSnapshot = rulesStore.currentScreenContext(runningBlock: running)
             refreshFocusTotals(store.sessions)
             refreshAttention()
@@ -217,6 +233,7 @@ struct TimerView: View {
         .onDisappear {
             isVisible = false
             showTeachBar = false
+            if !initialShowPomodoro { showPomodoroComposer = false }
         }
         .onReceive(store.$sessions) {
             refreshFocusTotals($0)
@@ -432,7 +449,7 @@ struct TimerView: View {
             goalRing
             VStack(alignment: .leading, spacing: 4) {
                 TimerTicking(clock: timer.clock) {
-                    Text(timer.timeString)
+                    Text(heroClockText)
                         .font(.system(size: 46, weight: .semibold, design: .rounded).monospacedDigit())
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
@@ -446,6 +463,11 @@ struct TimerView: View {
             Spacer(minLength: 0)
         }
         .padding(.vertical, 2)
+    }
+
+    private var heroClockText: String {
+        if let p = previewPomodoro, p.showsCountdownInClock { return p.countdownClockText }
+        return timer.primaryClockText
     }
 
     /// The ring measures focus, so it takes the running category's color only
@@ -746,6 +768,33 @@ struct TimerView: View {
     }
 
     private var sublineText: String {
+        if let p = activePomodoro, (p.holdReason == nil || p.holdReason == .paused) {
+            var parts: [String] = []
+            switch p.phase {
+            case .work:
+                if p.plan.hasBreaks {
+                    parts.append("Until \(p.plan.breakMinutes)m break")
+                } else {
+                    parts.append("Left of \(PomodoroPlan.formatMinutes(p.totalTargetMinutes))")
+                }
+                let workedMins = Int((timer.isActive ? timer.currentElapsedSeconds : p.roundElapsedSeconds) / 60)
+                if workedMins >= 1 {
+                    parts.append("\(workedMins)m worked")
+                } else {
+                    parts.append("Ends \(clock(Date().addingTimeInterval(p.roundRemainingSeconds)))")
+                }
+            case .awaitingBreak:
+                parts.append("Round done · counting up")
+            case .breakPhase:
+                parts.append("\(p.plan.breakMinutes)m break · back at \(clock(Date().addingTimeInterval(p.breakRemainingSeconds)))")
+            case .awaitingResume:
+                parts.append("Break up · still tracking")
+            case .completed:
+                parts.append("\(PomodoroPlan.formatMinutes(p.totalTargetMinutes)) hit · counting up")
+            }
+            if timer.isBlockingActive { parts.append("Sites blocked") }
+            return parts.joined(separator: " · ")
+        }
         guard timer.isActive else { return "Just start working — Focus tracks automatically" }
         var parts: [String] = []
         if isCountingUp, let start = timer.sessionStartTime {
@@ -1117,13 +1166,38 @@ struct TimerView: View {
     }
 
     private var footerBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             detailsButton
+            if activePomodoro == nil {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        showPomodoroComposer.toggle()
+                        if showPomodoroComposer { showTeachBar = false }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "timer")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text("Pomodoro")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(showPomodoroComposer ? Color.accentColor : Color.secondaryText)
+                    .padding(.horizontal, 9)
+                    .frame(height: 28)
+                    .background(Capsule().fill(showPomodoroComposer ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06)))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plainHit)
+                .help("Commit to a timed block with scheduled Pomodoro breaks")
+            }
             Button {
                 if !showTeachBar {
                     teachContextSnapshot = rulesStore.currentScreenContext(runningBlock: running)
                 }
-                withAnimation(.easeInOut(duration: 0.16)) { showTeachBar.toggle() }
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    showTeachBar.toggle()
+                    if showTeachBar { showPomodoroComposer = false }
+                }
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: showTeachBar ? "sparkles.rectangle.stack.fill" : "sparkles")
@@ -1132,7 +1206,7 @@ struct TimerView: View {
                         .font(.system(size: 11.5, weight: .semibold))
                 }
                 .foregroundStyle(showTeachBar ? Color.accentColor : Color.secondaryText)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 9)
                 .frame(height: 28)
                 .background(Capsule().fill(showTeachBar ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06)))
                 .contentShape(Capsule())
@@ -1338,10 +1412,20 @@ struct NowPlayingBar: View {
             }
             Spacer(minLength: 8)
             TimerTicking(clock: timer.clock) {
-                Text(timer.timeString)
-                    .font(.system(size: 17, weight: .semibold, design: .rounded).monospacedDigit())
-                    .contentTransition(.numericText())
-                    .fixedSize()
+                HStack(spacing: 6) {
+                    Text(timer.primaryClockText)
+                        .font(.system(size: 17, weight: .semibold, design: .rounded).monospacedDigit())
+                        .contentTransition(.numericText())
+                        .fixedSize()
+                    if let badge = timer.pomodoroMenuBarBadge {
+                        Text(badge)
+                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(accent.opacity(0.14)))
+                    }
+                }
             }
             FocusTransportControls(timer: timer).frame(minWidth: 250, maxWidth: 270)
         }

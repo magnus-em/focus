@@ -56,10 +56,14 @@ class TimerManager: ObservableObject {
     private var core = LiveTimerCore(deviceID: TimerStateSync.persistedDeviceID())
     private var settingsSubscriptions = Set<AnyCancellable>()
     private let completionPanel = CompletionPanel()
+    private let pomodoroPanel = AwayPanel()
+    private var pomodoroState: PomodoroSession?
+    private var lastPomodoroPersist = Date.distantPast
     private var tickCount = 0
     private var lastClockSecond = -1
     private var lastClockText = ""
     private static let legacyCheckpointKey = "timerCheckpoint"
+    private static let pomodoroCheckpointKey = "pomodoroCheckpointV1"
 
     var sessionStore: SessionStore?
     /// Fired after a command from another device (phone Shortcut, etc.) is applied.
@@ -136,12 +140,26 @@ class TimerManager: ObservableObject {
 
     var timeString: String { FocusCategories.timeString(total: totalTime, remaining: timeRemaining) }
 
+    var pomodoro: PomodoroSession? { pomodoroState }
+    var hasActivePomodoro: Bool { pomodoroState != nil }
+    var isShowingPomodoroCountdown: Bool { pomodoroState?.showsCountdownInClock == true }
+    var pomodoroMenuBarBadge: String? { pomodoroState?.menuBarBadge }
+
+    /// Countdown when a Pomodoro round or scheduled break is actively counting down,
+    /// otherwise Focus's continuous count-up elapsed clock.
+    var primaryClockText: String {
+        if let p = pomodoroState, p.showsCountdownInClock {
+            return p.countdownClockText
+        }
+        return timeString
+    }
+
     var isActive: Bool { core.isActive }
     var isOnBreak: Bool { currentPhase != .work }
     var stoppedAt: Date? { core.isActive ? nil : core.lastEnded?.end }
 
     var menuBarTimeText: String {
-        isRunning ? timeString : "⏸ \(timeString)"
+        isRunning ? primaryClockText : "⏸ \(primaryClockText)"
     }
 
     var currentElapsedSeconds: TimeInterval { core.block?.elapsed(at: Date()) ?? 0 }
@@ -238,7 +256,12 @@ class TimerManager: ObservableObject {
     /// auto-switch). Focus ↔ focus only, so the countdown stays as it is.
     func relabelRunning(_ label: String, automatic: Bool = false) {
         guard isActive, currentPhase == .work, label != currentLabel else { return }
+        let oldLabel = currentLabel
         perform("relabel \(label)") { core, now in core.relabel(label, workSeconds: workDuration, now: now) }
+        if var p = pomodoroState, p.category.caseInsensitiveCompare(oldLabel) == .orderedSame, !FocusCategories.isLife(label) {
+            p.relabel(to: label)
+            setPomodoro(p, publish: true, persist: true)
+        }
         if !automatic, label == "Class", let start = sessionStartTime {
             onManualClassStart?(start)
         }
@@ -252,7 +275,8 @@ class TimerManager: ObservableObject {
         AwayPanel.dismissAll()
         cancelPauseGrace()
         perform("switch \(label)", notify: true) { core, now in
-            core.switchTo(label, at: requested, workSeconds: workDuration, now: now)
+            let seconds = pomodoroState != nil ? FocusCategories.openEndedSeconds : workDuration
+            return core.switchTo(label, at: requested, workSeconds: seconds, now: now)
         }
         if !automatic, label == "Class", let start = sessionStartTime {
             onManualClassStart?(start)
@@ -273,6 +297,10 @@ class TimerManager: ObservableObject {
     func stop(at date: Date) {
         lastStopWasAutoAway = false
         AwayPanel.dismissAll()
+        pomodoroPanel.dismiss()
+        if pomodoroState != nil {
+            setPomodoro(nil, publish: true, persist: true)
+        }
         cancelPauseGrace()
         perform("stop", notify: true, checkOvertime: false) { core, now in core.stop(at: date, now: now) }
     }
@@ -280,7 +308,13 @@ class TimerManager: ObservableObject {
     /// Auto-stop a running focus block when the user is away from the Mac.
     /// Stamps the idle state near `date` so remote phone switches still win.
     func stopForAway(at date: Date) {
+        if var p = pomodoroState {
+            _ = p.tick(now: date, timer: currentPomodoroSnapshot())
+            p.markAway(at: date)
+            setPomodoro(p, publish: true, persist: true)
+        }
         AwayPanel.dismissAll()
+        pomodoroPanel.dismiss()
         cancelPauseGrace()
         lastStopWasAutoAway = true
         perform("autoStopAway", notify: false, checkOvertime: false) { core, now in
@@ -338,6 +372,10 @@ class TimerManager: ObservableObject {
 
     func skip() {
         lastStopWasAutoAway = false
+        pomodoroPanel.dismiss()
+        if pomodoroState != nil {
+            setPomodoro(nil, publish: true, persist: true)
+        }
         cancelPauseGrace()
         perform("skip", checkOvertime: false) { core, now in core.stop(at: now, now: now) }
     }
@@ -359,6 +397,235 @@ class TimerManager: ObservableObject {
         guard !isActive else { return }
         totalTime = minutes * 60
         timeRemaining = minutes * 60
+    }
+
+    // MARK: - Pomodoro commitments
+
+    /// Starts a timed Pomodoro commitment layered cleanly over continuous count-up
+    /// tracking so daily totals and session history stay unbroken.
+    func startPomodoro(category: String, plan: PomodoroPlan, includeCurrentElapsed: Bool = false) {
+        let trimmed = category.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetCategory = trimmed.isEmpty || FocusCategories.isLife(trimmed) ? autoLabel() : trimmed
+        settings?.savePomodoroDefaults(plan)
+
+        let now = Date()
+        let initialCredit: TimeInterval
+        if includeCurrentElapsed, isActive, !isOnBreak,
+           currentLabel.caseInsensitiveCompare(targetCategory) == .orderedSame {
+            initialCredit = min(currentElapsedSeconds, max(0, plan.totalFocusSeconds - 60))
+        } else {
+            initialCredit = 0
+        }
+
+        lastStopWasAutoAway = false
+        AwayPanel.dismissAll()
+        pomodoroPanel.dismiss()
+        cancelPauseGrace()
+
+        if isActive, !isOnBreak, currentLabel.caseInsensitiveCompare(targetCategory) == .orderedSame {
+            if !isRunning {
+                perform("pomodoro-resume-same") { core, now in core.resume(now: now) }
+            }
+            if !FocusCategories.isOpenEnded(total: totalTime) {
+                perform("pomodoro-open-ended") { core, now in core.convertRunningToOpenEnded(now: now) }
+            }
+        } else {
+            perform("pomodoro-start", notify: true) { core, now in
+                core.switchTo(targetCategory, at: now, workSeconds: FocusCategories.openEndedSeconds, now: now)
+            }
+        }
+
+        let session = PomodoroSession(
+            category: targetCategory,
+            plan: plan,
+            initialCompletedFocusSeconds: initialCredit,
+            now: now
+        )
+        setPomodoro(session, publish: true, persist: true)
+        SyncLog.event("pomodoroStart", [
+            "category": targetCategory,
+            "totalMinutes": plan.totalFocusMinutes,
+            "intervalMinutes": plan.intervalMinutes,
+            "breakMinutes": plan.breakMinutes,
+            "includedSeconds": Int(initialCredit),
+        ])
+    }
+
+    func startPomodoroBreak() {
+        guard var p = pomodoroState else {
+            startManualBreak(minutes: 0)
+            return
+        }
+        let now = Date()
+        pomodoroPanel.dismiss()
+        p.beginBreak(now: now)
+        setPomodoro(p, publish: true, persist: true)
+        // Underlying break stays open-ended in LiveTimerCore so Pomodoro drives the
+        // single countdown + corner prompt without duplicate break notifications.
+        startManualBreak(minutes: 0, at: now)
+    }
+
+    func resumePomodoroWork() {
+        guard var p = pomodoroState else { return }
+        let now = Date()
+        let target = p.category
+        pomodoroPanel.dismiss()
+        p.resumeWork(now: now)
+        setPomodoro(p, publish: true, persist: true)
+
+        lastStopWasAutoAway = false
+        AwayPanel.dismissAll()
+        cancelPauseGrace()
+        if isActive, !isOnBreak, currentLabel.caseInsensitiveCompare(target) == .orderedSame {
+            if !isRunning {
+                perform("pomodoro-resume-work") { core, now in core.resume(now: now) }
+            }
+        } else {
+            perform("pomodoro-switch-work", notify: true) { core, now in
+                core.switchTo(target, at: now, workSeconds: FocusCategories.openEndedSeconds, now: now)
+            }
+        }
+    }
+
+    func skipPomodoroBreak() {
+        guard var p = pomodoroState else { return }
+        let now = Date()
+        let target = p.category
+        pomodoroPanel.dismiss()
+        p.skipBreak(now: now)
+        setPomodoro(p, publish: true, persist: true)
+
+        if !isActive || isOnBreak || currentLabel.caseInsensitiveCompare(target) != .orderedSame {
+            lastStopWasAutoAway = false
+            AwayPanel.dismissAll()
+            cancelPauseGrace()
+            perform("pomodoro-skip-break", notify: true) { core, now in
+                core.switchTo(target, at: now, workSeconds: FocusCategories.openEndedSeconds, now: now)
+            }
+        } else if !isRunning {
+            start()
+        }
+    }
+
+    func extendPomodoroInterval(minutes: Int = 5) {
+        guard var p = pomodoroState else { return }
+        pomodoroPanel.dismiss()
+        p.extendWorkInterval(minutes: minutes, now: Date())
+        setPomodoro(p, publish: true, persist: true)
+    }
+
+    func extendPomodoroBreak(minutes: Int = 2) {
+        guard var p = pomodoroState else { return }
+        pomodoroPanel.dismiss()
+        p.extendBreak(minutes: minutes, now: Date())
+        setPomodoro(p, publish: true, persist: true)
+    }
+
+    /// Drops the Pomodoro overlay cleanly while leaving the underlying count-up timer running.
+    func endPomodoro() {
+        pomodoroPanel.dismiss()
+        guard pomodoroState != nil else { return }
+        setPomodoro(nil, publish: true, persist: true)
+        SyncLog.event("pomodoroEnd", [:])
+    }
+
+    func finishPomodoroAndKeepCountingUp() {
+        endPomodoro()
+    }
+
+    func finishPomodoroAndTakeBreak() {
+        pomodoroPanel.dismiss()
+        setPomodoro(nil, publish: true, persist: true)
+        startManualBreak(minutes: 0)
+    }
+
+    func finishPomodoroAndStop() {
+        pomodoroPanel.dismiss()
+        setPomodoro(nil, publish: true, persist: true)
+        reset()
+    }
+
+    private func currentPomodoroSnapshot() -> PomodoroSession.TimerSnapshot {
+        PomodoroSession.TimerSnapshot(
+            isActive: isActive,
+            isRunning: isRunning,
+            isOnBreak: isOnBreak,
+            label: currentLabel
+        )
+    }
+
+    private func setPomodoro(_ next: PomodoroSession?, publish: Bool, persist: Bool) {
+        pomodoroState = next
+        if persist { savePomodoroCheckpoint() }
+        clock.pulse()
+        if publish { objectWillChange.send() }
+    }
+
+    private func syncPomodoro(at now: Date, fromTick: Bool) {
+        guard var p = pomodoroState else { return }
+        if p.isStale(at: now) {
+            pomodoroPanel.dismiss()
+            setPomodoro(nil, publish: true, persist: true)
+            return
+        }
+        let snap = currentPomodoroSnapshot()
+        if p.phase == .completed, (!snap.isActive || (!snap.isOnBreak && snap.label.caseInsensitiveCompare(p.category) != .orderedSame)) {
+            pomodoroPanel.dismiss()
+            setPomodoro(nil, publish: true, persist: true)
+            return
+        }
+        let prevPhase = p.phase
+        let prevHold = p.holdReason
+        let prevRound = p.roundIndex
+        let prevCompletedMin = p.completedFocusMinutes
+        let event = p.tick(now: now, timer: snap)
+        let structuralChange = p.phase != prevPhase || p.holdReason != prevHold || p.roundIndex != prevRound
+        let minuteChanged = p.completedFocusMinutes != prevCompletedMin
+        let shouldPersist = structuralChange || !fromTick || now.timeIntervalSince(lastPomodoroPersist) >= 30
+        pomodoroState = p
+        if shouldPersist { savePomodoroCheckpoint() }
+        if structuralChange || minuteChanged {
+            objectWillChange.send()
+        }
+        if let event {
+            handlePomodoroEvent(event, session: p)
+        }
+    }
+
+    private func handlePomodoroEvent(_ event: PomodoroEvent, session: PomodoroSession) {
+        if settings?.soundEnabled ?? true { NSSound(named: "Glass")?.play() }
+        let tags = settings?.tags ?? []
+        let card = PomodoroPrompts.makeCard(event: event, session: session, timer: self, tags: tags)
+        pomodoroPanel.show(card, expireAfter: 180)
+        SyncLog.event("pomodoroEvent", [
+            "category": session.category,
+            "phase": session.phase.rawValue,
+            "round": session.roundIndex,
+            "completedMinutes": session.completedFocusMinutes,
+        ])
+    }
+
+    private func savePomodoroCheckpoint() {
+        lastPomodoroPersist = Date()
+        let ud = UserDefaults.standard
+        if let p = pomodoroState, let data = try? JSONEncoder().encode(p) {
+            ud.set(data, forKey: Self.pomodoroCheckpointKey)
+        } else {
+            ud.removeObject(forKey: Self.pomodoroCheckpointKey)
+        }
+    }
+
+    private func restorePomodoroCheckpoint() {
+        let ud = UserDefaults.standard
+        guard let data = ud.data(forKey: Self.pomodoroCheckpointKey),
+              var saved = try? JSONDecoder().decode(PomodoroSession.self, from: data) else { return }
+        let now = Date()
+        if saved.isStale(at: now) || (!isActive && saved.holdReason != .away) {
+            ud.removeObject(forKey: Self.pomodoroCheckpointKey)
+            return
+        }
+        saved.reconcileAfterRelaunch(now: now, timer: currentPomodoroSnapshot())
+        setPomodoro(saved, publish: true, persist: true)
     }
 
     // MARK: - Core
@@ -478,6 +745,7 @@ class TimerManager: ObservableObject {
                 liveTimerActivity = nil
             }
         }
+        syncPomodoro(at: now, fromTick: false)
         updateBlocking()
     }
 
@@ -536,10 +804,11 @@ class TimerManager: ObservableObject {
         guard let b = core.block else { return }
         if totalTime != b.totalTime { totalTime = b.totalTime }
         remaining = max(0, b.remaining(at: now))
+        syncPomodoro(at: now, fromTick: true)
         // Timer fires at 2 Hz for low-drift countdown rollover, but views only
         // display whole seconds; suppress duplicate redraws within the same second.
         let sec = Int(now.timeIntervalSince1970)
-        let text = timeString
+        let text = primaryClockText
         let needsWallSecond = settings?.menuBarStreak == true
         if text != lastClockText || (needsWallSecond && sec != lastClockSecond) {
             lastClockSecond = sec
@@ -643,6 +912,7 @@ class TimerManager: ObservableObject {
     func saveOnQuit() {
         sessionStore?.flushPendingWrites(recompute: false)
         LiveCheckpoint.save(core)
+        savePomodoroCheckpoint()
         UserDefaults.standard.synchronize()
     }
 
@@ -669,6 +939,7 @@ class TimerManager: ObservableObject {
         core.deviceID = TimerStateSync.persistedDeviceID()
         _ = core.extendIfNeeded(now: Date())
         mirror()
+        restorePomodoroCheckpoint()
     }
 
     // MARK: - Notifications

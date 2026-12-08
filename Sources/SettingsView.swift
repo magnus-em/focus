@@ -338,9 +338,9 @@ struct SettingsView: View {
             }
         }
 
-        SettingsCard("Focus") {
+        SettingsCard("Focus & Pomodoro") {
             HStack {
-                Text("Timer")
+                Text("Default timer")
                     .font(.system(size: 12, weight: .medium))
                 Spacer()
                 Picker("", selection: $settings.countUpTimer) {
@@ -353,9 +353,19 @@ struct SettingsView: View {
                 .fixedSize()
             }
             if !settings.countUpTimer {
-                IntervalRow(label: "Focus block length", value: $settings.workMinutes, range: 5...90, step: 5, unit: "min")
+                IntervalRow(label: "Single block length", value: $settings.workMinutes, range: 5...90, step: 5, unit: "min")
             }
             IntRow(label: "Daily goal", value: $settings.dailyGoal, range: 0...12, suffix: "h", zeroLabel: "Off")
+            Divider().opacity(0.45)
+            IntRow(label: "Pomodoro total", value: $settings.pomodoroTotalMinutes, range: 15...180, suffix: "m")
+            IntRow(label: "Break every", value: $settings.pomodoroIntervalMinutes, range: 0...90, suffix: "m", zeroLabel: "None")
+            if settings.pomodoroIntervalMinutes > 0 && settings.pomodoroIntervalMinutes < settings.pomodoroTotalMinutes {
+                IntRow(label: "Break length", value: $settings.pomodoroBreakMinutes, range: 1...30, suffix: "m")
+            }
+            Text("Focus always counts up your real time in the background. Start a Pomodoro from the menu bar or sidebar whenever you want to commit to a block with scheduled breaks.")
+                .font(.system(size: 11))
+                .foregroundStyle(Color.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
         }
 
         SettingsCard("Menu bar") {

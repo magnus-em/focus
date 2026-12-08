@@ -235,6 +235,29 @@ class AppSettings: ObservableObject {
     @Published var hasCompletedOnboarding: Bool {
         didSet { UserDefaults.standard.set(hasCompletedOnboarding, forKey: "hasCompletedOnboarding") }
     }
+    @Published var pomodoroTotalMinutes: Int {
+        didSet { UserDefaults.standard.set(pomodoroTotalMinutes, forKey: "pomodoroTotalMinutes") }
+    }
+    @Published var pomodoroIntervalMinutes: Int {
+        didSet { UserDefaults.standard.set(pomodoroIntervalMinutes, forKey: "pomodoroIntervalMinutes") }
+    }
+    @Published var pomodoroBreakMinutes: Int {
+        didSet { UserDefaults.standard.set(pomodoroBreakMinutes, forKey: "pomodoroBreakMinutes") }
+    }
+
+    var defaultPomodoroPlan: PomodoroPlan {
+        PomodoroPlan(
+            totalFocusMinutes: pomodoroTotalMinutes,
+            intervalMinutes: pomodoroIntervalMinutes,
+            breakMinutes: pomodoroBreakMinutes
+        )
+    }
+
+    func savePomodoroDefaults(_ plan: PomodoroPlan) {
+        if pomodoroTotalMinutes != plan.totalFocusMinutes { pomodoroTotalMinutes = plan.totalFocusMinutes }
+        if pomodoroIntervalMinutes != plan.intervalMinutes { pomodoroIntervalMinutes = plan.intervalMinutes }
+        if pomodoroBreakMinutes != plan.breakMinutes { pomodoroBreakMinutes = plan.breakMinutes }
+    }
 
     private let sd = SyncedDefaults.shared
 
@@ -315,6 +338,9 @@ class AppSettings: ObservableObject {
             "idleNudge": true,
             "autoSleepOvernight": true,
             "autoStopAwayFocus": true,
+            "pomodoroTotalMinutes": 60,
+            "pomodoroIntervalMinutes": 30,
+            "pomodoroBreakMinutes": 5,
         ])
         countUpTimer = d.bool(forKey: "countUpTimer")
         workMinutes = d.double(forKey: "workMinutes")
@@ -381,6 +407,9 @@ class AppSettings: ObservableObject {
         let epoch = d.double(forKey: "interviewDate")
         interviewDate = epoch > 0 ? Date(timeIntervalSince1970: epoch) : nil
         hasCompletedOnboarding = d.bool(forKey: "hasCompletedOnboarding")
+        pomodoroTotalMinutes = d.integer(forKey: "pomodoroTotalMinutes")
+        pomodoroIntervalMinutes = d.integer(forKey: "pomodoroIntervalMinutes")
+        pomodoroBreakMinutes = d.integer(forKey: "pomodoroBreakMinutes")
 
         let isFreshInstall = !hasCompletedOnboarding && !isLegacy
         if isFreshInstall || tags.isEmpty {

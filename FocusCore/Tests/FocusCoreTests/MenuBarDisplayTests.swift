@@ -138,4 +138,49 @@ final class MenuBarDisplayTests: XCTestCase {
         )
         XCTAssertEqual(mockCompactAlert.text, "Mock 20:10 · Finish brute forc…")
     }
+
+    func testPomodoroCountdownFormattingAndAccessibility() {
+        let minimalRound = MenuBarDisplay.formatTimer(
+            style: .minimal,
+            groupName: "Quantum Mechanics",
+            timeText: "15:38",
+            isRunning: true,
+            isOnBreak: false,
+            showStreak: true,
+            streakElapsed: 862,
+            pomodoroBadge: "1/2",
+            isPomodoroCountdown: true
+        )
+        XCTAssertEqual(minimalRound.text, "15:38 · 1/2")
+        XCTAssertEqual(minimalRound.streakSymbol, "flame.fill")
+        XCTAssertEqual(minimalRound.streakText, "14:22")
+        XCTAssertEqual(
+            minimalRound.accessibilityLabel,
+            "Quantum Mechanics, 15:38 left, pomodoro 1/2, without a distraction 14:22"
+        )
+
+        let compactRound = MenuBarDisplay.formatTimer(
+            style: .compact,
+            groupName: "Quantum Mechanics",
+            timeText: "15:38",
+            isRunning: true,
+            isOnBreak: false,
+            pomodoroBadge: "1/2",
+            isPomodoroCountdown: true
+        )
+        XCTAssertEqual(compactRound.text, "Quantum Mec… 15:38 · 1/2")
+
+        let brk = MenuBarDisplay.formatTimer(
+            style: .compact,
+            groupName: "Break",
+            timeText: "04:12",
+            isRunning: true,
+            isOnBreak: true,
+            pomodoroBadge: nil,
+            isPomodoroCountdown: true
+        )
+        XCTAssertEqual(brk.indicator, .ring)
+        XCTAssertEqual(brk.text, "Break 04:12")
+        XCTAssertEqual(brk.accessibilityLabel, "Break, 04:12 left")
+    }
 }
