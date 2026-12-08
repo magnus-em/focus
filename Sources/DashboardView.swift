@@ -356,6 +356,8 @@ struct DashboardView: View {
     @State private var reviewTargetForDashboard: DayRecord? = nil
     @State private var showAskChatSheet = false
     @State private var askChatInitialPrompt: String? = nil
+    @State private var showCategoryRulesSheet = false
+    @State private var categoryRulesInitialTab: CategoryRulesSheet.Tab = .categories
     /// The gallery's pick, which shouldn't change the user's.
     @State private var layoutOverride: String?
     private var layout: String { layoutOverride ?? "calendar" }
@@ -658,6 +660,9 @@ struct DashboardView: View {
         .sheet(isPresented: $showAskChatSheet) {
             CoachChatSheet(initialPrompt: askChatInitialPrompt)
         }
+        .sheet(isPresented: $showCategoryRulesSheet) {
+            CategoryRulesSheet(settings: settings, initialTab: categoryRulesInitialTab)
+        }
     }
 
     // MARK: - Sidebar
@@ -719,6 +724,15 @@ struct DashboardView: View {
                             Divider()
                         }
                         Button { openReview() } label: { Label("End of Day Review", systemImage: "moon") }
+                        Divider()
+                        Button {
+                            categoryRulesInitialTab = .categories
+                            showCategoryRulesSheet = true
+                        } label: { Label("Categories & Rules…", systemImage: "slider.horizontal.3") }
+                        Button {
+                            categoryRulesInitialTab = .diagnostics
+                            showCategoryRulesSheet = true
+                        } label: { Label("Report an Issue…", systemImage: "ladybug") }
                     } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "ellipsis.circle")
@@ -1225,6 +1239,10 @@ struct DashboardView: View {
                     }
                 },
                 openReview: openReview,
+                openCategoriesRules: { tab in
+                    categoryRulesInitialTab = tab
+                    showCategoryRulesSheet = true
+                },
                 prep: prepStore,
                 openPrep: { destination = .prep })
             if isSelectedDayToday && (profileStore.isEnabled(.strategist) || profileStore.isLegacyPersonalInstall) {

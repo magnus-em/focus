@@ -1111,7 +1111,7 @@ final class SocialStore: ObservableObject {
         await registerProfile()
     }
 
-    private func registerProfile() async {
+    func registerProfile() async {
         let base = normalizedServerBaseURL
         guard !base.isEmpty, let url = URL(string: "\(base)/v1/auth/register") else { return }
         var req = URLRequest(url: url)

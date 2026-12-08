@@ -33,6 +33,7 @@ struct TimerView: View {
     @ObservedObject private var streak = FocusStreakStore.shared
     @ObservedObject private var autopilot = AutopilotToast.shared
     @ObservedObject private var social = SocialStore.shared
+    @ObservedObject private var updater = AppUpdater.shared
     @ObservedObject private var profileStore = WorkspaceProfileStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isVisible = false
@@ -153,6 +154,23 @@ struct TimerView: View {
             }
             attention
             controlBar
+            if updater.isUpdaterAllowed, let staged = updater.stagedVersion {
+                Button {
+                    Task { await updater.installAvailableUpdate() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.down.circle.fill").font(.system(size: 11, weight: .semibold))
+                        Text("Focus \(staged) ready · Relaunch now")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(Color.good)
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.good.opacity(0.11)))
+                }
+                .buttonStyle(.plainHit)
+            }
             detailsButton
             if detent == .large {
                 Divider().opacity(0.45)
@@ -248,6 +266,7 @@ struct TimerView: View {
             let isScroll = s.category == "Leisure"
                 || ScreenClassificationPolicy.isSocialFeed(title: s.title)
                 || ScreenClassificationPolicy.isYouTubeHome(title: s.title)
+                || ScreenClassificationPolicy.isNewspaper(title: s.title)
                 || ScreenClassificationPolicy.isPersonalMediaApp(app: s.app, bundle: s.bundleID)
             if isScroll {
                 scrollMins += mins

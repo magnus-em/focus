@@ -222,8 +222,8 @@ final class AppUpdater: ObservableObject {
             await checkForUpdates(userInitiated: false)
         }
 
-        // Poll every 30 minutes (ETag makes unchanged polls free against GitHub's rate limit).
-        checkTimer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in
+        // Poll every 15 minutes (ETag 304 makes unchanged polls free against GitHub's rate limit).
+        checkTimer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 await self?.checkForUpdates(userInitiated: false)
             }
@@ -419,9 +419,9 @@ final class AppUpdater: ObservableObject {
         // Never interrupt an active focus/break timer or timed prep session.
         if isBusyProvider() { return }
 
-        let idleLongEnough = PresenceMonitor.shared.isAway || PresenceMonitor.idleSeconds >= 90
+        let idleLongEnough = PresenceMonitor.shared.isAway || PresenceMonitor.idleSeconds >= 60
         let backgroundReady = !NSApplication.shared.isActive
-            && stagedAt.map({ Date().timeIntervalSince($0) >= 10 * 60 }) == true
+            && stagedAt.map({ Date().timeIntervalSince($0) >= 5 * 60 }) == true
         guard idleLongEnough || backgroundReady else { return }
 
         installing = true

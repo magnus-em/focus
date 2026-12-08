@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import NaturalLanguage
 import CloudKit
 import Combine
@@ -663,8 +664,10 @@ final class ScreenWatcher: ObservableObject {
                                confirmed: learned, uncertain: labelUncertain, at: now)
         }
         let source: String? = labelSource.hasPrefix("your earlier answer") ? "you"
+            : labelSource == "your rule" ? "user-rule"
+            : labelSource == "remote rule" ? "remote-rule"
             : labelSource == "your Focus project rule" ? "rule"
-            : labelSource == "personal media app" ? "app-rule"
+            : (labelSource == "personal media app" || labelSource == "news site") ? "app-rule"
             : ["LeetCode practice site", "coding practice site", "journal app", "visible ML study rule"].contains(labelSource) ? "hard-rule"
             : labelSource.hasPrefix("working context") ? "context"
             : labelSource.hasPrefix("active work thread") ? "thread"
@@ -1896,11 +1899,34 @@ final class ScreenWatcher: ObservableObject {
         let generic = Self.isGeneric(title: title, app: app)
         labelReason = ""
         labelUncertain = false
+        if let ruleMatch = TrackingRulesRegistry.match(app: app, bundle: bundle, title: title, url: url) {
+            let isUser = ruleMatch.rule.source == .user
+            labelSource = isUser ? "your rule" : "remote rule"
+            labelReason = "\(isUser ? "Your rule" : "Focus update rule"): \(ruleMatch.rule.pattern) → \(ruleMatch.rule.action.shortLabel)"
+            switch ruleMatch.rule.action {
+            case .focus:
+                if let cat = ruleMatch.resolvedCategory, candidates.contains(cat) {
+                    return (cat, fallbackSummary)
+                }
+            case .distraction:
+                if candidates.contains("Leisure") {
+                    return ("Leisure", fallbackSummary)
+                }
+            case .ignore:
+                labelUncertain = true
+                return (nil, fallbackSummary)
+            }
+        }
         if WorkspaceTaxonomy.enableFocusProjectAdminRule, candidates.contains("Admin"),
            ScreenClassificationPolicy.isFocusProjectWork(title: title, text: text) {
             labelSource = "your Focus project rule"
             labelReason = "Your rule: work on the Focus project is Admin"
             return ("Admin", fallbackSummary)
+        }
+        if candidates.contains("Leisure"), ScreenClassificationPolicy.isNewspaper(title: title, url: url) {
+            labelSource = "news site"
+            labelReason = "News site or article"
+            return ("Leisure", fallbackSummary)
         }
         if candidates.contains(FocusCategories.leetCode), ScreenClassificationPolicy.isLeetCodePractice(title: title, url: url) {
             labelSource = "LeetCode practice site"
@@ -2144,31 +2170,105 @@ final class ScreenCoach {
     private var lastDistractionCard = Date.distantPast
     private var distractionQuietUntil = Date.distantPast
 
-    func distractionNudge(name: String, minutes: Double, best: Double, returnTo: NSRunningApplication?) {
+    func distractionNudge(
+        name: String,
+        minutes: Double,
+        best: Double,
+        todayDistractorMinutes: Double = 0,
+        driftStart: Date = Date(),
+        driftSeconds: TimeInterval = 10,
+        frontApp: String = "",
+        frontBundle: String = "",
+        frontTitle: String = "",
+        frontURL: String? = nil,
+        returnTo: NSRunningApplication?
+    ) {
+        let cooldown = TrackingRulesRegistry.current.driftConfig.nudgeCooldownSeconds
         guard settings.distractionNudge, let block = focusBlock, !panel.isBusy, !(AwayCoach.shared?.isBusy ?? false),
               Date() > distractionQuietUntil,
-              Date().timeIntervalSince(lastDistractionCard) > 600, ClassCalendar.shared.currentClass() == nil else { return }
+              Date().timeIntervalSince(lastDistractionCard) > cooldown, ClassCalendar.shared.currentClass() == nil else { return }
         lastDistractionCard = Date()
         let m = Int(minutes.rounded())
-        let bestText = best >= minutes + 1 ? "Your best today is \(Int(best.rounded())) min." : "That was your longest today."
-        let card = AwayPromptModel(
-            icon: "arrow.uturn.backward",
-            title: "Back to \(block)?",
-            subtitle: "\(name) ended \(m) min of \(block) without a distraction",
-            question: bestText,
-            keep: "Not now",
-            options: [block], tags: settings.tags
+        let input = DriftNudgePolicy.Input(
+            blockCategory: block,
+            distractorName: name,
+            app: frontApp,
+            bundle: frontBundle,
+            title: frontTitle,
+            url: frontURL,
+            streakMinutes: minutes,
+            bestStreakMinutes: best,
+            todayDistractorMinutes: todayDistractorMinutes,
+            driftSeconds: driftSeconds
         )
+        let copy = DriftNudgePolicy.buildCard(input)
+        let card = AwayPromptModel(
+            icon: copy.icon,
+            title: copy.title,
+            subtitle: copy.subtitle,
+            question: copy.detail,
+            keep: "Snooze 30m",
+            options: [block],
+            tags: settings.tags
+        )
+        card.hideMoreButton = true
         func log(_ answer: String) {
-            Self.logNudge(["kind": "distraction", "by": name, "block": block, "streakMinutes": m, "answer": answer])
+            Self.logNudge([
+                "kind": "distraction",
+                "driftKind": copy.kind.rawValue,
+                "by": name,
+                "block": block,
+                "streakMinutes": m,
+                "todayDistractorMinutes": Int(todayDistractorMinutes.rounded()),
+                "answer": answer,
+            ])
         }
         log("shown")
-        card.onPick = { [weak self] _ in
-            log("back")
-            returnTo?.activate()
-            self?.distractionCardShowing = false
-            self?.panel.dismiss()
+        var actions: [AwayPromptModel.CustomAction] = [
+            AwayPromptModel.CustomAction(title: copy.backTitle, color: categoryColor(block), primary: false) { [weak self] in
+                log("back")
+                returnTo?.activate()
+                self?.distractionCardShowing = false
+                self?.panel.dismiss()
+            },
+            AwayPromptModel.CustomAction(title: copy.breakTitle, color: Color(red: 0.27, green: 0.62, blue: 0.83), primary: false) { [weak self] in
+                guard let self else { return }
+                log("switch-break")
+                self.timer.startManualBreak(minutes: Double(self.settings.shortBreakMinutes), at: driftStart)
+                self.distractionCardShowing = false
+                self.panel.dismiss()
+            },
+        ]
+        if let allowTitle = copy.allowFocusTitle,
+           let suggested = TrackingRuleSet.suggestRule(
+                app: frontApp,
+                bundle: frontBundle,
+                title: frontTitle,
+                url: frontURL,
+                action: .focus(category: block)
+           ) {
+            actions.append(
+                AwayPromptModel.CustomAction(title: allowTitle, color: Color.good, primary: false) { [weak self] in
+                    guard let self else { return }
+                    log("allow-focus-rule")
+                    TrackingRulesStore.shared.addUserRule(suggested)
+                    if !frontBundle.isEmpty && !ScreenWatcher.isGeneric(title: frontTitle, app: frontApp) {
+                        let key = ScreenWatcher.memoryKey(bundle: frontBundle, title: frontTitle)
+                        ScreenWatcher.learn([key], as: block)
+                        self.watcher.relabelRecentSample(memoryKey: key, to: block, since: driftStart.addingTimeInterval(-60))
+                    }
+                    FocusStreakStore.shared.healDistraction()
+                    self.distractionCardShowing = false
+                    self.panel.dismiss()
+                    AutopilotToast.shared.showNotice(
+                        title: "Saved Focus rule",
+                        detail: "\(suggested.pattern) now counts as \(block).",
+                        accent: Color.good
+                    )
+                }
+            )
         }
+        card.customActions = actions
         card.onKeep = { [weak self] in
             log("not now")
             self?.distractionQuietUntil = Date().addingTimeInterval(30 * 60)
@@ -2387,7 +2487,7 @@ final class ScreenCoach {
             if s.category == c {
                 hits += 1; missStreak = 0; start = s.date
                 if !ScreenWatcher.isGeneric(title: s.title, app: s.app) && s.source != "in-app" { keyCounts[s.memoryKey, default: 0] += 1 }
-                let isHardRule = s.source == "hard-rule"
+                let isHardRule = s.source == "hard-rule" || s.source == "user-rule" || s.source == "remote-rule"
                 let isHighConf = s.learned || s.source == "in-app" || isHardRule
                     || s.source == "rule" || s.source == "context" || s.source == "cloud" || s.source == "you"
                 allHardRule = allHardRule && isHardRule

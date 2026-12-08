@@ -9,6 +9,7 @@ import {
   computeDailyPoints,
   computeWeeklyHistory,
   computeWeeklyPodGoal,
+  mergeRemoteConfig,
   redactRibbonPayload,
   sanitizeHeadline,
 } from "../src/protocol.ts";
@@ -154,4 +155,28 @@ test("computeWeeklyHistory builds 7-day consistency rows and redactRibbonPayload
   const t2 = redactRibbonPayload(raw, 2);
   assert.equal(t2.headline, "Lab 4");
   assert.equal(t2.segments[0].category, "Coding");
+});
+
+test("mergeRemoteConfig gives user-scoped rules priority over global rules and preserves defaults", () => {
+  const merged = mergeRemoteConfig(
+    {
+      version: 3,
+      rules: [{ id: "g1", matchKind: "domain", pattern: "nytimes.com" }],
+      driftConfig: { emailGraceSeconds: 90 },
+      minRecommendedVersion: "2.3.1",
+    },
+    {
+      version: 5,
+      rules: [{ id: "u1", matchKind: "domain", pattern: "bcourses.berkeley.edu" }],
+      driftConfig: { nudgeAfterSeconds: 15 },
+    }
+  );
+  assert.equal(merged.version, 5);
+  assert.equal(merged.rules.length, 2);
+  assert.equal(merged.rules[0].id, "u1");
+  assert.equal(merged.rules[1].id, "g1");
+  assert.equal(merged.driftConfig.emailGraceSeconds, 90);
+  assert.equal(merged.driftConfig.nudgeAfterSeconds, 15);
+  assert.equal(merged.driftConfig.nudgeCooldownSeconds, 300);
+  assert.equal(merged.minRecommendedVersion, "2.3.1");
 });

@@ -542,12 +542,22 @@ final class AwayPromptModel: ObservableObject {
     let icon: String
     let title: String
     let subtitle: String
+    struct CustomAction: Identifiable {
+        let id = UUID()
+        let title: String
+        let color: Color
+        let primary: Bool
+        let action: () -> Void
+    }
+
     let question: String
     /// "Still SWE": leave the block as it is.
     let keep: String?
     let options: [String?]
     let tags: [String]
     var endTitle: String?
+    var customActions: [CustomAction] = []
+    var hideMoreButton = false
 
     @Published var showAll = false
     var saveDescription: ((String, String) -> Void)?
@@ -609,10 +619,18 @@ final class AwayPromptModel: ObservableObject {
     var touched = false
 
     /// The first suggestion, as the ↩ shortcut takes it.
-    var acceptTitle: String? { saveDescription == nil ? options.first.map { $0 ?? "Break" } : nil }
+    var acceptTitle: String? {
+        if saveDescription != nil { return nil }
+        if let firstCustom = customActions.first { return firstCustom.title }
+        return options.first.map { $0 ?? "Break" }
+    }
 
     func accept() {
         if saveDescription != nil { submitDescription(); return }
+        if let firstCustom = customActions.first {
+            firstCustom.action()
+            return
+        }
         guard let first = options.first else { return }
         onPick?(first)
     }
@@ -805,27 +823,38 @@ struct AwayPromptView: View {
                 }
 
                 FlowLayout(spacing: 6) {
-                    if let keep = model.keep {
-                        chip(keep, color: .secondary, primary: true) { model.onKeep?() }
-                    }
-                    ForEach(Array(model.options.enumerated()), id: \.offset) { i, o in
-                        chip(o ?? "Break", color: o.map(categoryColor) ?? breakColor, primary: false, isDefault: i == 0) { model.onPick?(o) }
-                    }
-                    if model.showAll {
-                        ForEach(model.tags.filter { t in !model.options.contains { $0 == t } && model.keep != "Still \(t)" }, id: \.self) { t in
-                            chip(t, color: categoryColor(t), primary: false) { model.onPick?(t) }
+                    if !model.customActions.isEmpty {
+                        ForEach(Array(model.customActions.enumerated()), id: \.element.id) { i, act in
+                            chip(act.title, color: act.color, primary: act.primary, isDefault: i == 0) {
+                                act.action()
+                            }
+                        }
+                        if let keep = model.keep {
+                            chip(keep, color: .secondary, primary: true) { model.onKeep?() }
                         }
                     } else {
-                        Button("More…") {
-                            model.touched = true
-                            model.showAll = true
-                            model.onResize?()
+                        if let keep = model.keep {
+                            chip(keep, color: .secondary, primary: true) { model.onKeep?() }
                         }
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Color.secondaryText)
-                        .padding(.horizontal, 12).frame(height: 30)
-                        .background(Capsule().fill(Color.primary.opacity(0.06)))
-                        .buttonStyle(.plainHit)
+                        ForEach(Array(model.options.enumerated()), id: \.offset) { i, o in
+                            chip(o ?? "Break", color: o.map(categoryColor) ?? breakColor, primary: false, isDefault: i == 0) { model.onPick?(o) }
+                        }
+                        if model.showAll {
+                            ForEach(model.tags.filter { t in !model.options.contains { $0 == t } && model.keep != "Still \(t)" }, id: \.self) { t in
+                                chip(t, color: categoryColor(t), primary: false) { model.onPick?(t) }
+                            }
+                        } else if !model.hideMoreButton {
+                            Button("More…") {
+                                model.touched = true
+                                model.showAll = true
+                                model.onResize?()
+                            }
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Color.secondaryText)
+                            .padding(.horizontal, 12).frame(height: 30)
+                            .background(Capsule().fill(Color.primary.opacity(0.06)))
+                            .buttonStyle(.plainHit)
+                        }
                     }
                 }
             }
@@ -851,6 +880,7 @@ struct AwayPromptView: View {
 
     /// The suggested category's color, else orange for "needs you".
     private var tint: Color {
+        if let firstCustom = model.customActions.first { return firstCustom.color }
         if let first = model.options.first { return first.map(categoryColor) ?? breakColor }
         return .orange
     }

@@ -176,9 +176,108 @@ final class WorkspaceProfileStore: ObservableObject {
             return
         }
         var next = profile
+        if let target = next.categories.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }),
+           target.role.isFocus,
+           next.categories.filter({ $0.role.isFocus }).count <= 1 {
+            return
+        }
         next.categories.removeAll { $0.name.caseInsensitiveCompare(name) == .orderedSame }
         next.updatedAt = Date()
+        TrackingRulesStore.shared.clearCategoryReferences(for: name)
         applyEvolvedProfile(next, settings: settings)
+    }
+
+    @discardableResult
+    func renameCategory(from oldName: String, to rawNewName: String, settings: AppSettings) -> Bool {
+        let newName = TaxonomyEvolver.sanitizeCategoryName(rawNewName)
+        guard !newName.isEmpty, oldName.caseInsensitiveCompare(newName) != .orderedSame else { return false }
+        guard !settings.tags.contains(where: { $0.caseInsensitiveCompare(newName) == .orderedSame }) else { return false }
+
+        if profile.isLegacyPersonalInstall {
+            if let idx = settings.tags.firstIndex(of: oldName) { settings.tags[idx] = newName }
+            if let idx = settings.lifeTags.firstIndex(of: oldName) { settings.lifeTags[idx] = newName }
+            if settings.quickStartTag == oldName { settings.quickStartTag = newName }
+            TrackingRulesStore.shared.renameCategoryReferences(from: oldName, to: newName)
+            return true
+        }
+
+        var next = profile
+        guard let idx = next.categories.firstIndex(where: { $0.name.caseInsensitiveCompare(oldName) == .orderedSame }) else {
+            return false
+        }
+        next.categories[idx].name = newName
+        for bIdx in next.bucketNames.indices where next.bucketNames[bIdx].caseInsensitiveCompare(oldName) == .orderedSame {
+            next.bucketNames[bIdx] = newName
+        }
+        next.updatedAt = Date()
+        TrackingRulesStore.shared.renameCategoryReferences(from: oldName, to: newName)
+        applyEvolvedProfile(next, settings: settings)
+        if settings.quickStartTag.caseInsensitiveCompare(oldName) == .orderedSame {
+            settings.quickStartTag = newName
+        }
+        return true
+    }
+
+    @discardableResult
+    func mergeCategory(_ sourceName: String, into targetName: String, settings: AppSettings) -> Bool {
+        guard !profile.isLegacyPersonalInstall,
+              sourceName.caseInsensitiveCompare(targetName) != .orderedSame else { return false }
+        var next = profile
+        guard let srcIdx = next.categories.firstIndex(where: { $0.name.caseInsensitiveCompare(sourceName) == .orderedSame }),
+              let dstIdx = next.categories.firstIndex(where: { $0.name.caseInsensitiveCompare(targetName) == .orderedSame }),
+              next.categories[srcIdx].role.isFocus,
+              next.categories[dstIdx].role.isFocus else { return false }
+
+        let src = next.categories[srcIdx]
+        var dst = next.categories[dstIdx]
+        if !src.classifierHint.isEmpty && !dst.classifierHint.lowercased().contains(src.classifierHint.lowercased()) {
+            dst.classifierHint = dst.classifierHint.isEmpty ? src.classifierHint : "\(dst.classifierHint); \(src.classifierHint)"
+        }
+        let existing = Set(dst.appPriors.map { $0.lowercased() })
+        dst.appPriors.append(contentsOf: src.appPriors.filter { !existing.contains($0.lowercased()) })
+        next.categories[dstIdx] = dst
+        next.categories.remove(at: srcIdx)
+        next.updatedAt = Date()
+        TrackingRulesStore.shared.renameCategoryReferences(from: sourceName, to: dst.name)
+        applyEvolvedProfile(next, settings: settings)
+        return true
+    }
+
+    func updateCategoryHint(for name: String, hint: String) {
+        let cleaned = hint.trimmingCharacters(in: .whitespacesAndNewlines)
+        var next = profile
+        guard let idx = next.categories.firstIndex(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { return }
+        next.categories[idx].classifierHint = cleaned
+        next.updatedAt = Date()
+        commit(next)
+    }
+
+    func switchToSimpleFocus(settings: AppSettings) {
+        guard !profile.isLegacyPersonalInstall else { return }
+        var next = WorkspaceProfile.simpleFocus(
+            userDescription: profile.userLifeDescription,
+            dailyGoalHours: settings.dailyGoal
+        )
+        next.enabledModules = profile.enabledModules
+        next.openWindowOnLaunch = profile.openWindowOnLaunch
+        // Preserve any accumulated appPriors from previous focus categories onto Focus.
+        let extraPriors = profile.categories.filter { $0.role.isFocus }.flatMap(\.appPriors)
+        if !next.categories.isEmpty {
+            let existing = Set(next.categories[0].appPriors.map { $0.lowercased() })
+            next.categories[0].appPriors.append(contentsOf: extraPriors.filter { !existing.contains($0.lowercased()) })
+        }
+        applyEvolvedProfile(next, settings: settings)
+    }
+
+    func finishOnboardingSimpleFocus(userDescription: String, dailyGoalHours: Int = 4, settings: AppSettings) {
+        let next = WorkspaceProfile.simpleFocus(userDescription: userDescription, dailyGoalHours: dailyGoalHours)
+        commit(next)
+        settings.tags = next.tagNames
+        settings.lifeTags = next.lifeTagNames
+        settings.dailyGoal = next.defaultDailyGoalHours
+        settings.quickStartTag = "Focus"
+        settings.hasCompletedOnboarding = true
+        GoalsStore.shared.syncStarterGoalIfUnedited(for: next)
     }
 
     func setCategoryIsLife(_ name: String, isLife: Bool, settings: AppSettings) {

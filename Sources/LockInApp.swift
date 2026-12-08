@@ -256,7 +256,9 @@ struct FocusApp: App {
             return merged
         }
         let profileStore = WorkspaceProfileStore.shared
+        BrowserBridge.syncChromeExtensionIfInstalledOnVersionBump()
         SocialStore.shared.start(timerManager: timer, sessionStore: store, settings: appSettings)
+        TrackingRulesStore.shared.start()
         TaxonomyEvolutionStore.shared.start(settings: appSettings)
         AppUpdater.shared.startBackgroundChecks { [weak timer, weak prep] in
             (timer?.isActive ?? false) || (prep?.isRunning ?? false) || (prep?.activeMock != nil)

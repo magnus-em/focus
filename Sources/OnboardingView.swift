@@ -47,6 +47,7 @@ struct OnboardingView: View {
     @State private var step = 0
     @State private var draftDisplayName: String = ""
     @State private var draftDescription: String = ""
+    @State private var useSimpleFocus = true
     @State private var draftCategories: [String] = []
     @State private var didManuallyEditCategories = false
     @State private var newCategoryInput: String = ""
@@ -68,6 +69,7 @@ struct OnboardingView: View {
     private static let draftStepKey = "onboarding.draftStep"
     private static let draftNameKey = "onboarding.draftName"
     private static let draftDescKey = "onboarding.draftDescription"
+    private static let draftSimpleKey = "onboarding.draftSimpleFocus"
     private static let draftCatsKey = "onboarding.draftCategories"
     private static let draftPlanKey = "onboarding.draftPlan"
 
@@ -172,6 +174,7 @@ struct OnboardingView: View {
         d.set(nextStep, forKey: Self.draftStepKey)
         d.set(draftDisplayName, forKey: Self.draftNameKey)
         d.set(draftDescription, forKey: Self.draftDescKey)
+        d.set(useSimpleFocus, forKey: Self.draftSimpleKey)
         d.set(draftCategories, forKey: Self.draftCatsKey)
         if let plan, let data = try? JSONEncoder().encode(plan) {
             d.set(data, forKey: Self.draftPlanKey)
@@ -185,6 +188,9 @@ struct OnboardingView: View {
         }
         if let desc = d.string(forKey: Self.draftDescKey), !desc.isEmpty {
             draftDescription = desc
+        }
+        if d.object(forKey: Self.draftSimpleKey) != nil {
+            useSimpleFocus = d.bool(forKey: Self.draftSimpleKey)
         }
         if let savedCats = d.stringArray(forKey: Self.draftCatsKey), !savedCats.isEmpty {
             draftCategories = savedCats
@@ -205,6 +211,7 @@ struct OnboardingView: View {
         d.removeObject(forKey: Self.draftStepKey)
         d.removeObject(forKey: Self.draftNameKey)
         d.removeObject(forKey: Self.draftDescKey)
+        d.removeObject(forKey: Self.draftSimpleKey)
         d.removeObject(forKey: Self.draftCatsKey)
         d.removeObject(forKey: Self.draftPlanKey)
     }
@@ -261,6 +268,12 @@ struct OnboardingView: View {
     /// and enriches classifier hints/appPriors silently in the background if Grok is enabled.
     private func advanceFromLifeStep() {
         let desc = trimmedDescription
+        if useSimpleFocus {
+            synthesizedPlan = nil
+            saveDraft(nextStep: 2, plan: nil)
+            withAnimation(.easeInOut(duration: 0.2)) { step = 2 }
+            return
+        }
         let plan = TaxonomyEvolver.makeCustomPlan(categoryNames: draftCategories, description: desc)
         synthesizedPlan = plan
         saveDraft(nextStep: 2, plan: plan)
@@ -302,8 +315,12 @@ struct OnboardingView: View {
         guard !finishing else { return }
         finishing = true
         Task { @MainActor in
-            let plan = synthesizedPlan ?? TaxonomyEvolver.makeCustomPlan(categoryNames: draftCategories, description: trimmedDescription)
-            profileStore.finishOnboardingFromPlan(plan, userDescription: trimmedDescription, settings: settings)
+            if useSimpleFocus {
+                profileStore.finishOnboardingSimpleFocus(userDescription: trimmedDescription, settings: settings)
+            } else {
+                let plan = synthesizedPlan ?? TaxonomyEvolver.makeCustomPlan(categoryNames: draftCategories, description: trimmedDescription)
+                profileStore.finishOnboardingFromPlan(plan, userDescription: trimmedDescription, settings: settings)
+            }
             clearDraft()
 
             if !trimmedName.isEmpty {
@@ -604,55 +621,79 @@ struct OnboardingView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("Categories Focus will track")
+                    Text("How should Focus organize your timeline?")
                         .font(.system(size: 13, weight: .semibold))
                     Spacer()
-                    if Coach.client != nil && trimmedDescription.count >= 10 {
-                        Button {
-                            suggestCategoriesWithAI()
-                        } label: {
-                            HStack(spacing: 5) {
-                                if suggestingWithAI {
-                                    ProgressView().controlSize(.mini)
-                                } else {
-                                    Image(systemName: "sparkles").font(.system(size: 10.5, weight: .semibold))
+                }
+
+                HStack(spacing: 8) {
+                    modeChoiceButton(
+                        selected: useSimpleFocus,
+                        title: "Simple: Focus vs. Distractions",
+                        subtitle: "Recommended · no categories to maintain; Focus pieces together what you worked on automatically."
+                    ) {
+                        useSimpleFocus = true
+                    }
+                    modeChoiceButton(
+                        selected: !useSimpleFocus,
+                        title: "Custom categories",
+                        subtitle: "Track separate colored buckets on your timeline & Circle."
+                    ) {
+                        useSimpleFocus = false
+                    }
+                }
+
+                if !useSimpleFocus {
+                    HStack {
+                        Text("Categories Focus will track")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Spacer()
+                        if Coach.client != nil && trimmedDescription.count >= 10 {
+                            Button {
+                                suggestCategoriesWithAI()
+                            } label: {
+                                HStack(spacing: 5) {
+                                    if suggestingWithAI {
+                                        ProgressView().controlSize(.mini)
+                                    } else {
+                                        Image(systemName: "sparkles").font(.system(size: 10.5, weight: .semibold))
+                                    }
+                                    Text(suggestingWithAI ? "Suggesting…" : "Suggest from description")
+                                        .font(.system(size: 11, weight: .medium))
                                 }
-                                Text(suggestingWithAI ? "Suggesting…" : "Suggest from description")
-                                    .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(accent)
+                            }
+                            .buttonStyle(.plainHit)
+                            .disabled(suggestingWithAI)
+                        }
+                    }
+
+                    FlowLayout(spacing: 7) {
+                        ForEach(draftCategories, id: \.self) { cat in
+                            HStack(spacing: 5) {
+                                Text(cat)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                if draftCategories.count > TaxonomyEvolver.minFocusCategories {
+                                    Button {
+                                        removeCategory(cat)
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundStyle(accent.opacity(0.75))
+                                    }
+                                    .buttonStyle(.plainHit)
+                                    .help("Remove \(cat)")
+                                }
                             }
                             .foregroundStyle(accent)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(accent.opacity(0.12)))
                         }
-                        .buttonStyle(.plainHit)
-                        .disabled(suggestingWithAI)
                     }
-                }
 
-                FlowLayout(spacing: 7) {
-                    ForEach(draftCategories, id: \.self) { cat in
-                        HStack(spacing: 5) {
-                            Text(cat)
-                                .font(.system(size: 12.5, weight: .semibold))
-                            if draftCategories.count > TaxonomyEvolver.minFocusCategories {
-                                Button {
-                                    removeCategory(cat)
-                                } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .foregroundStyle(accent.opacity(0.75))
-                                }
-                                .buttonStyle(.plainHit)
-                                .help("Remove \(cat)")
-                            }
-                        }
-                        .foregroundStyle(accent)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(accent.opacity(0.12)))
-                    }
-                }
-
-                if draftCategories.count < TaxonomyEvolver.maxFocusCategories {
-                    HStack(spacing: 8) {
+                    if draftCategories.count < TaxonomyEvolver.maxFocusCategories {
+                        HStack(spacing: 8) {
                         TextField("Add your own category (e.g. Lab, Psets, Writing)…", text: $newCategoryInput)
                             .textFieldStyle(.plain)
                             .font(.system(size: 12.5))
@@ -672,15 +713,18 @@ struct OnboardingView: View {
                         .buttonStyle(.plainHit)
                         .disabled(newCategoryInput.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
+                    }
                 }
 
-                if let err = categoryInputError {
+                if !useSimpleFocus, let err = categoryInputError {
                     Text(err)
                         .font(.system(size: 11))
                         .foregroundStyle(Color.attention)
                 }
 
-                Text("These categories are what appear on your daily timeline — and what gets shared with friends in Circle. Everyday life (Meals, Break, Sleep, Admin, Leisure/scrolling) is tracked automatically, and you can refine categories at the end of any day.")
+                Text(useSimpleFocus
+                     ? "Focus tracks your focused work vs. distractions (news, aimless email, social feeds, unrelated YouTube) and automatically lists the papers, repos, and apps you actually worked on. You can add custom categories or rules anytime after setup."
+                     : "These categories are what appear on your daily timeline — and what gets shared with friends in Circle. You can add, rename, merge, or switch to Simple Focus anytime after setup.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -688,6 +732,38 @@ struct OnboardingView: View {
             .padding(14)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.04)))
         }
+    }
+
+    private func modeChoiceButton(selected: Bool, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(selected ? accent : Color.secondaryText)
+                    Text(title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                }
+                Text(subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(selected ? accent.opacity(0.10) : Color.primary.opacity(0.04))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(selected ? accent.opacity(0.5) : Color.primary.opacity(0.08), lineWidth: 1)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .buttonStyle(.plainHit)
     }
 
     // MARK: - Step 2: Screen Verification & Starter Categories Preview
@@ -709,28 +785,43 @@ struct OnboardingView: View {
                     Image(systemName: "sparkles")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(accent)
-                    Text("Focus will start watching for")
+                    Text(useSimpleFocus ? "Simple Focus tracking ready" : "Focus will start watching for")
                         .font(.system(size: 13, weight: .semibold))
                     Spacer()
-                    Text("Adapts automatically")
+                    Text("Change anytime")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Color.secondaryText)
                 }
 
-                FlowLayout(spacing: 8) {
-                    ForEach(plan.categories) { cat in
-                        Text(cat.name)
+                if useSimpleFocus {
+                    HStack(spacing: 8) {
+                        Text("Focus")
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(accent)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, 11).padding(.vertical, 5)
                             .background(Capsule().fill(accent.opacity(0.12)))
+                        Text("vs. News, Email, Social & Unrelated YouTube")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.secondaryText)
+                    }
+                } else {
+                    FlowLayout(spacing: 8) {
+                        ForEach(plan.categories) { cat in
+                            Text(cat.name)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(accent)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(accent.opacity(0.12)))
+                        }
                     }
                 }
 
-                Text(plan.enableCourses
-                     ? "Calendar classes & exams enabled too. Focus will refine these categories and learn your tools automatically as you work."
-                     : "Focus will refine these categories and learn your apps, papers, and repos automatically as you work.")
+                Text(useSimpleFocus
+                     ? "Focus will automatically piece together the papers, repos, and apps you actually worked on — and nudge you honestly if you drift into news, aimless email, or unrelated YouTube."
+                     : (plan.enableCourses
+                        ? "Calendar classes & exams enabled too. Focus will refine these categories and learn your tools automatically as you work."
+                        : "Focus will refine these categories and learn your apps, papers, and repos automatically as you work."))
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)

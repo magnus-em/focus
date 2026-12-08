@@ -156,6 +156,7 @@ struct DayCalendarPage: View {
     @ObservedObject private var profileStore = WorkspaceProfileStore.shared
     @ObservedObject private var evolution = TaxonomyEvolutionStore.shared
     @ObservedObject private var coachWorker = CoachDayWorker.shared
+    @ObservedObject private var rulesStore = TrackingRulesStore.shared
     @ObservedObject var model: DayStoryModel
     let day: Date
     let focusMinutes: Double
@@ -169,6 +170,7 @@ struct DayCalendarPage: View {
     let edit: ([DayEdit], String) -> Void
     let openCoach: () -> Void
     var openReview: (() -> Void)? = nil
+    var openCategoriesRules: ((CategoryRulesSheet.Tab) -> Void)? = nil
     var prep: PrepStore? = nil
     var openPrep: (() -> Void)? = nil
 
@@ -1497,6 +1499,7 @@ struct DayCalendarPage: View {
                 }
             }
             timeBars
+            workDigestSideCard
             screenTruthSideCard
             if !profileStore.isLegacyPersonalInstall && isToday {
                 adaptiveCategoriesSideCard
@@ -1529,24 +1532,113 @@ struct DayCalendarPage: View {
         }
     }
 
+    @ViewBuilder
+    private var workDigestSideCard: some View {
+        let focusSet = Set(profileStore.profile.focusTagNames)
+        let spans = ScreenWatcher.shared.spans(from: dayStart, to: limit)
+            .filter { !$0.bundleID.hasPrefix("ios:") && !ScreenWatcher.isOwnBundle($0.bundleID) && $0.summary != "Private" }
+            .map {
+                WorkDigest.SpanInput(
+                    start: max($0.start, dayStart),
+                    end: min($0.end, limit),
+                    app: $0.app,
+                    bundle: $0.bundleID,
+                    title: $0.title,
+                    url: nil,
+                    summary: $0.summary,
+                    category: $0.category
+                )
+            }
+        let items = WorkDigest.build(from: spans, focusCategories: focusSet, minMinutes: 2, limit: 6)
+        if !items.isEmpty && !profileStore.isLegacyPersonalInstall {
+            card {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("What you worked on").font(.system(size: 14, weight: .semibold))
+                    Text("Pieced together automatically from your screen")
+                        .font(.system(size: 11.5)).foregroundStyle(Color.secondaryText)
+                }
+                ForEach(items) { item in
+                    HStack(alignment: .center, spacing: 8) {
+                        Circle().fill(categoryColor(item.category)).frame(width: 6, height: 6)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.title)
+                                .font(.system(size: 12, weight: .medium))
+                                .lineLimit(1)
+                            Text(item.subtitle)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Color.secondaryText)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Text(durationText(minutes: item.minutes))
+                            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(Color.secondaryText)
+                        Menu {
+                            if let rule = TrackingRuleSet.suggestRule(
+                                app: item.app, bundle: item.bundle, title: item.sampleTitle,
+                                url: item.sampleURL, action: .focus(category: item.category)
+                            ) {
+                                Button("Always count as Focus") {
+                                    rulesStore.addUserRule(rule)
+                                    AutopilotToast.shared.showNotice(
+                                        title: "Saved Focus rule",
+                                        detail: "\(rule.pattern) always counts as Focus.",
+                                        accent: Color.good
+                                    )
+                                }
+                            }
+                            if let distRule = TrackingRuleSet.suggestRule(
+                                app: item.app, bundle: item.bundle, title: item.sampleTitle,
+                                url: item.sampleURL, action: .distraction(label: item.app)
+                            ) {
+                                Button("Mark as Distraction") {
+                                    rulesStore.addUserRule(distRule)
+                                    AutopilotToast.shared.showNotice(
+                                        title: "Saved Distraction rule",
+                                        detail: "\(distRule.pattern) now triggers drift alerts.",
+                                        accent: Color.attention
+                                    )
+                                }
+                            }
+                            if let openCategoriesRules {
+                                Divider()
+                                Button("Manage categories & rules…") { openCategoriesRules(.categories) }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.secondaryText)
+                                .frame(width: 20, height: 20)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                    }
+                }
+            }
+        }
+    }
+
     private var adaptiveCategoriesSideCard: some View {
         let focusTags = profileStore.profile.focusTagNames
+        let simple = profileStore.profile.isSimpleFocusMode
+        let ruleCount = rulesStore.userRules.count + rulesStore.remoteRules.count
         return card {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Tracked categories").font(.system(size: 14, weight: .semibold))
-                    Text("Shown on your timeline & shared in Circle")
+                    Text(simple ? "Focus & rules" : "Categories & rules").font(.system(size: 14, weight: .semibold))
+                    Text(simple
+                         ? "Simple Focus vs. Distractions · \(ruleCount) custom rule\(ruleCount == 1 ? "" : "s")"
+                         : "Shown on your timeline & shared in Circle")
                         .font(.system(size: 11.5)).foregroundStyle(Color.secondaryText)
                 }
                 Spacer(minLength: 4)
-                Button(evolution.refining ? "Refining…" : "Refine") {
-                    Task { await evolution.refineNow(trigger: "today-card") }
+                if let openCategoriesRules {
+                    Button("Manage…") { openCategoriesRules(.categories) }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .buttonStyle(.plainHit)
                 }
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-                .buttonStyle(.plainHit)
-                .disabled(evolution.refining)
-                .help("Ask Focus to review today's activity and see if your categories should be refined")
             }
             FlowLayout(spacing: 6) {
                 ForEach(focusTags, id: \.self) { tag in
@@ -1558,26 +1650,42 @@ struct DayCalendarPage: View {
                     .background(Capsule().fill(categoryColor(tag).opacity(0.11)))
                 }
             }
-            if !evolution.lastStatus.isEmpty {
+            if !evolution.lastStatus.isEmpty && !simple {
                 Text(evolution.lastStatus)
                     .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("At the end of the day, hit Refine (or edit in Settings) to see whether Focus should add or adjust categories.")
+                Text(simple
+                     ? "Add categories, rename them, or teach Focus custom website/app rules anytime — without redoing setup."
+                     : "Add, rename, merge categories, or teach Focus custom website/app rules anytime.")
                     .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let openReview {
-                Button {
-                    openReview()
-                } label: {
-                    Label("End-of-day review", systemImage: "moon.stars")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color.primary)
-                        .padding(.horizontal, 11).frame(height: 30)
-                        .background(Capsule().fill(Color.primary.opacity(0.07)))
+            HStack(spacing: 8) {
+                if let openReview {
+                    Button {
+                        openReview()
+                    } label: {
+                        Label("End-of-day review", systemImage: "moon.stars")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 10).frame(height: 28)
+                            .background(Capsule().fill(Color.primary.opacity(0.07)))
+                    }
+                    .buttonStyle(.plainHit)
                 }
-                .buttonStyle(.plainHit)
+                if let openCategoriesRules {
+                    Button {
+                        openCategoriesRules(.diagnostics)
+                    } label: {
+                        Label("Report issue", systemImage: "ladybug")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color.secondaryText)
+                            .padding(.horizontal, 10).frame(height: 28)
+                            .background(Capsule().fill(Color.primary.opacity(0.05)))
+                    }
+                    .buttonStyle(.plainHit)
+                }
             }
         }
     }

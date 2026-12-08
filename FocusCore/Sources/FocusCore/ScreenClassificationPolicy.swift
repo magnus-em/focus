@@ -470,11 +470,11 @@ public enum ScreenClassificationPolicy {
     public static func isPersonalMediaApp(app: String, bundle: String = "") -> Bool {
         let b = bundle.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         if ["com.apple.photos", "com.apple.photobooth", "com.apple.music", "com.apple.tv",
-            "com.apple.podcasts", "com.apple.chess", "com.spotify.client", "com.valvesoftware.steam"].contains(b) {
+            "com.apple.podcasts", "com.apple.news", "com.apple.chess", "com.spotify.client", "com.valvesoftware.steam"].contains(b) {
             return true
         }
         return ["photos", "photo booth", "music", "apple music", "tv", "apple tv",
-                "podcasts", "spotify", "chess", "steam"].contains(normalized(app))
+                "podcasts", "news", "apple news", "spotify", "chess", "steam"].contains(normalized(app))
     }
 
     public static func isSocialFeed(title: String) -> Bool {
@@ -516,10 +516,16 @@ public enum ScreenClassificationPolicy {
             .contains { containsWordBeginning($0, in: title) }
     }
 
-    public static func isMailThread(app: String, title: String) -> Bool {
+    public static func isMailThread(app: String, title: String, url: String? = nil) -> Bool {
         let title = normalized(String(title.prefix(240)))
-        return ["mail", "outlook"].contains(normalized(app))
-            || ["- gmail", "university mail", "- outlook", "- mail", "- berkeley mail", "bmail"].contains(where: title.hasSuffix)
+        if let host = TrackingRuleSet.normalizedHost(from: url) {
+            if ["mail.google.com", "outlook.live.com", "outlook.office.com", "outlook.office365.com",
+                "mail.yahoo.com", "app.fastmail.com", "mail.proton.me", "superhuman.com"].contains(host) {
+                return true
+            }
+        }
+        return ["mail", "outlook", "spark", "superhuman", "mimestream", "airmail"].contains(normalized(app))
+            || ["- gmail", "university mail", "- outlook", "- mail", "- berkeley mail", "bmail", "- fastmail", "- proton mail"].contains(where: title.hasSuffix)
             || title.contains("yale.edu - yale university")
             || title.contains("berkeley.edu - ")
             || title.contains("gmail.com - gmail")
@@ -807,15 +813,29 @@ public enum ScreenClassificationPolicy {
                 "new yorker", "popular science", "smithsonian magazine"].contains { title.hasSuffix($0) }
     }
 
-    public static func isNewspaper(title: String) -> Bool {
+    public static func isNewspaper(title: String, url: String? = nil) -> Bool {
+        if let host = TrackingRuleSet.normalizedHost(from: url) {
+            let newsHosts = [
+                "nytimes.com", "wsj.com", "washingtonpost.com", "theguardian.com", "bbc.com", "bbc.co.uk",
+                "cnn.com", "reuters.com", "apnews.com", "bloomberg.com", "economist.com", "ft.com",
+                "politico.com", "axios.com", "vox.com", "slate.com",
+                "theverge.com", "techcrunch.com", "nypost.com", "latimes.com", "usatoday.com",
+                "nbcnews.com", "abcnews.go.com", "cbsnews.com", "foxnews.com", "espn.com", "bleacherreport.com",
+                "news.google.com", "news.yahoo.com", "drudgereport.com",
+            ]
+            if newsHosts.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
+                return true
+            }
+        }
         let title = normalized(String(title.prefix(240)))
         if title.hasPrefix("opinion |") || title.hasPrefix("opinion:") { return true }
         let papers = ["the new york times", "nytimes.com", "the washington post", "the wall street journal", "wsj",
-                      "the guardian", "bbc news", "cnn", "reuters", "bloomberg", "politico", "axios", "financial times",
+                      "the guardian", "bbc news", "bbc", "cnn", "reuters", "bloomberg", "politico", "axios", "financial times",
                       "the economist", "los angeles times", "usa today", "nbc news", "abc news", "cbs news", "fox news", "ap news",
-                      "the verge", "the new york post", "yale daily news"]
+                      "the verge", "techcrunch", "vox", "slate", "espn", "the new york post",
+                      "yale daily news", "google news"]
         // 11/23: WSJ's front page, Chrome-cut to "The Wall Street Journal - Brea…mic News…", was Reading.
-        return papers.contains { title.hasSuffix(" - \($0)") || title.hasSuffix(" | \($0)") || title.hasSuffix(" — \($0)")
+        return papers.contains { title == $0 || title.hasSuffix(" - \($0)") || title.hasSuffix(" | \($0)") || title.hasSuffix(" — \($0)")
             || title.hasPrefix("\($0) - ") || title.hasPrefix("\($0) | ") }
     }
 

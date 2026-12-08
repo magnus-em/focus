@@ -1049,6 +1049,7 @@ struct EveningReviewView: View {
     @State private var entry = EveningEntry()
     @State private var saved = false
     @State private var newCategoryName = ""
+    @State private var showCategoryRules = false
 
     private let day = Calendar.current.startOfDay(for: Date())
     private var dayEnd: Date { Calendar.current.date(byAdding: .day, value: 1, to: day)! }
@@ -1094,6 +1095,9 @@ struct EveningReviewView: View {
         .foregroundStyle(Color.primary)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { if let e = EveningLog.entry(for: day) { entry = e } }
+        .sheet(isPresented: $showCategoryRules) {
+            CategoryRulesSheet(settings: settings, initialTab: .categories)
+        }
     }
 
     private var list: some View {
@@ -1329,6 +1333,8 @@ struct EveningReviewView: View {
                         .controlSize(.small)
                         .disabled(newCategoryName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Spacer(minLength: 4)
+                    Button("Manage rules…") { showCategoryRules = true }
+                        .controlSize(.small)
                     Button(evolution.refining ? "Reviewing…" : "Refine with AI") {
                         Task { await evolution.refineNow(trigger: "evening-review") }
                     }

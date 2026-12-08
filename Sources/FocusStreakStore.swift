@@ -48,6 +48,37 @@ final class FocusStreakStore: ObservableObject {
     /// The app you were studying in, to go back to.
     private(set) var studyApp: NSRunningApplication?
     private var savedAt = Date.distantPast
+    /// Cumulative live distraction seconds recorded today per distractor name, supplementing archived spans.
+    private var liveDistractorDay: String = ""
+    private var liveDistractorSeconds: [String: TimeInterval] = [:]
+
+    /// Immediately clears an active distraction break (e.g. after user clicks "This is Focus" on a drift card).
+    func healDistraction(now: Date = Date()) {
+        live.distractionStart = nil
+        live.distractionName = nil
+        live.brokeMinutes = nil
+        live.nudged = false
+        if live.streakStart == nil { live.streakStart = now }
+        away = nil
+        since = live.streakStart
+        save()
+    }
+
+    func todayDistractionMinutes(for name: String, at now: Date = Date()) -> Double {
+        let startOfDay = Calendar.current.startOfDay(for: now)
+        let spans = ScreenWatcher.shared.spans(from: startOfDay, to: now)
+        let life = Set(ScreenCoach.shared?.appSettings.lifeTags ?? []).union(["Leisure", "Admin", "Social", "Meals"])
+        var archivedSec: TimeInterval = 0
+        for s in spans where s.active != false && !ScreenWatcher.isOwnBundle(s.bundleID) {
+            guard let c = s.category, c == "Break" || life.contains(c) else { continue }
+            let n = FocusStreak.name(app: s.app, title: s.title, url: nil, category: c, labelSource: s.source)
+            if n.caseInsensitiveCompare(name) == .orderedSame {
+                archivedSec += max(0, min(s.end, now).timeIntervalSince(max(s.start, startOfDay)))
+            }
+        }
+        let liveSec = liveDistractorSeconds[name] ?? 0
+        return max(archivedSec, liveSec) / 60
+    }
 
     private init() {
         live = (UserDefaults.standard.data(forKey: Self.key)).flatMap { try? JSONDecoder().decode(FocusStreak.Live.self, from: $0) }
@@ -56,6 +87,10 @@ final class FocusStreakStore: ObservableObject {
 
     func tick(front: WindowTimelineRecorder.Front?, now: Date = Date()) {
         let day = CoachDay.dayKey(now)
+        if liveDistractorDay != day {
+            liveDistractorDay = day
+            liveDistractorSeconds = [:]
+        }
         var kind: FocusStreak.Kind?
         var seen: Reading?
         if let front, let block = ScreenCoach.shared?.focusBlock, !PresenceMonitor.shared.isAway {
@@ -82,7 +117,26 @@ final class FocusStreakStore: ObservableObject {
                 studyApp = app
             }
         }
-        let event = live.tick(now, kind: kind, day: day)
+        let driftCfg = TrackingRulesRegistry.current.driftConfig
+        var nudgeAfter = driftCfg.nudgeAfterSeconds
+        if case .distraction(let distName) = kind {
+            liveDistractorSeconds[distName, default: 0] += 1
+            let distKind = DriftNudgePolicy.classify(
+                name: distName,
+                app: front?.app ?? "",
+                bundle: front?.bundle ?? "",
+                title: front?.title ?? "",
+                url: front?.url
+            )
+            nudgeAfter = DriftNudgePolicy.graceSeconds(for: distKind, config: driftCfg)
+        }
+        let event = live.tick(
+            now,
+            kind: kind,
+            day: day,
+            nudgeAfter: nudgeAfter,
+            worthProtecting: driftCfg.worthProtectingSeconds
+        )
         if seen != reading { reading = seen }
         let isFocusing = kind != nil
         if isFocusing != focusing { focusing = isFocusing }
@@ -99,8 +153,22 @@ final class FocusStreakStore: ObservableObject {
             SyncLog.event("focusStreakBroke", ["by": name, "minutes": Int(minutes)])
             save()
         case .nudge(let name, let minutes):
-            ScreenCoach.shared?.distractionNudge(name: name, minutes: minutes, best: live.best(at: now, day: day) / 60,
-                                                 returnTo: studyApp)
+            let driftStart = live.distractionStart ?? now.addingTimeInterval(-nudgeAfter)
+            let driftSecs = max(1, now.timeIntervalSince(driftStart))
+            let todayMins = todayDistractionMinutes(for: name, at: now)
+            ScreenCoach.shared?.distractionNudge(
+                name: name,
+                minutes: minutes,
+                best: live.best(at: now, day: day) / 60,
+                todayDistractorMinutes: todayMins,
+                driftStart: driftStart,
+                driftSeconds: driftSecs,
+                frontApp: front?.app ?? "",
+                frontBundle: front?.bundle ?? "",
+                frontTitle: front?.title ?? "",
+                frontURL: front?.url,
+                returnTo: studyApp
+            )
         case .back:
             ScreenCoach.shared?.distractionEnded()
         case nil:
@@ -118,16 +186,23 @@ final class FocusStreakStore: ObservableObject {
     /// then the same title within 4 h, else whatever it last read in the same app in the last minute.
     private func label(for f: WindowTimelineRecorder.Front, now: Date) -> (String?, String?, ScreenSample?) {
         if ScreenWatcher.privateApps.contains(f.bundle) { return (WindowTimeline.privateCategory, nil, nil) }
+        let title = f.title ?? ""
+        let url = f.url
+        if let ruleMatch = TrackingRulesRegistry.match(app: f.app, bundle: f.bundle, title: title, url: url) {
+            return (ruleMatch.resolvedCategory, ruleMatch.sourceTag, nil)
+        }
         if ScreenClassificationPolicy.isPersonalMediaApp(app: f.app, bundle: f.bundle) {
             return ("Leisure", "instant-distraction", nil)
         }
-        let title = f.title ?? ""
-        let url = f.url
         if !title.isEmpty || (url?.isEmpty == false) {
             if ScreenClassificationPolicy.isYouTubeHome(title: title)
                 || ScreenClassificationPolicy.isSocialFeed(title: title)
+                || ScreenClassificationPolicy.isNewspaper(title: title, url: url)
                 || Tier0ScreenClassifier.isDistractionURL(url) {
                 return ("Leisure", "instant-distraction", nil)
+            }
+            if ScreenClassificationPolicy.isMailThread(app: f.app, title: title, url: url) {
+                return ("Admin", "instant-mail", nil)
             }
         }
         let samples = ScreenWatcher.shared.samples

@@ -148,6 +148,7 @@ final class DayStoryModel: ObservableObject {
             let isScrollTrap = cat == "Leisure"
                 || ScreenClassificationPolicy.isSocialFeed(title: l.segment.title ?? "")
                 || ScreenClassificationPolicy.isYouTubeHome(title: l.segment.title ?? "")
+                || ScreenClassificationPolicy.isNewspaper(title: l.segment.title ?? "", url: l.segment.url)
                 || Tier0ScreenClassifier.isDistractionURL(l.segment.url)
                 || ScreenClassificationPolicy.isPersonalMediaApp(app: l.segment.app, bundle: l.segment.bundle)
             if isScrollTrap && dur >= FocusStreak.minDistraction {

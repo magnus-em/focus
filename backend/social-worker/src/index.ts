@@ -4,7 +4,9 @@ import {
   computeDailyPoints,
   computeWeeklyHistory,
   computeWeeklyPodGoal,
+  mergeRemoteConfig,
   redactRibbonPayload,
+  type RemoteConfigJSON,
 } from "./protocol";
 
 export { PodRoom };
@@ -14,7 +16,47 @@ export interface Env {
   DB?: D1Database;
   ALLOW_DEV_AUTH?: string;
   AUTH_SECRET?: string;
+  ADMIN_SECRET?: string;
   DOWNLOAD_URL?: string;
+}
+
+async function verifyAdminKey(request: Request, env: Env): Promise<boolean> {
+  const expected = (env.ADMIN_SECRET || env.AUTH_SECRET || "").trim();
+  const provided = (request.headers.get("X-Focus-Admin-Key") ?? "").trim();
+  if (!expected || !provided) return false;
+  const enc = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(expected)),
+    crypto.subtle.digest("SHA-256", enc.encode(provided)),
+  ]);
+  const ba = new Uint8Array(a);
+  const bb = new Uint8Array(b);
+  let diff = 0;
+  for (let i = 0; i < ba.length; i++) diff |= ba[i] ^ bb[i];
+  return diff === 0;
+}
+
+async function ensureOpsTables(db: D1Database): Promise<void> {
+  await db.batch([
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS remote_config (
+        scope TEXT PRIMARY KEY,
+        payload_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS diagnostics_reports (
+        report_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        display_name TEXT NOT NULL DEFAULT '',
+        app_version TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        payload_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`
+    ),
+  ]);
 }
 
 const DEFAULT_DOWNLOAD_URL = "https://github.com/magnus-em/focus/releases/latest/download/Focus.dmg";
@@ -164,9 +206,157 @@ export default {
       return Response.json({ userId, displayName, token });
     }
 
+    // GET /v1/config — Over-the-air hot-fix rules & drift thresholds (merges global + optional ?userId=)
+    if (request.method === "GET" && url.pathname === "/v1/config") {
+      const requestedUserId = (url.searchParams.get("userId") ?? "").trim();
+      let globalCfg: RemoteConfigJSON | null = null;
+      let userCfg: RemoteConfigJSON | null = null;
+      if (env.DB) {
+        try {
+          await ensureOpsTables(env.DB);
+          const gRow = await env.DB.prepare("SELECT payload_json, updated_at FROM remote_config WHERE scope = 'global'")
+            .first<{ payload_json: string; updated_at: string }>();
+          if (gRow) {
+            globalCfg = { ...(JSON.parse(gRow.payload_json) as RemoteConfigJSON), updatedAt: gRow.updated_at };
+          }
+          if (requestedUserId) {
+            const uRow = await env.DB.prepare("SELECT payload_json, updated_at FROM remote_config WHERE scope = ?")
+              .bind(requestedUserId)
+              .first<{ payload_json: string; updated_at: string }>();
+            if (uRow) {
+              userCfg = { ...(JSON.parse(uRow.payload_json) as RemoteConfigJSON), updatedAt: uRow.updated_at };
+            }
+          }
+        } catch {
+          // Return clean default config rather than breaking clients.
+        }
+      }
+      const merged = mergeRemoteConfig(globalCfg, userCfg);
+      return Response.json(merged, {
+        headers: { "Cache-Control": "public, max-age=60" },
+      });
+    }
+
+    // PUT /v1/admin/config — Push OTA rules/thresholds globally or for a specific userId (admin key required)
+    if (request.method === "PUT" && url.pathname === "/v1/admin/config") {
+      if (!(await verifyAdminKey(request, env))) {
+        return Response.json({ error: "Forbidden" }, { status: 403 });
+      }
+      if (!env.DB) return Response.json({ error: "Database binding not configured" }, { status: 503 });
+      await ensureOpsTables(env.DB);
+      const scope = (url.searchParams.get("scope") ?? "global").trim() || "global";
+      const raw = await request.text();
+      if (raw.length > 65_536) return Response.json({ error: "Config payload too large" }, { status: 413 });
+      let parsed: RemoteConfigJSON;
+      try {
+        parsed = JSON.parse(raw) as RemoteConfigJSON;
+      } catch {
+        return Response.json({ error: "Invalid JSON" }, { status: 400 });
+      }
+      const now = new Date().toISOString();
+      parsed.updatedAt = now;
+      await env.DB.prepare(
+        `INSERT INTO remote_config (scope, payload_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(scope) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at`
+      )
+        .bind(scope, JSON.stringify(parsed), now)
+        .run();
+      return Response.json({ ok: true, scope, updatedAt: now });
+    }
+
+    // GET /v1/admin/diagnostics — Pull recent user-submitted privacy-safe diagnostic bundles (admin key required)
+    if (request.method === "GET" && url.pathname === "/v1/admin/diagnostics") {
+      if (!(await verifyAdminKey(request, env))) {
+        return Response.json({ error: "Forbidden" }, { status: 403 });
+      }
+      if (!env.DB) return Response.json({ error: "Database binding not configured" }, { status: 503 });
+      await ensureOpsTables(env.DB);
+      const reportId = (url.searchParams.get("id") ?? "").trim();
+      if (reportId) {
+        const row = await env.DB.prepare(
+          "SELECT report_id, user_id, display_name, app_version, note, payload_json, created_at FROM diagnostics_reports WHERE report_id = ?"
+        )
+          .bind(reportId)
+          .first<{
+            report_id: string;
+            user_id: string;
+            display_name: string;
+            app_version: string;
+            note: string;
+            payload_json: string;
+            created_at: string;
+          }>();
+        if (!row) return Response.json({ error: "Report not found" }, { status: 404 });
+        return Response.json({
+          reportId: row.report_id,
+          userId: row.user_id,
+          displayName: row.display_name,
+          appVersion: row.app_version,
+          note: row.note,
+          createdAt: row.created_at,
+          payload: JSON.parse(row.payload_json),
+        });
+      }
+      const limit = Math.max(1, Math.min(50, Number(url.searchParams.get("limit") ?? 15)));
+      const rows = await env.DB.prepare(
+        "SELECT report_id, user_id, display_name, app_version, note, created_at FROM diagnostics_reports ORDER BY created_at DESC LIMIT ?"
+      )
+        .bind(limit)
+        .all<{
+          report_id: string;
+          user_id: string;
+          display_name: string;
+          app_version: string;
+          note: string;
+          created_at: string;
+        }>();
+      return Response.json({
+        reports: rows.results.map((r) => ({
+          reportId: r.report_id,
+          userId: r.user_id,
+          displayName: r.display_name,
+          appVersion: r.app_version,
+          note: r.note,
+          createdAt: r.created_at,
+        })),
+      });
+    }
+
     const identity = await authenticate(request, env);
     if (!identity) {
       return Response.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    // POST /v1/diagnostics — 1-click user-submitted privacy-safe troubleshooting report
+    if (request.method === "POST" && url.pathname === "/v1/diagnostics") {
+      if (!env.DB) return Response.json({ error: "Database binding not configured" }, { status: 503 });
+      await ensureOpsTables(env.DB);
+      const raw = await request.text();
+      if (raw.length > 131_072) return Response.json({ error: "Diagnostics payload too large" }, { status: 413 });
+      let parsed: { appVersion?: string; note?: string };
+      try {
+        parsed = JSON.parse(raw) as { appVersion?: string; note?: string };
+      } catch {
+        return Response.json({ error: "Invalid JSON" }, { status: 400 });
+      }
+      const reportId = `diag_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO diagnostics_reports (report_id, user_id, display_name, app_version, note, payload_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          reportId,
+          identity.userId,
+          identity.displayName,
+          String(parsed.appVersion ?? "").slice(0, 32),
+          String(parsed.note ?? "").slice(0, 500),
+          raw,
+          now
+        )
+        .run();
+      return Response.json({ ok: true, reportId, createdAt: now }, { status: 201 });
     }
 
     // POST /v1/pods — Create a new invite-only Pod

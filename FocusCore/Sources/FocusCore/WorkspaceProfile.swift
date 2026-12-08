@@ -262,6 +262,12 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
     public var focusTagNames: [String] { categories.filter { $0.role.isFocus }.map(\.name) }
     public var lifeTagNames: [String] { categories.filter { !$0.role.isFocus }.map(\.name) }
 
+    /// True when the workspace uses the clean binary "Focus vs. Distractions" setup
+    /// (single `"Focus"` category; Focus automatically pieces together topics worked on).
+    public var isSimpleFocusMode: Bool {
+        !isLegacyPersonalInstall && focusTagNames.count == 1 && focusTagNames.first?.caseInsensitiveCompare("Focus") == .orderedSame
+    }
+
     public func isEnabled(_ module: FocusModule) -> Bool {
         enabledModules.contains(module)
     }
@@ -338,6 +344,46 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
                 appPriors: ["messages", "whatsapp", "imessage", "facetime"]
             ),
         ]
+    }
+
+    /// Ultra-clean binary mode: a single `"Focus"` category paired with standard life/distraction buckets.
+    /// Eliminates category-switching friction while Grok & local screen tracking piece together what you worked on.
+    public static func simpleFocus(userDescription: String = "", dailyGoalHours: Int = 4, now: Date = Date()) -> WorkspaceProfile {
+        let cleaned = userDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hint = cleaned.isEmpty
+            ? "all real focused work, study, research, coding, writing, papers, problem sets, notebooks, and educational videos"
+            : "all real focused work matching the user's goals (\(String(cleaned.prefix(180)))): coding, research, study, writing, papers, problem sets, notebooks, and technical docs/lectures"
+        let focus = CategoryDefinition(
+            name: "Focus",
+            role: .deepWork(bucket: 0),
+            icon: "scope",
+            classifierHint: hint,
+            appPriors: [
+                "visual studio code", "cursor", "xcode", "zed", "terminal", "iterm", "warp", "ghostty",
+                "overleaf", "mathematica", "wolfram", "jupyter", "rstudio", "matlab", "pymol", "zotero",
+                "skim", "preview", "obsidian", "notion", "docs.google.com", "github.com", "arxiv.org",
+                "gradescope", "canvas", "bcourses.berkeley.edu", "piazza", "edstem", "scholar.google.com",
+                "pubs.acs.org", "nature.com", "science.org", "aps.org", "aip.org",
+            ]
+        )
+        let persona = cleaned.isEmpty
+            ? "A focused user tracking genuine deep work versus distractions on their Mac."
+            : String(cleaned.prefix(260))
+        return WorkspaceProfile(
+            preset: .custom,
+            enabledModules: [],
+            bucketNames: ["Focus", "Focus", "Focus"],
+            categories: [focus] + standardLifeCategories,
+            personaSummary: persona,
+            defaultDailyGoalHours: max(1, min(14, dailyGoalHours)),
+            deepStretchTargetMinutes: 45,
+            openWindowOnLaunch: true,
+            enableFocusProjectAdminRule: false,
+            isLegacyPersonalInstall: false,
+            userLifeDescription: cleaned,
+            adaptiveCategoriesEnabled: false,
+            updatedAt: now
+        )
     }
 
     public static func forPreset(_ preset: WorkflowPreset, now: Date = Date()) -> WorkspaceProfile {

@@ -23,7 +23,10 @@ struct SettingsView: View {
     @ObservedObject private var evolution = TaxonomyEvolutionStore.shared
     @ObservedObject private var updater = AppUpdater.shared
     @ObservedObject private var social = SocialStore.shared
+    @ObservedObject private var rulesStore = TrackingRulesStore.shared
     @State private var showSocialAdvanced = false
+    @State private var showCategoryRulesSheet = false
+    @State private var categoryRulesInitialTab: CategoryRulesSheet.Tab = .categories
     @State private var showSpecializedPacks = false
     @State private var showFocusModes = false
     @State private var draftDisplayName = ""
@@ -134,6 +137,9 @@ struct SettingsView: View {
         .onChange(of: settings.shortBreakMinutes) { _, _ in timer.applySettings() }
         .sheet(isPresented: $showCourseRoster) {
             CourseRosterSheet()
+        }
+        .sheet(isPresented: $showCategoryRulesSheet) {
+            CategoryRulesSheet(settings: settings, initialTab: categoryRulesInitialTab)
         }
     }
 
@@ -388,7 +394,20 @@ struct SettingsView: View {
             }
         }
 
-        SettingsCard("Categories") {
+        SettingsCard("Categories & rules") {
+            HStack {
+                Text(profileStore.profile.isSimpleFocusMode
+                     ? "Simple Focus mode (Focus vs. Distractions) · \(rulesStore.userRules.count + rulesStore.remoteRules.count) rules"
+                     : "\(settings.tags.filter { !FocusCategories.isLife($0) }.count) focus categories · \(rulesStore.userRules.count + rulesStore.remoteRules.count) rules")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.secondaryText)
+                Spacer()
+                Button("Rename, merge & rules…") {
+                    categoryRulesInitialTab = .categories
+                    showCategoryRulesSheet = true
+                }
+                .controlSize(.small)
+            }
             CategoriesEditor(settings: settings, store: store)
         }
 
@@ -790,6 +809,40 @@ struct SettingsView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+
+        SettingsCard("Live rules & diagnostics") {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(rulesStore.remoteRules.count) over-the-air tracking rule\(rulesStore.remoteRules.count == 1 ? "" : "s") active")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(rulesStore.remoteStatus.isEmpty
+                         ? "Focus syncs tracking fixes automatically in the background without requiring a reinstall."
+                         : rulesStore.remoteStatus)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Button(rulesStore.syncingRemote ? "Syncing…" : "Sync now") {
+                    Task { await rulesStore.refreshRemoteConfig(userInitiated: true) }
+                }
+                .controlSize(.small)
+                .disabled(rulesStore.syncingRemote)
+            }
+            HStack(spacing: 8) {
+                Button("Manage tracking rules…") {
+                    categoryRulesInitialTab = .rules
+                    showCategoryRulesSheet = true
+                }
+                .controlSize(.small)
+                Button("Send debug report…") {
+                    categoryRulesInitialTab = .diagnostics
+                    showCategoryRulesSheet = true
+                }
+                .controlSize(.small)
+                Spacer()
             }
         }
 

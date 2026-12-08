@@ -58,3 +58,21 @@ CREATE TABLE IF NOT EXISTS wagers (
   winner_user_id TEXT,
   adjudicated_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS remote_config (
+  scope TEXT PRIMARY KEY,
+  payload_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS diagnostics_reports (
+  report_id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  display_name TEXT NOT NULL DEFAULT '',
+  app_version TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_diagnostics_created ON diagnostics_reports(created_at DESC);

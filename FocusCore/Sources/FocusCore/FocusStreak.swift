@@ -47,13 +47,28 @@ public enum FocusStreak {
 
     public static func name(app: String, title: String?, url: String?, category: String, labelSource: String?) -> String {
         if labelSource == "rule", WorkspaceTaxonomy.enableFocusProjectAdminRule { return "Working on Focus" }
+        if let ruleMatch = TrackingRulesRegistry.match(app: app, bundle: "", title: title ?? "", url: url),
+           case .distraction(let customLabel) = ruleMatch.rule.action,
+           let customLabel, !customLabel.isEmpty {
+            return customLabel
+        }
+        if ScreenClassificationPolicy.isNewspaper(title: title ?? "", url: url) || app.lowercased() == "news" {
+            return "News"
+        }
+        if ScreenClassificationPolicy.isMailThread(app: app, title: title ?? "", url: url) {
+            return "Email"
+        }
         let t = ((title ?? "") + " " + (url ?? "")).lowercased()
         for (mark, name) in [("youtube", "YouTube"), ("#shorts", "YouTube"), (" / x", "X"), ("x.com", "X"), ("twitter", "X"),
                              ("instagram", "Instagram"), ("reddit", "Reddit"), ("r/", "Reddit"), ("bluesky", "Bluesky"), ("bsky.app", "Bluesky"),
                              ("linkedin", "LinkedIn"), ("hacker news", "Hacker News"), ("news.ycombinator", "Hacker News"),
                              ("gmail", "Email"), ("mail.google", "Email"), ("berkeley mail", "Email"), ("outlook", "Email"), ("inbox", "Email"),
+                             ("fastmail", "Email"), ("superhuman", "Email"),
                              ("amazon", "Shopping"), ("threads", "Threads"), ("tiktok", "TikTok"), ("twitch", "Twitch"),
-                             ("netflix", "Netflix"), ("facebook", "Facebook"), ("nytimes", "News"), ("discord", "Discord")] where t.contains(mark) {
+                             ("netflix", "Netflix"), ("facebook", "Facebook"),
+                             ("nytimes", "News"), ("wsj", "News"), ("washingtonpost", "News"), ("theguardian", "News"),
+                             ("bbc", "News"), ("cnn", "News"), ("reuters", "News"), ("bloomberg", "News"), ("espn", "News"),
+                             ("discord", "Discord")] where t.contains(mark) {
             return name
         }
         if ["Google Chrome", "Safari", "Arc", "Firefox", "Microsoft Edge", "Brave Browser"].contains(app) { return "\(category) browsing" }
@@ -220,11 +235,19 @@ public enum FocusStreak {
 
         /// `kind` nil: no focus block runs, you're away, or the window
         /// couldn't be read; the stretch stops there without counting as a distraction.
-        public mutating func tick(_ now: Date, kind: Kind?, day: String) -> Event? {
+        public mutating func tick(
+            _ now: Date,
+            kind: Kind?,
+            day: String,
+            nudgeAfter: TimeInterval? = nil,
+            worthProtecting: TimeInterval? = nil
+        ) -> Event? {
             if bestDay != day { bestDay = day; bestSeconds = 0; brokenToday = 0 }
             defer { lastTick = now }
             if let last = lastTick, now.timeIntervalSince(last) > FocusStreak.maxGap { end(at: last) }
             guard let kind else { end(at: now); return nil }
+            let effectiveNudgeAfter = nudgeAfter ?? Self.nudgeAfter
+            let effectiveWorthProtecting = worthProtecting ?? Self.worthProtecting
             switch kind {
             case .study, .neutral:
                 let wasBroken = distractionStart.map { now.timeIntervalSince($0) >= FocusStreak.minDistraction } ?? false
@@ -246,7 +269,7 @@ public enum FocusStreak {
                     brokenToday += 1
                     return .broke(name: name, minutes: length / 60)
                 }
-                if !nudged, let m = brokeMinutes, away >= Self.nudgeAfter, m * 60 >= Self.worthProtecting {
+                if !nudged, let m = brokeMinutes, away >= effectiveNudgeAfter, m * 60 >= effectiveWorthProtecting {
                     nudged = true
                     return .nudge(name: name, minutes: m)
                 }

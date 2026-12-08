@@ -133,6 +133,19 @@ final class BrowserBridge: ObservableObject {
         }
     }
 
+    /// Silently refreshes `~/Library/Application Support/Focus/ChromeExtension` whenever the user
+    /// already has the unpacked extension folder installed and Focus updated to a newer build.
+    static func syncChromeExtensionIfInstalledOnVersionBump() {
+        let dest = FocusModelContainer.appSupportFocusDir.appendingPathComponent("ChromeExtension", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: dest.path) else { return }
+        let build = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? ""
+        let key = "focus.chromeExtensionSyncedBuild"
+        guard !build.isEmpty, UserDefaults.standard.string(forKey: key) != build else { return }
+        if prepareChromeExtensionFolder() != nil {
+            UserDefaults.standard.set(build, forKey: key)
+        }
+    }
+
     func start() {
         guard listener == nil else { return }
         let params = NWParameters.tcp

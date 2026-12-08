@@ -319,3 +319,47 @@ export function computeDailyPoints(
   const deepPts = Math.min(100, (100 * Math.max(0, longestStretchMinutes)) / deepTarget);
   return Math.round(focusPts + deepPts);
 }
+
+export interface RemoteConfigJSON {
+  version?: number;
+  rules?: unknown[];
+  driftConfig?: {
+    nudgeAfterSeconds?: number;
+    emailGraceSeconds?: number;
+    nudgeCooldownSeconds?: number;
+    worthProtectingSeconds?: number;
+  };
+  minRecommendedVersion?: string | null;
+  updatedAt?: string;
+}
+
+export const DEFAULT_REMOTE_CONFIG: RemoteConfigJSON = {
+  version: 1,
+  rules: [],
+  driftConfig: {
+    nudgeAfterSeconds: 10,
+    emailGraceSeconds: 60,
+    nudgeCooldownSeconds: 300,
+    worthProtectingSeconds: 180,
+  },
+  minRecommendedVersion: null,
+};
+
+export function mergeRemoteConfig(
+  globalCfg: RemoteConfigJSON | null,
+  userCfg: RemoteConfigJSON | null
+): RemoteConfigJSON {
+  const g = globalCfg ?? {};
+  const u = userCfg ?? {};
+  return {
+    version: Math.max(Number(g.version ?? 1), Number(u.version ?? 1)),
+    rules: [...(Array.isArray(u.rules) ? u.rules : []), ...(Array.isArray(g.rules) ? g.rules : [])],
+    driftConfig: {
+      ...DEFAULT_REMOTE_CONFIG.driftConfig,
+      ...(g.driftConfig ?? {}),
+      ...(u.driftConfig ?? {}),
+    },
+    minRecommendedVersion: u.minRecommendedVersion ?? g.minRecommendedVersion ?? null,
+    updatedAt: u.updatedAt ?? g.updatedAt ?? new Date().toISOString(),
+  };
+}
