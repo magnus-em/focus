@@ -322,6 +322,7 @@ struct OnboardingView: View {
             let plan = synthesizedPlan ?? currentPlan
             profileStore.finishOnboardingFromPlan(plan, userDescription: trimmedDescription, settings: settings)
             clearDraft()
+            social.onOnboardingCompleted()
 
             if !trimmedName.isEmpty {
                 await social.updateDisplayNameAndSync(trimmedName)

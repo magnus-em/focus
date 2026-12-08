@@ -207,12 +207,31 @@ final class SocialStore: ObservableObject {
 
         refreshMyRibbonAndPresence(forceEdge: true)
         if !normalizedServerBaseURL.isEmpty && settings.hasCompletedOnboarding {
-            Task { [weak self] in
-                await self?.ensureRegisteredIfNeeded()
-                self?.connectAllSockets()
-                await self?.backfillRecentRibbonsIfNeeded()
-                self?.sendLeaseHeartbeatsAndSyncState()
-            }
+            activateOnlineSession()
+        }
+    }
+
+    /// Transitions freshly onboarded installs out of `.localPreview` without waiting for a relaunch.
+    func onOnboardingCompleted() {
+        guard !normalizedServerBaseURL.isEmpty else { return }
+        pods.removeAll { $0.isLocalPreview }
+        if selectedPodId != nil && !pods.contains(where: { $0.id == selectedPodId }) {
+            selectedPodId = pods.first?.id
+        }
+        refreshMyRibbonAndPresence(forceEdge: true)
+        activateOnlineSession()
+    }
+
+    private func activateOnlineSession() {
+        guard !normalizedServerBaseURL.isEmpty else { return }
+        if pods.filter({ !$0.isLocalPreview }).isEmpty && connectionState == .localPreview {
+            connectionState = .connected
+        }
+        Task { [weak self] in
+            await self?.ensureRegisteredIfNeeded()
+            self?.connectAllSockets()
+            await self?.backfillRecentRibbonsIfNeeded()
+            self?.sendLeaseHeartbeatsAndSyncState()
         }
     }
 
@@ -326,6 +345,9 @@ final class SocialStore: ObservableObject {
         save()
         if !normalizedServerBaseURL.isEmpty {
             await registerProfile()
+            if !pods.filter({ !$0.isLocalPreview }).isEmpty {
+                connectAllSockets()
+            }
         }
     }
 
@@ -1295,7 +1317,20 @@ final class SocialStore: ObservableObject {
 
         case "COOP_UPDATED", "COOP_STARTED", "COOP_FLAME_BROKE":
             if let idx = pods.firstIndex(where: { $0.id == podId }) {
+                let hadActive = pods[idx].activeCoop?.status == .active
                 pods[idx].activeCoop = env.coop
+                if env.type == "COOP_STARTED", !hadActive, let coop = env.coop, coop.status == .active {
+                    let otherName = coop.participantIds
+                        .first(where: { $0 != userId })
+                        .flatMap { uid in pods[idx].members.first(where: { $0.userId == uid })?.displayName }
+                        ?? "Your partner"
+                    let mins = max(1, Int(coop.endsAt.timeIntervalSinceNow / 60))
+                    AutopilotToast.shared.showNotice(
+                        title: "\(otherName) locked in with you",
+                        detail: "Shared \(mins)m Focus Together block active.",
+                        accent: CategoryGroup.school.color
+                    )
+                }
             }
 
         case "REWARD_EVENT":
@@ -1349,6 +1384,7 @@ final class SocialStore: ObservableObject {
     }
 
     private struct PodStateResponse: Codable {
+        let members: [SocialPresence]?
         let ribbons: [SocialDayRibbon]
         let yesterdayRibbons: [SocialDayRibbon]?
         let weeklyHistoryByUser: [String: [SocialDailyConsistency]]?
@@ -1444,6 +1480,23 @@ final class SocialStore: ObservableObject {
         }
         if !state.wagers.isEmpty { pods[idx].wagers = state.wagers }
         if let goal = state.weeklyGoal { pods[idx].weeklyGoal = goal }
+        if let serverMembers = state.members {
+            for sm in serverMembers where sm.userId != userId {
+                if let mIdx = pods[idx].members.firstIndex(where: { $0.userId == sm.userId }) {
+                    // Only refresh offline baselines; live WebSocket presences carry real-time status & elapsed time.
+                    if pods[idx].members[mIdx].status == .offline {
+                        var updated = sm
+                        updated.friendStreakDays = max(updated.friendStreakDays, pods[idx].members[mIdx].friendStreakDays)
+                        pods[idx].members[mIdx] = updated
+                    } else {
+                        pods[idx].members[mIdx].displayName = sm.displayName
+                        pods[idx].members[mIdx].monogram = sm.monogram
+                    }
+                } else {
+                    pods[idx].members.append(sm)
+                }
+            }
+        }
         save()
     }
 

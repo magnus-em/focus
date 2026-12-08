@@ -191,13 +191,16 @@ export default {
       const now = new Date().toISOString();
 
       if (env.DB) {
-        await env.DB.prepare(
-          `INSERT INTO users (user_id, display_name, monogram, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT(user_id) DO UPDATE SET display_name = excluded.display_name, monogram = excluded.monogram, updated_at = excluded.updated_at`
-        )
-          .bind(userId, displayName, monogram, now, now)
-          .run();
+        await env.DB.batch([
+          env.DB.prepare(
+            `INSERT INTO users (user_id, display_name, monogram, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(user_id) DO UPDATE SET display_name = excluded.display_name, monogram = excluded.monogram, updated_at = excluded.updated_at`
+          ).bind(userId, displayName, monogram, now, now),
+          env.DB.prepare(
+            "UPDATE pod_members SET display_name = ? WHERE user_id = ?"
+          ).bind(displayName, userId),
+        ]);
       }
 
       const token = env.AUTH_SECRET
@@ -405,7 +408,9 @@ export default {
 
       const now = new Date().toISOString();
       await env.DB.prepare(
-        "INSERT OR IGNORE INTO pod_members (pod_id, user_id, display_name, role, privacy_tier, pact_opt_in, joined_at) VALUES (?, ?, ?, 'member', 2, 0, ?)"
+        `INSERT INTO pod_members (pod_id, user_id, display_name, role, privacy_tier, pact_opt_in, joined_at)
+         VALUES (?, ?, ?, 'member', 2, 0, ?)
+         ON CONFLICT(pod_id, user_id) DO UPDATE SET display_name = excluded.display_name`
       )
         .bind(pod.pod_id, identity.userId, identity.displayName, now)
         .run();
@@ -510,9 +515,9 @@ export default {
       const yesterdayKey = Number.isNaN(yesterdayDate.getTime()) ? dayKey : yesterdayDate.toISOString().slice(0, 10);
 
       const [memberRows, todayRibbonRows, weekRibbonRows, wagerRows] = await Promise.all([
-        env.DB.prepare("SELECT user_id, privacy_tier FROM pod_members WHERE pod_id = ?")
+        env.DB.prepare("SELECT user_id, display_name, privacy_tier, pact_opt_in, joined_at FROM pod_members WHERE pod_id = ?")
           .bind(podId)
-          .all<{ user_id: string; privacy_tier: number }>(),
+          .all<{ user_id: string; display_name: string; privacy_tier: number; pact_opt_in: number; joined_at: string }>(),
         env.DB.prepare("SELECT user_id, payload_json FROM day_ribbons WHERE pod_id = ? AND local_day_key = ?")
           .bind(podId, dayKey)
           .all<{ user_id: string; payload_json: string }>(),
@@ -598,7 +603,47 @@ export default {
         weekRibbonRows.results,
         dailyGoalByUser
       );
-      return Response.json({ ribbons: todayRibbons, yesterdayRibbons, weeklyHistoryByUser, wagers, weeklyGoal });
+      const todayByUser = new Map<string, Record<string, unknown>>();
+      for (const r of todayRibbons) {
+        const uid = String(r.userId ?? "");
+        if (uid) todayByUser.set(uid, r);
+      }
+      const nowIso = new Date().toISOString();
+      const members = memberRows.results.map((m) => {
+        const r = todayByUser.get(m.user_id) as {
+          verifiedFocusMinutes?: number;
+          totalFocusMinutes?: number;
+          dailyGoalMinutes?: number;
+          longestUnbrokenMinutes?: number;
+          deepTargetMinutes?: number;
+          headline?: string | null;
+        } | undefined;
+        const name = (m.display_name || "Member").trim() || "Member";
+        const parts = name.split(/\s+/).filter(Boolean);
+        const monogram = parts.length >= 2
+          ? `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
+          : name.slice(0, 2).toUpperCase();
+        return {
+          userId: m.user_id,
+          displayName: name,
+          monogram: monogram || "FO",
+          status: "offline",
+          verification: "verifiedDesk",
+          colorToken: "blue",
+          headline: r?.headline ?? null,
+          todayVerifiedMinutes: Math.max(0, Number(r?.verifiedFocusMinutes ?? 0)),
+          todayTotalFocusMinutes: Math.max(0, Number(r?.totalFocusMinutes ?? r?.verifiedFocusMinutes ?? 0)),
+          dailyGoalMinutes: Math.max(60, Number(r?.dailyGoalMinutes ?? 240)),
+          longestStretchMinutes: Math.max(0, Number(r?.longestUnbrokenMinutes ?? 0)),
+          deepTargetMinutes: Math.max(15, Number(r?.deepTargetMinutes ?? 45)),
+          friendStreakDays: 0,
+          pactEnabled: m.pact_opt_in === 1,
+          seq: 0,
+          sentAt: m.joined_at || nowIso,
+        };
+      });
+
+      return Response.json({ members, ribbons: todayRibbons, yesterdayRibbons, weeklyHistoryByUser, wagers, weeklyGoal });
     }
 
     // PUT/GET /v1/pods/:podId/ribbons/:dayKey — Compressed 24h Day Ribbon sync

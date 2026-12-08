@@ -37,8 +37,8 @@ final class ReaderStore: ObservableObject {
     @Published private(set) var fetching: Set<UUID> = []
     @Published private(set) var cloudSyncing = false
 
-    private let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Focus/reading", isDirectory: true)
+    private let dir = FocusModelContainer.appSupportFocusDir
+        .appendingPathComponent("reading", isDirectory: true)
     private var libraryURL: URL { dir.appendingPathComponent("library.json") }
     private var articlesDir: URL { dir.appendingPathComponent("articles", isDirectory: true) }
     private var pdfsDir: URL { dir.appendingPathComponent("pdfs", isDirectory: true) }
