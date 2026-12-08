@@ -21,7 +21,7 @@ const YOUTUBE_DEFAULT = {
   hideEndScreens: true,
   disableAutoplay: true,
   hideComments: false,
-  filter: 'manual',
+  filter: 'off',
   blockRecommendations: 'off',
 };
 
@@ -213,16 +213,6 @@ async function logYouTube(events) {
     return { ok: r.ok };
   } catch { return { ok: false }; }
 }
-
-// 11/10: the user paused the AI filter to hide videos by hand for a few days, so a model can
-// learn from what they hid. Moves an existing setting over once; later choices stick.
-async function switchToHidingByHand() {
-  const { youtubeFocus, ytByHandSince } = await local.get(['youtubeFocus', 'ytByHandSince']);
-  if (ytByHandSince) return;
-  await local.set({ ytByHandSince: Date.now() });
-  if (youtubeFocus && youtubeFocus.filter !== 'off') await setYouTube({ ...youtubeFocus, filter: 'manual' });
-}
-switchToHidingByHand().catch(() => {});
 
 async function setYouTube(value) {
   const settings = normalizeYouTube(value);

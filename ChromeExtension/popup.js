@@ -25,7 +25,7 @@ const toInput = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(
 const fromInput = (v) => { const [h, m] = v.split(':').map(Number); return h * 60 + m; };
 const DARK_DEFAULT = { mode: 'night', from: 19 * 60, to: 7 * 60, brightness: 100, contrast: 100 };
 const YOUTUBE_DEFAULT = { mode: 'focus', hideHome: true, hideRelated: true, hideShorts: true,
-  hideEndScreens: true, disableAutoplay: true, hideComments: false, filter: 'manual' };
+  hideEndScreens: true, disableAutoplay: true, hideComments: false, filter: 'off', blockRecommendations: 'off' };
 const $ = (id) => document.getElementById(id);
 let dark = DARK_DEFAULT;
 let youtube = YOUTUBE_DEFAULT;
@@ -130,34 +130,53 @@ async function saveYouTube(patch) {
 function renderYouTube(active = false, blocked = false) {
   const block = youtube.blockRecommendations;
   const timed = typeof block === 'number' && block > Date.now();
-  const until = $('youtubeBlockUntil');
-  until.hidden = !timed;
-  if (timed) until.textContent = 'Until ' + new Date(block).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  $('youtubeBlock').value = timed ? 'until' : ['focus', 'always'].includes(block) ? block : 'off';
-  $('youtubeBlock').disabled = false;
+  const quickLock = $('youtubeQuickLock');
+  quickLock.classList.toggle('on', blocked);
+  if (timed) {
+    const until = new Date(block).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    $('youtubeBlockWhen').textContent = `Home & Related hidden until ${until}`;
+  } else if (block === 'always' || block === 'focus') {
+    $('youtubeBlockWhen').textContent = block === 'always' ? 'Home & Related forced hidden' : 'Home & Related forced during focus';
+  } else {
+    $('youtubeBlockWhen').textContent = 'Hide Home & Related right now';
+  }
+  const hasQuickLock = timed || block === 'always' || block === 'focus';
+  for (const btn of $('youtubeBlockActions').querySelectorAll('[data-quick-block]')) {
+    const k = btn.dataset.quickBlock;
+    if (k === 'off') btn.hidden = !hasQuickLock;
+    else btn.hidden = hasQuickLock;
+  }
+
   for (const button of $('youtubeMode').children) {
     const selected = button.dataset.mode === youtube.mode;
     button.classList.toggle('on', selected);
     button.setAttribute('aria-pressed', String(selected));
   }
-  const summary = youtube.mode === 'off' ? 'Off' : youtube.mode === 'always' ? 'Always on' : active ? 'Active now' : 'During focus';
-  $('youtubeSummary').textContent = blocked ? 'Recommendations hidden' : summary;
-  $('youtubeWhen').textContent = youtube.mode === 'off' ? 'Distraction controls are off'
-    : youtube.mode === 'always' ? 'Distractions stay hidden even when Focus is idle'
-      : active ? 'On for this focus block' : 'Turns on with your next focus block';
+  const summary = blocked ? 'Main feed hidden'
+    : youtube.mode === 'off' ? 'Off'
+    : youtube.mode === 'always' ? 'Always on'
+    : active ? 'Active now' : 'During focus';
+  $('youtubeSummary').textContent = summary;
+  $('youtubeWhen').textContent = youtube.mode === 'off' ? 'YouTube protections are off'
+    : youtube.mode === 'always' ? 'Checked protections stay on all the time'
+      : active ? 'Active right now during your focus block' : 'Turns on automatically when a focus block starts';
+
   for (const button of $('youtubeFilter').children) {
     const selected = button.dataset.filter === youtube.filter;
     button.classList.toggle('on', selected);
     button.setAttribute('aria-pressed', String(selected));
   }
-  $('youtubeFilterWhen').textContent = blocked ? 'Your feed choice resumes when the recommendation block ends.'
-    : youtube.filter === 'off' ? 'No per-video filtering'
-    : youtube.filter === 'manual' ? 'YouTube\u2019s full picks. Hover a video to hide it; Focus logs what you hide'
-      : 'AI keeps only videos worth your time: no politics, news or drama' + (youtube.filter === 'focus' ? ', during focus' : '');
-  $('youtubeSettings').classList.toggle('disabled', youtube.mode === 'off');
+  const bothBlanked = blocked || (active && youtube.hideHome && youtube.hideRelated);
+  $('youtubeFilterWhen').textContent = bothBlanked
+    ? 'Home & Related are currently blanked above. Uncheck either to use Normal, Hover hide, or AI filtering there.'
+    : youtube.filter === 'off' ? 'Shows YouTube’s normal recommendations where unhidden'
+    : youtube.filter === 'manual' ? 'Hover any video tile to hide it or its channel'
+      : 'AI hides politics, news & drama' + (youtube.filter === 'focus' ? ' during focus' : ' all the time');
+
+  $('youtubeSettings').classList.toggle('disabled', youtube.mode === 'off' && !blocked);
   for (const input of document.querySelectorAll('[data-youtube]')) {
     input.checked = !!youtube[input.dataset.youtube];
-    input.disabled = youtube.mode === 'off';
+    input.disabled = youtube.mode === 'off' && !blocked;
   }
 }
 
@@ -172,12 +191,13 @@ async function showYouTube() {
   renderYouTube(!!state?.active, !!state?.blocked);
 }
 
-$('youtubeBlock').onchange = () => {
-  const value = $('youtubeBlock').value;
-  if (value === 'until') return;
-  const blockRecommendations = value === '30' || value === '60' ? Date.now() + Number(value) * 60_000 : value;
-  saveYouTube({ blockRecommendations });
-};
+for (const button of $('youtubeBlockActions').querySelectorAll('[data-quick-block]')) {
+  button.onclick = () => {
+    const value = button.dataset.quickBlock;
+    const blockRecommendations = value === '30' || value === '60' ? Date.now() + Number(value) * 60_000 : 'off';
+    saveYouTube({ blockRecommendations });
+  };
+}
 for (const button of $('youtubeMode').children) button.onclick = () => saveYouTube({ mode: button.dataset.mode });
 for (const button of $('youtubeFilter').children) button.onclick = () => saveYouTube({ filter: button.dataset.filter });
 for (const input of document.querySelectorAll('[data-youtube]')) {

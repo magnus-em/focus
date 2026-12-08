@@ -109,6 +109,7 @@ public enum DriftNudgePolicy {
             title: input.title,
             url: input.url
         )
+        let hasStretch = input.streakMinutes >= 1
         let streakMin = max(1, Int(input.streakMinutes.rounded()))
         let todayMin = Int(input.todayDistractorMinutes.rounded())
         let driftMin = max(1, Int((input.driftSeconds / 60).rounded()))
@@ -121,27 +122,39 @@ public enum DriftNudgePolicy {
         case .news:
             icon = "newspaper"
             title = "Drifted to the news"
-            subtitle = "You focused on \(block) for \(streakMin)m — now you're reading the news."
+            subtitle = hasStretch
+                ? "You focused on \(block) for \(streakMin)m — now you're reading the news."
+                : "You're in \(block), but right now you're reading the news."
         case .email:
             icon = "envelope.open"
             title = "Still browsing email?"
-            subtitle = "You're in \(block) (\(streakMin)m stretch), now in email for \(driftMin)m."
+            subtitle = hasStretch
+                ? "You're in \(block) (\(streakMin)m stretch), now in email for \(driftMin)m."
+                : "You're in \(block), now in email for \(driftMin)m."
         case .unrelatedYouTube:
             icon = "play.rectangle"
             title = "Unrelated YouTube?"
-            subtitle = "You're in \(block), but right now it looks like unrelated YouTube."
+            subtitle = hasStretch
+                ? "You focused on \(block) for \(streakMin)m — now it looks like unrelated YouTube."
+                : "You're in \(block), but right now it looks like unrelated YouTube."
         case .socialFeed:
             icon = "bubble.left.and.exclamationmark.bubble.right"
             title = "Drifted to \(input.distractorName)"
-            subtitle = "You focused on \(block) for \(streakMin)m — now you're back on \(input.distractorName)."
+            subtitle = hasStretch
+                ? "You focused on \(block) for \(streakMin)m — now you're back on \(input.distractorName)."
+                : "You're in \(block), but right now you're on \(input.distractorName)."
         case .media:
             icon = "sparkles.tv"
             title = "Drifted to \(input.distractorName)"
-            subtitle = "You focused on \(block) for \(streakMin)m — now you're in \(input.distractorName)."
+            subtitle = hasStretch
+                ? "You focused on \(block) for \(streakMin)m — now you're in \(input.distractorName)."
+                : "You're in \(block), but right now you're in \(input.distractorName)."
         case .other:
-            icon = "arrow.uturn.backward"
-            title = "Back to \(block)?"
-            subtitle = "\(input.distractorName) broke \(streakMin)m of \(block) without a distraction."
+            icon = "exclamationmark.bubble"
+            title = "Distracted by \(input.distractorName)?"
+            subtitle = hasStretch
+                ? "\(input.distractorName) interrupted \(streakMin)m of \(block)."
+                : "You're in \(block), but right now you're on \(input.distractorName)."
         }
 
         var detailParts: [String] = []
@@ -149,10 +162,16 @@ public enum DriftNudgePolicy {
             let label = kind == .news ? "News" : (kind == .email ? "Email" : (kind == .unrelatedYouTube ? "YouTube" : input.distractorName))
             detailParts.append("\(todayMin)m on \(label) today")
         }
-        if input.bestStreakMinutes >= input.streakMinutes + 1 {
+        if hasStretch {
+            if input.bestStreakMinutes >= input.streakMinutes + 1 {
+                detailParts.append("Best stretch today: \(Int(input.bestStreakMinutes.rounded()))m")
+            } else {
+                detailParts.append("That was your longest stretch today")
+            }
+        } else if input.bestStreakMinutes >= 2 {
             detailParts.append("Best stretch today: \(Int(input.bestStreakMinutes.rounded()))m")
-        } else {
-            detailParts.append("That was your longest stretch today")
+        } else if detailParts.isEmpty {
+            detailParts.append("Jump back to \(block), take a break, or mark this as Focus.")
         }
 
         let suggestedRule = TrackingRuleSet.suggestRule(

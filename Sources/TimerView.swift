@@ -660,39 +660,48 @@ struct TimerView: View {
         ScreenCoach.shared?.recordManualNudge(from: from, to: tag, isRename: false, since: Date(), via: "popover-pill")
     }
 
-    /// Dedicated quiet well for the running category and what Focus reads on screen,
-    /// separated from the hero clock so long window titles and Wrong? have full width.
+    /// "What Focus thinks you're doing", always visible so the user can see the reasoning,
+    /// tinted orange when the screen disagrees with the running focus block.
     @ViewBuilder
     private var liveReadingBar: some View {
         let label = timer.currentLabel
-        if timer.isActive, !onBreak, !label.isEmpty {
-            let reading = streak.reading.flatMap { $0.category == WindowTimeline.privateCategory || $0.bundle.isEmpty ? nil : $0 }
-            let seen = reading.map { r -> String in
-                switch r.state {
-                case .unread: return "\u{201C}\(r.detail)\u{201D} (reading…)"
-                case .unsure: return "\(r.detail) (unsure)"
+        let reading = streak.reading.flatMap { $0.category == WindowTimeline.privateCategory || $0.bundle.isEmpty ? nil : $0 }
+        let runningFocus = timer.isActive && !onBreak && !label.isEmpty ? label : nil
+        if let reading {
+            let seenCategory = reading.state == .labeled ? reading.category : nil
+            let offTask: Bool = {
+                guard let runningFocus, let c = seenCategory, c != runningFocus else { return false }
+                return FocusCategories.isLife(c) || c == "Break"
+            }()
+            let headline: String = {
+                switch reading.state {
+                case .unread: return "Reading your screen…"
+                case .unsure: return "Not sure yet what this is"
                 case .labeled:
-                    let head = r.course.map { r.category == label ? $0 : "\($0) · \(r.category ?? "")" }
-                        ?? (r.category == label ? nil : r.category)
-                    return [head, r.detail].compactMap { $0 }.joined(separator: " · ")
+                    guard let c = seenCategory else { return "Not sure yet what this is" }
+                    if offTask { return "Looks like \(c), not \(runningFocus ?? c)" }
+                    if let course = reading.course, course != c { return "Looks like \(c) · \(course)" }
+                    return "Looks like \(c)"
                 }
-            }
-            HStack(alignment: .center, spacing: 8) {
-                Circle().fill(categoryColor(label)).frame(width: 7, height: 7)
+            }()
+            let dot = offTask ? Color.attention : (seenCategory.map(categoryColor) ?? Color.secondaryText)
+            HStack(alignment: .center, spacing: 9) {
+                Image(systemName: offTask ? "exclamationmark.triangle.fill" : "eye")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(dot)
+                    .frame(width: 16)
                 VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 5) {
-                        Text(label).font(.system(size: 12, weight: .semibold))
-                        Text("· on screen").font(.system(size: 10.5)).foregroundStyle(Color.secondaryText.opacity(0.8))
-                    }
-                    if let seen, !seen.isEmpty {
-                        Text(seen)
-                            .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
-                            .lineLimit(1).truncationMode(.tail)
-                    }
+                    Text(headline)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(offTask ? Color.attention : Color.primary)
+                        .lineLimit(1)
+                    Text(reading.detail.isEmpty ? reading.app : reading.detail)
+                        .font(.system(size: 11)).foregroundStyle(Color.secondaryText)
+                        .lineLimit(1).truncationMode(.tail)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .help("What Focus named this block, and what it reads on your screen now")
-                if let reading, reading.state != .unread {
+                .help("What Focus thinks you're doing right now, from the window in front. Wrong? teaches it.")
+                if reading.state != .unread {
                     WrongMenu(window: reading.title.isEmpty ? reading.app : reading.title, category: reading.category,
                               course: reading.course,
                               study: settings.tags.filter { !settings.lifeTags.contains($0) },
@@ -704,7 +713,8 @@ struct TimerView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(offTask ? Color.attention.opacity(0.10) : Color.primary.opacity(0.05)))
         } else if !timer.isActive, timer.labelPickedByHand, !label.isEmpty {
             HStack(spacing: 6) {
                 Circle().fill(categoryColor(label)).frame(width: 7, height: 7)

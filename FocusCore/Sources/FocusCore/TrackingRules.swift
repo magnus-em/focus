@@ -119,15 +119,15 @@ public struct DriftConfig: Codable, Equatable, Sendable {
     public var worthProtectingSeconds: TimeInterval
 
     public init(
-        nudgeAfterSeconds: TimeInterval = 10,
+        nudgeAfterSeconds: TimeInterval = 12,
         emailGraceSeconds: TimeInterval = 60,
-        nudgeCooldownSeconds: TimeInterval = 300,
-        worthProtectingSeconds: TimeInterval = 180
+        nudgeCooldownSeconds: TimeInterval = 180,
+        worthProtectingSeconds: TimeInterval = 60
     ) {
         self.nudgeAfterSeconds = max(5, min(120, nudgeAfterSeconds))
         self.emailGraceSeconds = max(10, min(300, emailGraceSeconds))
         self.nudgeCooldownSeconds = max(60, min(1800, nudgeCooldownSeconds))
-        self.worthProtectingSeconds = max(60, min(900, worthProtectingSeconds))
+        self.worthProtectingSeconds = max(30, min(900, worthProtectingSeconds))
     }
 
     public static let `default` = DriftConfig()

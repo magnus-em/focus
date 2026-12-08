@@ -25,34 +25,36 @@
   <details class="feature youtube" id="youtube">
     <summary><span>YouTube focus</span><span class="summaryValue" id="youtubeSummary">During focus</span></summary>
     <div class="featureBody">
-      <label class="blockRecommendations" for="youtubeBlock">Block all recommendations</label>
-      <select id="youtubeBlock" aria-describedby="youtubeBlockWhen" disabled>
-        <option value="off">Use my usual feed</option>
-        <option value="30">For 30 minutes</option>
-        <option value="60">For 1 hour</option>
-        <option value="focus">During focus blocks</option>
-        <option value="always">Until I turn it off</option>
-        <option value="until" id="youtubeBlockUntil" hidden></option>
-      </select>
-      <div class="muted" id="youtubeBlockWhen">Hides Home, related videos and end-screen suggestions.</div>
-      <h3 class="subhead">Distraction controls</h3>
-      <div class="seg three" id="youtubeMode" role="group" aria-label="YouTube focus mode">
+      <h3 class="subhead first">When YouTube focus runs</h3>
+      <div class="seg three" id="youtubeMode" role="group" aria-label="When YouTube focus runs">
         <button data-mode="off">Off</button><button data-mode="focus">During focus</button><button data-mode="always">Always</button>
       </div>
       <div class="muted" id="youtubeWhen"></div>
-      <h3 class="subhead">Filtered feed</h3>
-      <div class="seg four" id="youtubeFilter" role="group" aria-label="Filtered feed">
-        <button data-filter="off">Off</button><button data-filter="manual">By hand</button><button data-filter="focus">AI in focus</button><button data-filter="always">AI always</button>
+
+      <div class="quickLock" id="youtubeQuickLock">
+        <span class="quickLockLabel" id="youtubeBlockWhen">Hide Home &amp; Related now</span>
+        <div class="quickLockActions" id="youtubeBlockActions">
+          <button type="button" data-quick-block="30">30m</button>
+          <button type="button" data-quick-block="60">1h</button>
+          <button type="button" data-quick-block="off" id="youtubeBlockCancel" hidden>Cancel</button>
+        </div>
+      </div>
+
+      <h3 class="subhead">What to hide</h3>
+      <div id="youtubeSettings">
+        <label class="check"><input type="checkbox" data-youtube="hideHome"> <span><strong>Hide main home feed</strong><small>Blank Home page; keep Search &amp; Subscriptions</small></span></label>
+        <label class="check"><input type="checkbox" data-youtube="hideRelated"> <span><strong>Hide related videos</strong><small>Hide Up Next beside and below the player</small></span></label>
+        <label class="check"><input type="checkbox" data-youtube="hideShorts"> <span><strong>Block Shorts</strong><small>Hide shelves &amp; redirect to regular player</small></span></label>
+        <label class="check"><input type="checkbox" data-youtube="hideEndScreens"> <span><strong>Hide end-screen cards</strong><small>Keep player controls clean at video end</small></span></label>
+        <label class="check"><input type="checkbox" data-youtube="disableAutoplay"> <span><strong>Turn off Autoplay</strong><small>Stop the next video from starting on its own</small></span></label>
+        <label class="check"><input type="checkbox" data-youtube="hideComments"> <span><strong>Hide comments</strong><small>Hide comments below videos</small></span></label>
+      </div>
+
+      <h3 class="subhead">Smart feed filter <small class="subnote">(when not hidden)</small></h3>
+      <div class="seg four" id="youtubeFilter" role="group" aria-label="Smart feed filter">
+        <button data-filter="off">Normal</button><button data-filter="manual">Hover hide</button><button data-filter="focus">AI (focus)</button><button data-filter="always">AI (always)</button>
       </div>
       <div class="muted" id="youtubeFilterWhen"></div>
-      <div id="youtubeSettings">
-        <label class="check"><input type="checkbox" data-youtube="hideHome"> <span><strong>Home feed</strong><small>Keep search and Subscriptions</small></span></label>
-        <label class="check"><input type="checkbox" data-youtube="hideRelated"> <span><strong>Related videos</strong><small>Beside and below the player</small></span></label>
-        <label class="check"><input type="checkbox" data-youtube="hideShorts"> <span><strong>Shorts</strong><small>Hide shelves and offer regular player</small></span></label>
-        <label class="check"><input type="checkbox" data-youtube="hideEndScreens"> <span><strong>End-screen suggestions</strong><small>Leave the video controls available</small></span></label>
-        <label class="check"><input type="checkbox" data-youtube="disableAutoplay"> <span><strong>Autoplay</strong><small>Keep the next video from starting</small></span></label>
-        <label class="check"><input type="checkbox" data-youtube="hideComments"> <span><strong>Comments</strong><small>Optional; visible by default</small></span></label>
-      </div>
     </div>
   </details>
   <div class="dark" id="dark">

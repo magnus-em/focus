@@ -2295,6 +2295,7 @@ final class ScreenCoach {
             self?.distractionCardShowing = false
             self?.panel.dismiss()
         }
+        AutopilotToast.playChime()
         panel.show(card)
         distractionCardShowing = true
         let close = card.onClose
@@ -2784,6 +2785,13 @@ final class ScreenCoach {
             : run.projectAdmin ? "your Focus project rule"
             : run.trusted ? "windows you've labeled \(run.category)" : "what's on screen"
         let clock = run.start.formatted(date: .omitted, time: .shortened)
+        let headline: String = {
+            if from == "Break" { return "Back from break · \(run.category)" }
+            if let from { return "\(from) → \(run.category)" }
+            return "Started tracking \(run.category)"
+        }()
+        let seen = run.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let toastDetail = seen.isEmpty ? "Since \(clock) · \(why)" : "Since \(clock) · \(seen)"
         let logModel = AwayPromptModel(
             icon: "arrow.triangle.swap",
             title: "Switched to \(run.category)",
@@ -2799,9 +2807,11 @@ final class ScreenCoach {
         var answered = false
         AutopilotToast.shared.show(
             from: from, to: run.category,
+            title: headline,
             reason: why,
-            detail: "Since \(clock) · \(why)",
+            detail: toastDetail,
             categories: settings.tags,
+            chime: true,
             onCorrect: { [weak self] picked in
                 guard let self else { return }
                 answered = true

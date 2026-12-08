@@ -390,7 +390,7 @@ struct FocusApp: App {
                     WhereWasIRow(line: .init(text: "Last time on MATH 244 (12:52 PM): Inclusion–exclusion for ball distributions; you asked: Why inclusion-exclusion on (b) but not (c)?", url: nil, bundle: "com.openai.chat", topic: "Inclusion–exclusion for ball distributions", end: Date().addingTimeInterval(-7200)), color: categoryColor("Math"))
                     WhereWasIRow(line: .init(text: "Last time on SWE (Tue 4:50 PM): Two Sum with a hash map", url: URL(string: "https://leetcode.com/problems/two-sum/"), bundle: "com.google.Chrome", topic: "Two Sum with a hash map", end: Date().addingTimeInterval(-3600)), color: categoryColor("SWE"))
                 }.padding(16), name: name, dark: dark, size: NSSize(width: 360, height: 160))
-            case "onboarding", "onboarding-0", "onboarding-1", "onboarding-2", "onboarding-3", "onboarding-4":
+            case "onboarding", "onboarding-0", "onboarding-1", "onboarding-2", "onboarding-3", "onboarding-4", "onboarding-5":
                 let stepNum = Int(name.split(separator: "-").last.map(String.init) ?? "") ?? 0
                 DesignGallery.show(OnboardingView(settings: appSettings, initialStep: stepNum, onFinish: { _ in }),
                                    name: name, dark: dark, size: NSSize(width: 680, height: 660))

@@ -73,8 +73,21 @@ public enum FocusStreak {
                              ("discord", "Discord")] where t.contains(mark) {
             return name
         }
-        if ["Google Chrome", "Safari", "Arc", "Firefox", "Microsoft Edge", "Brave Browser"].contains(app) { return "\(category) browsing" }
+        if ["Google Chrome", "Safari", "Arc", "Firefox", "Microsoft Edge", "Brave Browser"].contains(app) {
+            if let host = cleanBrowserHost(url) { return host }
+            return "\(category) browsing"
+        }
         return isAIChat(bundle: "", url: url) || ["ChatGPT", "Claude", "Codex"].contains(app) ? "\(app) (\(category))" : app
+    }
+
+    private static func cleanBrowserHost(_ url: String?) -> String? {
+        guard let url, let raw = URL(string: url)?.host?.lowercased(), !raw.isEmpty else { return nil }
+        var host = raw
+        for prefix in ["www.", "m.", "old.", "mobile."] where host.hasPrefix(prefix) {
+            host.removeFirst(prefix.count)
+        }
+        guard host.contains("."), !host.hasPrefix("localhost") else { return nil }
+        return host
     }
 
     // MARK: - The week
@@ -237,12 +250,15 @@ public enum FocusStreak {
 
         /// `kind` nil: no focus block runs, you're away, or the window
         /// couldn't be read; the stretch stops there without counting as a distraction.
+        /// Pass `nudgeWithoutStreakAfter` to also fire a calm distraction nudge when the user
+        /// lingers on a distraction during a focus block before building a long unbroken stretch.
         public mutating func tick(
             _ now: Date,
             kind: Kind?,
             day: String,
             nudgeAfter: TimeInterval? = nil,
-            worthProtecting: TimeInterval? = nil
+            worthProtecting: TimeInterval? = nil,
+            nudgeWithoutStreakAfter: TimeInterval? = nil
         ) -> Event? {
             if bestDay != day { bestDay = day; bestSeconds = 0; brokenToday = 0 }
             defer { lastTick = now }
@@ -253,12 +269,29 @@ public enum FocusStreak {
             switch kind {
             case .study, .neutral:
                 let wasBroken = distractionStart.map { now.timeIntervalSince($0) >= FocusStreak.minDistraction } ?? false
+                let wasNudged = nudged
                 distractionStart = nil; distractionName = nil; brokeMinutes = nil; nudged = false
-                if wasBroken { streakStart = now; return .back }
+                if wasBroken || wasNudged {
+                    if kind == .study { streakStart = now }
+                    return .back
+                }
                 if streakStart == nil, kind == .study { streakStart = now }
                 return nil
             case .distraction(let name):
-                guard let s = streakStart else { return nil }
+                if streakStart == nil {
+                    guard let fallbackAfter = nudgeWithoutStreakAfter else { return nil }
+                    if distractionStart == nil || distractionName != name {
+                        if distractionStart == nil { distractionStart = now }
+                        distractionName = name
+                    }
+                    let away = now.timeIntervalSince(distractionStart!)
+                    if !nudged, away >= max(effectiveNudgeAfter, fallbackAfter) {
+                        nudged = true
+                        return .nudge(name: name, minutes: 0)
+                    }
+                    return nil
+                }
+                let s = streakStart!
                 if distractionStart == nil || distractionName != name {
                     if distractionStart == nil { distractionStart = now }
                     distractionName = name
@@ -271,9 +304,15 @@ public enum FocusStreak {
                     brokenToday += 1
                     return .broke(name: name, minutes: length / 60)
                 }
-                if !nudged, let m = brokeMinutes, away >= effectiveNudgeAfter, m * 60 >= effectiveWorthProtecting {
-                    nudged = true
-                    return .nudge(name: name, minutes: m)
+                if !nudged, let m = brokeMinutes {
+                    if m * 60 >= effectiveWorthProtecting, away >= effectiveNudgeAfter {
+                        nudged = true
+                        return .nudge(name: name, minutes: m)
+                    }
+                    if let fallbackAfter = nudgeWithoutStreakAfter, away >= max(effectiveNudgeAfter, fallbackAfter) {
+                        nudged = true
+                        return .nudge(name: name, minutes: m)
+                    }
                 }
                 return nil
             }

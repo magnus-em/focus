@@ -31,6 +31,15 @@ final class AutopilotToast: ObservableObject {
 
     private init() {}
 
+    /// Soft cue so a switch is noticed without looking; respects Settings → Sound effects.
+    static func playChime() {
+        let d = UserDefaults.standard
+        guard d.object(forKey: "soundEnabled") == nil || d.bool(forKey: "soundEnabled") else { return }
+        let s = NSSound(named: "Tink")
+        s?.volume = 0.35
+        s?.play()
+    }
+
     var todaySwitchCount: Int {
         let start = Calendar.current.startOfDay(for: Date())
         return recentSwitches.filter { $0.at >= start && !$0.undone }.count
@@ -48,8 +57,10 @@ final class AutopilotToast: ObservableObject {
     func show(from: String?, to: String, title: String? = nil, accentCategory: String? = nil,
               reason: String, detail: String,
               categories: [String] = [],
+              chime: Bool = false,
               onCorrect: ((String) -> Void)? = nil,
               onUndo: @escaping () -> Void) {
+        if chime { Self.playChime() }
         let accent = accentCategory ?? to
         let rec = SwitchRecord(at: Date(), from: from, to: to, title: title,
                                accentCategory: accent,
@@ -226,6 +237,7 @@ private struct AutopilotPillView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(Color.secondaryText)
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
             Spacer(minLength: 4)
             if !correctionChoices.isEmpty {

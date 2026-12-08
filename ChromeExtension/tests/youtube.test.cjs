@@ -74,15 +74,16 @@ test('YouTube settings use focus-safe defaults and ignore malformed values', () 
     hideEndScreens: true,
     disableAutoplay: true,
     hideComments: true,
-    filter: 'manual',
+    filter: 'off',
     blockRecommendations: 'off',
   });
   assert.equal(w.run("normalizeYouTube({filter:'focus'}).filter"), 'focus');
-  assert.equal(w.run("normalizeYouTube({filter:'sometimes'}).filter"), 'manual');
+  assert.equal(w.run("normalizeYouTube({filter:'sometimes'}).filter"), 'off');
 });
 
-test('the feed runs by hand by default; the AI filter can run always or follow focus', () => {
+test('the feed filter is off by default; hover-hide and AI filters can run always or follow focus', () => {
   const w = worker();
+  assert.equal(w.run("isYouTubeFilterActive(YOUTUBE_DEFAULT, {isFocus:true})"), false);
   assert.equal(w.run("isYouTubeFilterActive({filter:'manual'}, {isFocus:false})"), true);
   assert.equal(w.run("isYouTubeFilterActive({filter:'always'}, {isFocus:false})"), true);
   assert.equal(w.run("isYouTubeFilterActive({filter:'focus'}, {isFocus:false})"), false);
@@ -102,7 +103,7 @@ test('During focus follows isFocus, while Off and Always are explicit', () => {
 test('saving settings persists them and updates every open YouTube tab', async () => {
   const w = worker();
   w.session.state = { isFocus: true, blocking: false };
-  const result = await w.run("setYouTube({mode:'focus', hideHome:true, hideRelated:false, hideShorts:true, hideEndScreens:true, disableAutoplay:true, hideComments:true})");
+  const result = await w.run("setYouTube({mode:'focus', hideHome:true, hideRelated:false, hideShorts:true, hideEndScreens:true, disableAutoplay:true, hideComments:true, filter:'manual'})");
   assert.equal(result.active, true);
   assert.equal(w.local.youtubeFocus.hideRelated, false);
   assert.equal(w.sent.length, 2);
@@ -141,6 +142,6 @@ test('the focus-only block yields to the manual feed outside focus and can be ca
     assert.equal(result.blocked, focusing);
     assert.equal(result.filter, !focusing);
   }
-  assert.equal((await w.run("setYouTube({blockRecommendations:'always'})")).blocked, true);
-  assert.equal((await w.run("setYouTube({blockRecommendations:'off'})")).filter, true);
+  assert.equal((await w.run("setYouTube({filter:'manual', blockRecommendations:'always'})")).blocked, true);
+  assert.equal((await w.run("setYouTube({filter:'manual', blockRecommendations:'off'})")).filter, true);
 });

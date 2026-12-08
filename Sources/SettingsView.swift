@@ -477,7 +477,7 @@ struct SettingsView: View {
         }
 
         SettingsCard("Chrome extension") {
-            ChromeExtensionSettingsView()
+            ChromeExtensionSetupView()
         }
 
         SettingsCard("Cloud AI") {
@@ -1519,7 +1519,8 @@ private struct CoachSettings: View {
     }
 }
 
-private struct ChromeExtensionSettingsView: View {
+struct ChromeExtensionSetupView: View {
+    var compact: Bool = false
     @ObservedObject private var bridge = BrowserBridge.shared
     @State private var note = ""
 
@@ -1528,50 +1529,57 @@ private struct ChromeExtensionSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: compact ? 7 : 8) {
             HStack(spacing: 6) {
                 Circle()
                     .fill(connected ? Color.good : Color.attention)
                     .frame(width: 7, height: 7)
                 Text(bridge.listenError.map { "Chrome bridge failed: \($0)" }
-                     ?? (connected ? "Chrome extension connected" : "Chrome extension not connected yet"))
-                    .font(.system(size: 12, weight: .medium))
+                     ?? (connected ? "Chrome extension connected" : (compact ? "Optional: connect Chrome extension (20s)" : "Chrome extension not connected yet")))
+                    .font(.system(size: compact ? 13 : 12, weight: .semibold))
                 Spacer()
+                if connected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.good)
+                }
             }
-            Text("Adds exact tab URLs, YouTube distraction hiding (Home feed, Shorts, Related, Autoplay), and private-window detection.")
+            Text("Adds exact Chrome/Arc/Brave tab URLs, YouTube main feed & Shorts hiding, site blocking, dark pages, and Save to Reading List.")
                 .font(.system(size: 11))
                 .foregroundStyle(Color.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                Button("Reveal extension folder…") {
-                    if let folder = BrowserBridge.prepareChromeExtensionFolder() {
-                        NSWorkspace.shared.activateFileViewerSelecting([folder])
-                        note = "Opened \(folder.path) — load it via chrome://extensions → Load unpacked."
-                    } else {
-                        note = "Bundled ChromeExtension folder not found in this build."
+            if !connected || !compact {
+                HStack(spacing: 8) {
+                    Button("1. Open extension folder") {
+                        if let folder = BrowserBridge.prepareChromeExtensionFolder() {
+                            NSWorkspace.shared.activateFileViewerSelecting([folder])
+                            note = "Finder selected ChromeExtension. Drag that folder onto chrome://extensions in Chrome (with Developer mode on)."
+                        } else {
+                            note = "Bundled ChromeExtension folder not found in this build."
+                        }
                     }
-                }
-                .controlSize(.small)
-                Button("Copy chrome://extensions") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString("chrome://extensions", forType: .string)
-                    if let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") {
-                        NSWorkspace.shared.openApplication(at: chrome, configuration: .init())
+                    .controlSize(.small)
+                    Button("2. Copy chrome://extensions & open Chrome") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString("chrome://extensions", forType: .string)
+                        if let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") {
+                            NSWorkspace.shared.openApplication(at: chrome, configuration: .init())
+                        }
+                        note = "Copied chrome://extensions — press ⌘L then ⌘V in Chrome, turn on Developer mode (top right), and drop ChromeExtension onto the tab."
                     }
-                    note = "Copied chrome://extensions — paste it in Chrome, turn on Developer mode, then click Load unpacked."
+                    .controlSize(.small)
                 }
-                .controlSize(.small)
-            }
-            if !note.isEmpty {
-                Text(note)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(Color.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if !connected {
-                Text("1. Open chrome://extensions in Chrome  ·  2. Turn on Developer mode  ·  3. Click Load unpacked and pick the revealed ChromeExtension folder.")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(Color.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !note.isEmpty {
+                    Text(note)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if !connected {
+                    Text("Turn on Developer mode at chrome://extensions, then drag the ChromeExtension folder onto Chrome (or click Load unpacked). Updates sync automatically.")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }

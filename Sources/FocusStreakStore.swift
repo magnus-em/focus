@@ -116,6 +116,14 @@ final class FocusStreakStore: ObservableObject {
             if kind == .study, let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == front.bundle {
                 studyApp = app
             }
+        } else if let front, !PresenceMonitor.shared.isAway {
+            // Nothing running yet: still say what's on screen so the popover never reads blank.
+            if ScreenWatcher.isOwnBundle(front.bundle) {
+                seen = reading
+            } else {
+                let (category, _, sample) = label(for: front, now: now)
+                seen = Self.reading(front, category: category, sample: sample)
+            }
         }
         let driftCfg = TrackingRulesRegistry.current.driftConfig
         var nudgeAfter = driftCfg.nudgeAfterSeconds
@@ -135,7 +143,8 @@ final class FocusStreakStore: ObservableObject {
             kind: kind,
             day: day,
             nudgeAfter: nudgeAfter,
-            worthProtecting: driftCfg.worthProtectingSeconds
+            worthProtecting: driftCfg.worthProtectingSeconds,
+            nudgeWithoutStreakAfter: max(20, nudgeAfter)
         )
         if seen != reading { reading = seen }
         let isFocusing = kind != nil

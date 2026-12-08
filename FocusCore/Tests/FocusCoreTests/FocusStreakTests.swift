@@ -101,4 +101,29 @@ final class FocusStreakTests: XCTestCase {
         for i in 60..<90 { if let e = live.tick(at(Double(i)), kind: .distraction("YouTube"), day: "d") { events.append(e) } }
         XCTAssertEqual(events, [.broke(name: "YouTube", minutes: 1)])
     }
+
+    func testFallbackNudgeCatchesDriftWithoutLongStreakAndClearsOnReturn() {
+        var live = FocusStreak.Live()
+        // Immediate distraction with no prior study streak yet
+        var events: [FocusStreak.Event] = []
+        for i in 0..<25 {
+            if let e = live.tick(at(Double(i)), kind: .distraction("Reddit"), day: "d",
+                                 nudgeAfter: 12, worthProtecting: 60, nudgeWithoutStreakAfter: 20) {
+                events.append(e)
+            }
+        }
+        XCTAssertEqual(events, [.nudge(name: "Reddit", minutes: 0)])
+        XCTAssertEqual(live.tick(at(25), kind: .study, day: "d", nudgeAfter: 12, worthProtecting: 60, nudgeWithoutStreakAfter: 20), .back)
+    }
+
+    func testBrowserHostFallbackNamesSiteInsteadOfGenericBrowsing() {
+        XCTAssertEqual(
+            FocusStreak.name(app: "Google Chrome", title: "Steam Winter Sale", url: "https://store.steampowered.com/", category: "Leisure", labelSource: nil),
+            "store.steampowered.com"
+        )
+        XCTAssertEqual(
+            FocusStreak.name(app: "Google Chrome", title: "Untitled", url: nil, category: "Leisure", labelSource: nil),
+            "Leisure browsing"
+        )
+    }
 }

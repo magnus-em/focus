@@ -47,6 +47,14 @@ const shots = path.resolve(root, '../.shots/youtube-focus');
     await page.screenshot({ path: path.join(shots, 'youtube-home.png') });
 
     await page.evaluate(() => {
+      window.withHomeHiddenAndManual = { mode: 'focus', hideHome: true, hideRelated: false, hideShorts: true,
+        hideEndScreens: true, disableAutoplay: true, hideComments: false, filter: 'manual' };
+      sendYouTube(withHomeHiddenAndManual, true, false, true);
+    });
+    await page.locator('ytd-rich-grid-renderer').waitFor({ state: 'hidden' });
+    await page.locator('#focus-youtube-home-message').waitFor({ state: 'visible' });
+
+    await page.evaluate(() => {
       window.usual = { mode: 'off', hideHome: false, hideRelated: false, hideEndScreens: false, hideComments: true, filter: 'manual' };
       sendYouTube(usual, false, false, true);
     });
@@ -138,15 +146,16 @@ const shots = path.resolve(root, '../.shots/youtube-focus');
     await popup.screenshot({ path: path.join(shots, 'popup.png'), fullPage: true });
     assert.equal(await popup.locator('[data-youtube="hideComments"]').isChecked(), false);
     assert.equal(await popup.locator('[data-mode="focus"]').getAttribute('aria-pressed'), 'true');
-    await popup.getByLabel('Block all recommendations').selectOption('30');
-    await popup.waitForFunction(() => document.querySelector('#youtubeBlock').value === 'until');
-    assert.equal(await popup.locator('#youtubeSummary').textContent(), 'Recommendations hidden');
+    await popup.screenshot({ path: path.join(shots, 'popup.png'), fullPage: true });
+    await popup.locator('[data-quick-block="30"]').click();
+    await popup.waitForFunction(() => !document.querySelector('#youtubeBlockCancel').hidden);
+    assert.equal(await popup.locator('#youtubeSummary').textContent(), 'Main feed hidden');
     for (const colorScheme of ['light', 'dark']) {
       await popup.emulateMedia({ colorScheme });
-      await popup.locator('#youtubeBlock').scrollIntoViewIfNeeded();
+      await popup.locator('#youtubeQuickLock').scrollIntoViewIfNeeded();
       await popup.screenshot({ path: path.join(shots, 'recommendation-block-' + colorScheme + '.png') });
     }
-    await popup.getByLabel('Block all recommendations').selectOption('off');
+    await popup.locator('#youtubeBlockCancel').click();
     await popup.waitForFunction(() => document.querySelector('#youtubeSummary').textContent === 'Active now');
 
     console.log('PASS YouTube home, watch, Shorts, inactive restoration, and popup settings UI.');

@@ -62,7 +62,10 @@ struct OnboardingView: View {
     @State private var finishing = false
 
     private let accent = CategoryGroup.school.color
-    private let totalSteps = 5
+    private let totalSteps = 6
+    private static let categoriesStep = 3
+    private static let screenStep = 4
+    private static let circleStep = 5
     private let permissionTimer = Timer.publish(every: 1.5, on: .main, in: .common).autoconnect()
 
     private static let draftStepKey = "onboarding.draftStep"
@@ -104,9 +107,10 @@ struct OnboardingView: View {
                 Group {
                     switch step {
                     case 0: howFocusWorksPage
-                    case 1: pomodoroAndToolsPage
-                    case 2: setupCategoriesPage
-                    case 3: screenVerificationPage
+                    case 1: howItDecidesPage
+                    case 2: pomodoroAndToolsPage
+                    case Self.categoriesStep: setupCategoriesPage
+                    case Self.screenStep: screenVerificationPage
                     default: circleJoinPage
                     }
                 }
@@ -123,7 +127,7 @@ struct OnboardingView: View {
             restoreDraftIfPresent()
             if let initialStep {
                 step = max(0, min(totalSteps - 1, initialStep))
-                if synthesizedPlan == nil && step >= 3 {
+                if synthesizedPlan == nil && step >= Self.screenStep {
                     synthesizedPlan = currentPlan
                 }
             }
@@ -136,7 +140,7 @@ struct OnboardingView: View {
             screenPermissionGranted = CGPreflightScreenCaptureAccess()
         }
         .onReceive(permissionTimer) { _ in
-            if step == 3 {
+            if step == Self.screenStep {
                 screenPermissionGranted = CGPreflightScreenCaptureAccess()
             }
         }
@@ -275,8 +279,8 @@ struct OnboardingView: View {
     private func advanceFromCategoriesStep() {
         let plan = currentPlan
         synthesizedPlan = plan
-        saveDraft(nextStep: 3, plan: plan)
-        withAnimation(.easeInOut(duration: 0.2)) { step = 3 }
+        saveDraft(nextStep: Self.screenStep, plan: plan)
+        withAnimation(.easeInOut(duration: 0.2)) { step = Self.screenStep }
 
         if let client = Coach.client {
             let desc = plan.personaSummary
@@ -375,11 +379,11 @@ struct OnboardingView: View {
                 .buttonStyle(.plainHit)
             }
             Spacer()
-            if step == 3 && !screenPermissionGranted {
+            if step == Self.screenStep && !screenPermissionGranted {
                 Button {
                     settings.screenWatch = false
-                    saveDraft(nextStep: 4, plan: synthesizedPlan)
-                    withAnimation(.easeInOut(duration: 0.2)) { step = 4 }
+                    saveDraft(nextStep: Self.circleStep, plan: synthesizedPlan)
+                    withAnimation(.easeInOut(duration: 0.2)) { step = Self.circleStep }
                 } label: {
                     Text("Skip for now")
                         .font(.system(size: 13, weight: .medium))
@@ -390,12 +394,12 @@ struct OnboardingView: View {
                 .buttonStyle(.plainHit)
             }
             Button {
-                if step == 2 {
+                if step == Self.categoriesStep {
                     advanceFromCategoriesStep()
                 } else if step >= totalSteps - 1 {
                     completeOnboarding()
                 } else {
-                    if step == 3 { saveDraft(nextStep: 4, plan: synthesizedPlan) }
+                    if step == Self.screenStep { saveDraft(nextStep: Self.circleStep, plan: synthesizedPlan) }
                     withAnimation(.easeInOut(duration: 0.2)) { step += 1 }
                 }
             } label: {
@@ -421,7 +425,7 @@ struct OnboardingView: View {
 
     private var continueEnabled: Bool {
         switch step {
-        case 2: return !trimmedName.isEmpty
+        case Self.categoriesStep: return !trimmedName.isEmpty
         default: return true
         }
     }
@@ -465,7 +469,105 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: - Step 1: Pomodoro & Built-In Tools
+    // MARK: - Step 1: How Focus Decides
+
+    private var howItDecidesPage: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("How Focus figures out what you're doing.")
+                    .font(.system(size: 23, weight: .bold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("No timers to babysit: a small pipeline on your Mac reads the window in front, decides, and only switches when it's sure.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            pipelinePreview
+
+            VStack(alignment: .leading, spacing: 8) {
+                pillarCard(
+                    icon: "text.viewfinder",
+                    color: accent,
+                    title: "It reads the screen, on your Mac",
+                    body: "Every 15 seconds and on every app switch it grabs the front window and reads its text with on-device OCR. Your own past answers win first, then site/app rules, then Apple's on-device model; a cloud check (Grok) only weighs in on genuinely ambiguous windows. Messages, Mail and Passwords are never captured."
+                )
+                pillarCard(
+                    icon: "arrow.triangle.swap",
+                    color: CategoryGroup.career.color,
+                    title: "Persistence: it doesn't flip on a glance",
+                    body: "A switch needs ~45 s where 80% of readings agree, and leaving focus for Leisure waits 3 minutes, so checking a text doesn't split your block. When it does switch, it backdates to when you actually started, says so in a corner pill with a soft chime, and offers Undo or Wrong?."
+                )
+                pillarCard(
+                    icon: "exclamationmark.bubble",
+                    color: Color.attention,
+                    title: "It tells you when you drift",
+                    body: "During focus, if news, Facebook, YouTube or a feed stays in front for ~20 s, a card says how long you'd focused and how much news you've read today, with Back to it, Take a break, or This is focus."
+                )
+                pillarCard(
+                    icon: "brain",
+                    color: CategoryGroup.learning.color,
+                    title: "It learns from every correction",
+                    body: "Undo, Wrong?, or a typed rule (\"arXiv is Research\") teaches that exact window, so the same mistake doesn't happen twice. The menu bar always shows what it thinks you're doing right now."
+                )
+            }
+        }
+    }
+
+    private var pipelinePreview: some View {
+        let steps: [(String, String)] = [
+            ("macwindow", "Window in front"),
+            ("text.viewfinder", "Reads text"),
+            ("brain", "Your labels + model"),
+            ("checkmark.seal", "45 s agreement"),
+            ("arrow.triangle.swap", "Switch + Undo"),
+        ]
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 4) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { i, s in
+                    VStack(spacing: 4) {
+                        Image(systemName: s.0)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(accent.opacity(0.13)))
+                        Text(s.1)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity)
+                    if i < steps.count - 1 {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Color.secondaryText.opacity(0.6))
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                Circle().fill(accent).frame(width: 8, height: 8)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Coding → Quantum Mechanics")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text("Since 2:14 PM · Griffiths ch. 4, hydrogen atom PDF")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.secondaryText)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Text("Undo")
+                    .font(.system(size: 11, weight: .semibold))
+                    .padding(.horizontal, 9).frame(height: 22)
+                    .background(Capsule().fill(Color.primary.opacity(0.10)))
+            }
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .background(Capsule().fill(Color.primary.opacity(0.05)))
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(accent.opacity(0.06)))
+    }
+
+    // MARK: - Step 2: Pomodoro & Built-In Tools
 
     private var pomodoroAndToolsPage: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -889,7 +991,7 @@ struct OnboardingView: View {
                     HStack(spacing: 8) {
                         if requestedScreenAccess {
                             Button {
-                                saveDraft(nextStep: 3, plan: plan)
+                                saveDraft(nextStep: Self.screenStep, plan: plan)
                                 relaunchApp()
                             } label: {
                                 Text("Relaunch Focus")
@@ -904,7 +1006,7 @@ struct OnboardingView: View {
                         Button {
                             settings.screenWatch = true
                             requestedScreenAccess = true
-                            saveDraft(nextStep: 3, plan: plan)
+                            saveDraft(nextStep: Self.screenStep, plan: plan)
                             _ = CGRequestScreenCaptureAccess()
                             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
                                 NSWorkspace.shared.open(url)
@@ -938,11 +1040,15 @@ struct OnboardingView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            ChromeExtensionSetupView(compact: true)
+                .padding(13)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.04)))
+
             HStack(spacing: 8) {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 12))
                     .foregroundStyle(Color.secondaryText)
-                Text("Private by default: Passwords, Messages, Apple Mail contents, and Incognito windows are never captured. You can also add the Chrome extension later in Settings → Tracking for site blocking & exact tab titles.")
+                Text("Private by default: Passwords, Messages, Apple Mail contents, and Incognito windows are never captured.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)

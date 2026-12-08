@@ -109,6 +109,25 @@ final class TrackingRulesTests: XCTestCase {
         XCTAssertEqual(ytCard.kind, .unrelatedYouTube)
         XCTAssertTrue(ytCard.subtitle.contains("unrelated YouTube"))
         XCTAssertTrue(ytCard.detail.contains("24m on YouTube today"))
+
+        let earlyDrift = DriftNudgePolicy.buildCard(
+            DriftNudgePolicy.Input(
+                blockCategory: "Quantum Mechanics",
+                distractorName: "store.steampowered.com",
+                app: "Google Chrome",
+                bundle: "com.google.Chrome",
+                title: "Steam Winter Sale",
+                url: "https://store.steampowered.com/",
+                streakMinutes: 0,
+                bestStreakMinutes: 0,
+                todayDistractorMinutes: 0,
+                driftSeconds: 22
+            )
+        )
+        XCTAssertEqual(earlyDrift.title, "Distracted by store.steampowered.com?")
+        XCTAssertFalse(earlyDrift.subtitle.contains("1m"))
+        XCTAssertFalse(earlyDrift.detail.contains("longest stretch"))
+        XCTAssertTrue(earlyDrift.detail.contains("Jump back to Quantum Mechanics"))
     }
 
     func testFocusStreakLiveRespectsEmailGracePeriod() {

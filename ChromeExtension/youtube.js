@@ -11,7 +11,7 @@
   const send = (message) => globalThis.focusRuntime.send(message);
 
   const DEFAULT = { mode: 'focus', hideHome: true, hideRelated: true, hideShorts: true,
-    hideEndScreens: true, disableAutoplay: true, hideComments: false, filter: 'manual' };
+    hideEndScreens: true, disableAutoplay: true, hideComments: false, filter: 'off', blockRecommendations: 'off' };
   const attributes = ['hideHome', 'hideRelated', 'hideShorts', 'hideEndScreens', 'hideComments'];
   let settings = DEFAULT;
   let active = false;
@@ -33,7 +33,7 @@
     const message = document.createElement('div');
     message.id = 'focus-youtube-home-message';
     message.setAttribute('role', 'status');
-    message.innerHTML = '<strong>Recommendations are hidden</strong><p>Search for a video, open Subscriptions, or use a saved link.</p><a href="/feed/subscriptions">Open Subscriptions</a>';
+    message.innerHTML = '<strong>Main YouTube feed hidden</strong><p>Search above, open Subscriptions, or toggle &ldquo;Hide main home feed&rdquo; in the Focus extension.</p><a href="/feed/subscriptions">Open Subscriptions</a>';
     host.append(message);
   }
 
@@ -95,11 +95,11 @@
   const manual = () => settings.filter === 'manual';
 
   function filtering() {
-    if (!filterActive) return null;
+    if (!filterActive || blocked) return null;
     const p = page();
-    // The filtered feed replaces focus mode's blank Home and hidden related videos (user, 11/8).
-    if (p === 'home') return 'home';
-    if (p === 'watch') return 'watch';
+    // Explicit blanking of Home or Related always wins over showing filtered tiles.
+    if (p === 'home' && !(active && settings.hideHome)) return 'home';
+    if (p === 'watch' && !(active && settings.hideRelated)) return 'watch';
     return null;
   }
 
