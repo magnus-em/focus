@@ -229,6 +229,73 @@ final class TrackingRulesStore: ObservableObject {
         )
     }
 
+    /// Instant 1-click rule for whatever app/page is currently on screen (zero network wait).
+    func quickRule(
+        category: String,
+        context: TeachingCompiler.ScreenContext,
+        settings: AppSettings
+    ) -> TeachingOutcome? {
+        let allCategories = settings.tags
+        let focusCategories = settings.tags.filter { !FocusCategories.isLife($0) }
+        let phrase = "Always count stuff like this as \(category)"
+        let compiled = TeachingCompiler.compileHeuristic(
+            instruction: phrase,
+            context: context,
+            categories: allCategories,
+            focusCategories: focusCategories
+        )
+        guard !compiled.promptInstruction.isEmpty else { return nil }
+
+        var savedRuleIDs: [String] = []
+        for rule in compiled.rules {
+            let saved = addUserRule(rule)
+            savedRuleIDs.append(saved.id)
+        }
+
+        let teaching = UserTeaching(
+            rawText: phrase,
+            promptInstruction: compiled.promptInstruction,
+            generatedRuleIDs: savedRuleIDs,
+            targetCategory: category,
+            contextSummary: context.shortDescription
+        )
+        teachings.insert(teaching, at: 0)
+        if teachings.count > 40 {
+            teachings = Array(teachings.prefix(40))
+        }
+        saveTeachings()
+        publishRegistry()
+
+        if !context.bundle.isEmpty {
+            let now = Date()
+            if !ScreenWatcher.isGeneric(title: context.title, app: context.app) {
+                let key = ScreenWatcher.memoryKey(bundle: context.bundle, title: context.title)
+                ScreenWatcher.learn([key], as: category)
+                ScreenWatcher.shared.relabelRecentSample(memoryKey: key, to: category, since: now.addingTimeInterval(-300))
+            }
+            if !FocusCategories.isLife(category) && category != "Break" {
+                WorkContextStore.shared.ingestUserCorrection(
+                    app: context.app, title: context.title, category: category, course: nil, at: now
+                )
+                FocusStreakStore.shared.healDistraction(now: now)
+                FocusStreakStore.shared.corrected(category: category, course: nil)
+            }
+        }
+
+        SyncLog.event("userQuickRuleAdded", [
+            "target": category,
+            "rules": savedRuleIDs.count,
+        ])
+
+        return TeachingOutcome(
+            teachingID: teaching.id,
+            summary: compiled.summary,
+            relabeledTo: category,
+            ruleCount: savedRuleIDs.count,
+            usedGrok: false
+        )
+    }
+
     func removeTeaching(id: String) {
         if let existing = teachings.first(where: { $0.id == id }) {
             let dropIDs = Set(existing.generatedRuleIDs)

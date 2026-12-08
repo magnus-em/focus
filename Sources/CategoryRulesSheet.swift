@@ -10,7 +10,7 @@ import FocusCore
 struct CategoryRulesSheet: View {
     enum Tab: String, CaseIterable, Identifiable {
         case categories = "Categories"
-        case rules = "Teach & Rules"
+        case rules = "Tracking Rules"
         case diagnostics = "Report Issue"
         var id: String { rawValue }
     }
@@ -272,9 +272,9 @@ struct CategoryRulesSheet: View {
     private var rulesTab: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Teach Focus in plain English")
+                Text("Tracking rules")
                     .font(.system(size: 13, weight: .semibold))
-                Text("Tell Focus how your workflow works — like talking to a teammate. Focus remembers your rules in both on-device and Cloud AI tracking, and compiles website/app rules automatically.")
+                Text("Tell Focus in plain English what any app, website, or workflow should count as. Focus saves matching rules and uses them automatically.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -285,7 +285,7 @@ struct CategoryRulesSheet: View {
 
             if !rulesStore.teachings.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("What you've taught Focus (\(rulesStore.teachings.count))")
+                    Text("Your rules (\(rulesStore.teachings.count))")
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(Color.secondaryText)
                     ForEach(rulesStore.teachings) { t in
@@ -545,6 +545,8 @@ struct TeachFocusBar: View {
     var runningBlock: String? = nil
     var compact: Bool = true
     var autoFocus: Bool = false
+    var showHeader: Bool = false
+    var onClose: (() -> Void)? = nil
     var capturedContext: TeachingCompiler.ScreenContext? = nil
     @ObservedObject private var rulesStore = TrackingRulesStore.shared
 
@@ -557,60 +559,137 @@ struct TeachFocusBar: View {
         settings.tags.first(where: { !FocusCategories.isLife($0) }) ?? "Focus"
     }
 
+    private var quickRuleCategories: [String] {
+        let focus = settings.tags.filter { !settings.lifeTags.contains($0) }
+        var out = Array(focus.prefix(4))
+        for extra in ["Admin", "Leisure"] where settings.tags.contains(extra) && !out.contains(extra) {
+            out.append(extra)
+        }
+        return out
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 6 : 8) {
-            if let ctx = context, !ctx.shortDescription.isEmpty {
-                HStack(spacing: 5) {
-                    Circle().fill(Color.accentColor.opacity(0.8)).frame(width: 5, height: 5)
-                    Text("Right now: \(ctx.shortDescription)")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Color.secondaryText)
-                        .lineLimit(1)
-                    if let cur = ctx.currentCategory {
-                        Text("(\(cur))")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(Color.secondaryText.opacity(0.8))
+        VStack(alignment: .leading, spacing: compact ? 8 : 9) {
+            if showHeader {
+                HStack(alignment: .top, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Add a tracking rule")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("Tell Focus what an app, site, or habit should count as.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    if let onClose {
+                        Button(action: onClose) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(Color.secondaryText)
+                                .frame(width: 22, height: 22)
+                                .background(Circle().fill(Color.primary.opacity(0.06)))
+                        }
+                        .buttonStyle(.plainHit)
+                        .help("Close")
+                        .accessibilityLabel("Close")
                     }
                 }
             }
 
-            HStack(spacing: 6) {
-                TextField(
-                    "e.g. When I'm doing stuff like this, that's \(primaryFocusCategory)…",
-                    text: $draft
-                )
-                .textFieldStyle(.plain)
-                .font(.system(size: compact ? 11.5 : 12.5))
-                .padding(.horizontal, 9)
-                .frame(height: compact ? 28 : 32)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
-                )
-                .focused($fieldFocused)
-                .disabled(rulesStore.teachingInFlight)
-                .onSubmit { submit() }
+            if let ctx = context, !ctx.shortDescription.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 5) {
+                        Circle().fill(Color.accentColor.opacity(0.85)).frame(width: 5, height: 5)
+                        Text("On screen: \(ctx.shortDescription)")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+                        if let cur = ctx.currentCategory {
+                            Text("(\(cur))")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Color.secondaryText)
+                                .lineLimit(1)
+                        }
+                    }
 
-                Button {
-                    submit()
-                } label: {
-                    if rulesStore.teachingInFlight {
-                        ProgressView().controlSize(.mini).frame(width: 44, height: compact ? 28 : 32)
-                    } else {
-                        Text("Teach")
-                            .font(.system(size: compact ? 11.5 : 12, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 11)
-                            .frame(height: compact ? 28 : 32)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(canSubmit ? Color.accentColor : Color.secondary.opacity(0.35))
-                            )
+                    if showHeader {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Always count this as")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(Color.secondaryText)
+                            FlowLayout(spacing: 5) {
+                                ForEach(quickRuleCategories, id: \.self) { cat in
+                                    let c = categoryColor(cat)
+                                    Button {
+                                        if let outcome = rulesStore.quickRule(category: cat, context: ctx, settings: settings) {
+                                            lastOutcome = outcome
+                                        }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Circle().fill(c).frame(width: 6, height: 6)
+                                            Text(cat)
+                                                .font(.system(size: 11, weight: .medium))
+                                                .lineLimit(1)
+                                        }
+                                        .foregroundStyle(Color.primary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(Capsule().fill(c.opacity(0.14)))
+                                    }
+                                    .buttonStyle(.plainHit)
+                                    .disabled(rulesStore.teachingInFlight)
+                                }
+                            }
+                        }
                     }
                 }
-                .buttonStyle(.plainHit)
-                .disabled(!canSubmit || rulesStore.teachingInFlight)
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                if showHeader {
+                    Text(context?.shortDescription.isEmpty == false ? "Or type any rule in plain English" : "Type a rule in plain English")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Color.secondaryText)
+                }
+
+                HStack(spacing: 6) {
+                    TextField(
+                        "e.g. \"Overleaf is \(primaryFocusCategory)\" or \"News is Leisure\"",
+                        text: $draft
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: compact ? 11.5 : 12.5))
+                    .padding(.horizontal, 9)
+                    .frame(height: compact ? 28 : 32)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                    )
+                    .focused($fieldFocused)
+                    .disabled(rulesStore.teachingInFlight)
+                    .onSubmit { submit() }
+
+                    Button {
+                        submit()
+                    } label: {
+                        if rulesStore.teachingInFlight {
+                            ProgressView().controlSize(.mini).frame(width: 62, height: compact ? 28 : 32)
+                        } else {
+                            Text("Save rule")
+                                .font(.system(size: compact ? 11.5 : 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .frame(height: compact ? 28 : 32)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(canSubmit ? Color.accentColor : Color.secondary.opacity(0.35))
+                                )
+                        }
+                    }
+                    .buttonStyle(.plainHit)
+                    .disabled(!canSubmit || rulesStore.teachingInFlight)
+                }
             }
 
             if !compact {

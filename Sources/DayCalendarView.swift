@@ -1628,8 +1628,8 @@ struct DayCalendarPage: View {
         card {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Teach Focus").font(.system(size: 14, weight: .semibold))
-                    Text("Plain-English rules for your task flow (\(rulesStore.teachings.count) saved)")
+                    Text("Tracking rules").font(.system(size: 14, weight: .semibold))
+                    Text("Plain-English rules for your apps & sites (\(rulesStore.teachings.count) saved)")
                         .font(.system(size: 11.5)).foregroundStyle(Color.secondaryText)
                 }
                 Spacer(minLength: 4)

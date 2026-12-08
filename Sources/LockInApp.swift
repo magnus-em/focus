@@ -394,7 +394,18 @@ struct FocusApp: App {
                         openSection: { _ in }, openOnboarding: {}, openZetamac: {},
                         initialTab: 0, initialDetent: .small, initialShowPomodoro: true
                     ).modelContainer(focusContainer),
-                    name: name, dark: dark, size: NSSize(width: 360, height: 760))
+                    name: name, dark: dark, size: NSSize(width: 360, height: 670))
+            case "popover-add-rule":
+                DesignGallery.show(
+                    PopoverContent(
+                        timerManager: timer, sessionStore: store, settings: appSettings, problemStore: problems,
+                        homeworkStore: homework, scratchStore: scratch, dayStore: days,
+                        zetamacStore: zetamac,
+                        prepStore: prep, recallStore: recall,
+                        openSection: { _ in }, openOnboarding: {}, openZetamac: {},
+                        initialTab: 0, initialDetent: .small, initialShowAddRule: true
+                    ).modelContainer(focusContainer),
+                    name: name, dark: dark, size: NSSize(width: 360, height: 660))
             case "popover-pomodoro-active":
                 let sampleCat: String = (timer.isActive && !timer.isOnBreak && !timer.currentLabel.isEmpty && !FocusCategories.isLife(timer.currentLabel))
                     ? timer.currentLabel
@@ -791,6 +802,7 @@ struct PopoverContent: View {
     var initialTab: Int? = nil
     var initialDetent: TimerView.Detent? = nil
     var initialShowPomodoro: Bool = false
+    var initialShowAddRule: Bool = false
     var previewPomodoro: PomodoroSession? = nil
 
     @State private var selectedTab = 0
@@ -1113,6 +1125,7 @@ struct PopoverContent: View {
                     detent: Binding(get: { detentOverride ?? (expandedStored ? .large : .small) },
                                     set: { if detentOverride != nil { detentOverride = $0 } else { expandedStored = $0 == .large } }),
                     initialShowPomodoro: initialShowPomodoro,
+                    initialShowAddRule: initialShowAddRule,
                     previewPomodoro: previewPomodoro
                 )
             } else {

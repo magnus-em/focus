@@ -22,7 +22,7 @@ enum PomodoroPrompts {
                 icon: "cup.and.saucer.fill",
                 title: "\(PomodoroPlan.formatMinutes(session.completedFocusMinutes)) of \(cat) done",
                 subtitle: "Round \(round) of \(totalRounds) · \(PomodoroPlan.formatMinutes(remainingMins)) left of \(totalText)",
-                question: "Take a \(breakMinutes)m break, or keep going. Focus keeps counting your real time either way.",
+                question: "Take a \(breakMinutes)m break, or keep going.",
                 keep: "Not now",
                 options: [nil],
                 tags: tags
@@ -76,14 +76,14 @@ enum PomodoroPrompts {
                 icon: "checkmark.circle.fill",
                 title: "\(totalText) of \(cat) complete",
                 subtitle: "Commitment hit · \(roundText)",
-                question: "Keep working as a normal count-up timer, take a break, or wrap up.",
+                question: "Keep going, take a break, or stop.",
                 keep: nil,
                 options: [cat],
                 tags: tags
             )
             card.hideMoreButton = true
             card.customActions = [
-                AwayPromptModel.CustomAction(title: "Keep counting up", color: Color.good, primary: false) {
+                AwayPromptModel.CustomAction(title: "Keep going", color: Color.good, primary: false) {
                     timer.finishPomodoroAndKeepCountingUp()
                 },
                 AwayPromptModel.CustomAction(title: "Take a break", color: breakColor, primary: false) {
@@ -273,7 +273,7 @@ struct PomodoroStatusCard: View {
                     Spacer(minLength: 0)
 
                 case .completed:
-                    pill("Keep counting up", tint: Color.good, prominent: true) {
+                    pill("Keep going", tint: Color.good, prominent: true) {
                         timer.finishPomodoroAndKeepCountingUp()
                     }
                     pill("Break", tint: TimerView.breakBlue, prominent: false, showDot: true) {
@@ -376,7 +376,7 @@ struct PomodoroStatusCard: View {
             return "\(done) of \(total) done\(extraText)"
         case .completed:
             let extra = max(0, Int(s.overtimeSeconds / 60))
-            return extra > 0 ? "Target hit · +\(extra)m counting up" : "Target hit · day total keeps counting up"
+            return extra > 0 ? "Target hit · +\(extra)m" : "Target hit"
         }
     }
 }
@@ -434,15 +434,9 @@ struct PomodoroComposerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Commit to a focus block")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("Timed rounds & breaks — day total still counts up.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+            HStack(alignment: .center) {
+                Text("Pomodoro")
+                    .font(.system(size: 13, weight: .semibold))
                 Spacer(minLength: 6)
                 Button(action: onClose) {
                     Image(systemName: "xmark")
@@ -454,41 +448,6 @@ struct PomodoroComposerView: View {
                 .buttonStyle(.plainHit)
                 .help("Close Pomodoro setup")
                 .accessibilityLabel("Close")
-            }
-
-            // 1-tap presets
-            HStack(spacing: 5) {
-                ForEach(PomodoroPreset.defaults) { preset in
-                    let isSelected = currentPlan == preset.plan
-                    Button {
-                        totalMinutes = preset.plan.totalFocusMinutes
-                        intervalMinutes = preset.plan.intervalMinutes
-                        breakMinutes = preset.plan.breakMinutes > 0 ? preset.plan.breakMinutes : 5
-                    } label: {
-                        VStack(spacing: 1) {
-                            Text(preset.title)
-                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                                .lineLimit(1)
-                            Text(preset.subtitle)
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(isSelected ? accent.opacity(0.9) : Color.secondaryText)
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .padding(.horizontal, 4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(isSelected ? accent.opacity(0.16) : Color.primary.opacity(0.055))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .strokeBorder(isSelected ? accent.opacity(0.45) : .clear, lineWidth: 1)
-                                )
-                        )
-                        .foregroundStyle(isSelected ? accent : Color.primary)
-                    }
-                    .buttonStyle(.plainHit)
-                }
             }
 
             // Category picker (when multiple focus categories exist)
@@ -526,8 +485,8 @@ struct PomodoroComposerView: View {
                 }
             }
 
-            // Total duration strip
-            pickerRow(label: "Total") {
+            // Focus total strip
+            pickerRow(label: "Focus total") {
                 ForEach(totalChoices, id: \.self) { mins in
                     optionChip(
                         PomodoroPlan.formatMinutes(mins),
@@ -575,12 +534,6 @@ struct PomodoroComposerView: View {
                 .toggleStyle(.checkbox)
                 .controlSize(.small)
             }
-
-            // Plain-English preview + Primary start CTA
-            Text(currentPlan.plainEnglishDescription)
-                .font(.system(size: 11))
-                .foregroundStyle(Color.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
 
             Button {
                 timer.startPomodoro(
@@ -649,7 +602,7 @@ struct PomodoroComposerView: View {
             Text(label)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(Color.secondaryText)
-                .frame(width: 64, alignment: .leading)
+                .frame(width: 66, alignment: .leading)
                 .lineLimit(1)
             HStack(spacing: 4) {
                 content()

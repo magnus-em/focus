@@ -30,6 +30,7 @@ struct TimerView: View {
     @Binding var showDayReview: Bool
     @Binding var detent: Detent
     var initialShowPomodoro: Bool = false
+    var initialShowAddRule: Bool = false
     var previewPomodoro: PomodoroSession? = nil
     @ObservedObject private var syncMonitor = CloudSyncMonitor.shared
     @ObservedObject private var streak = FocusStreakStore.shared
@@ -190,20 +191,24 @@ struct TimerView: View {
                 .buttonStyle(.plainHit)
             }
             if showTeachBar {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Tell Focus how to classify what you're doing")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color.secondaryText)
-                    TeachFocusBar(
-                        settings: settings,
-                        runningBlock: running,
-                        compact: true,
-                        autoFocus: true,
-                        capturedContext: teachContextSnapshot
-                    )
-                }
-                .padding(9)
-                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.04)))
+                TeachFocusBar(
+                    settings: settings,
+                    runningBlock: running,
+                    compact: true,
+                    autoFocus: false,
+                    showHeader: true,
+                    onClose: { withAnimation(.easeInOut(duration: 0.16)) { showTeachBar = false } },
+                    capturedContext: teachContextSnapshot
+                )
+                .padding(11)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.primary.opacity(0.045))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                        )
+                )
             }
             footerBar
             if detent == .large {
@@ -226,13 +231,14 @@ struct TimerView: View {
         .onAppear {
             isVisible = true
             if initialShowPomodoro { showPomodoroComposer = true }
+            if initialShowAddRule { showTeachBar = true }
             teachContextSnapshot = rulesStore.currentScreenContext(runningBlock: running)
             refreshFocusTotals(store.sessions)
             refreshAttention()
         }
         .onDisappear {
             isVisible = false
-            showTeachBar = false
+            if !initialShowAddRule { showTeachBar = false }
             if !initialShowPomodoro { showPomodoroComposer = false }
         }
         .onReceive(store.$sessions) {
@@ -784,13 +790,13 @@ struct TimerView: View {
                     parts.append("Ends \(clock(Date().addingTimeInterval(p.roundRemainingSeconds)))")
                 }
             case .awaitingBreak:
-                parts.append("Round done · counting up")
+                parts.append("Round done")
             case .breakPhase:
                 parts.append("\(p.plan.breakMinutes)m break · back at \(clock(Date().addingTimeInterval(p.breakRemainingSeconds)))")
             case .awaitingResume:
-                parts.append("Break up · still tracking")
+                parts.append("Break up")
             case .completed:
-                parts.append("\(PomodoroPlan.formatMinutes(p.totalTargetMinutes)) hit · counting up")
+                parts.append("\(PomodoroPlan.formatMinutes(p.totalTargetMinutes)) hit")
             }
             if timer.isBlockingActive { parts.append("Sites blocked") }
             return parts.joined(separator: " · ")
@@ -1200,9 +1206,9 @@ struct TimerView: View {
                 }
             } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: showTeachBar ? "sparkles.rectangle.stack.fill" : "sparkles")
+                    Image(systemName: showTeachBar ? "plus.circle.fill" : "plus.circle")
                         .font(.system(size: 10.5, weight: .semibold))
-                    Text(showTeachBar ? "Close" : "Teach")
+                    Text("Add rule")
                         .font(.system(size: 11.5, weight: .semibold))
                 }
                 .foregroundStyle(showTeachBar ? Color.accentColor : Color.secondaryText)
@@ -1212,7 +1218,7 @@ struct TimerView: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plainHit)
-            .help("Tell Focus in plain English how to classify what you're doing")
+            .help("Save a rule for what an app, website, or habit should count as")
         }
     }
 
