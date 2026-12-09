@@ -13,3 +13,4 @@ DerivedData/
 agent-bus-state/
 node_modules/
 .wrangler/
+config/xai-key.txt

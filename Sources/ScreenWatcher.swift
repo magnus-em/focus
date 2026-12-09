@@ -714,13 +714,9 @@ final class ScreenWatcher: ObservableObject {
                             summary: summary, category: category, active: activelyEngaged,
                             learned: learned, source: source, reason: labelReason, uncertain: labelUncertain,
                             course: resolvedCourse, courseBasis: resolvedCourseBasis))
-        if (category == nil || labelUncertain),
-           Coach.client != nil, activelyEngaged,
-           (privacy == .notBrowser || privacy == .regular),
-           !ScreenClassificationPolicy.showsNoTask(app: appName, title: title),
-           !CoachEpisode.containsSecret(text),
-           !visionDisambiguating,
-           Date().timeIntervalSince(lastVisionDisambiguationAt) >= 90 {
+        if shouldRunLiveGrokVision(windowKey: "\(bundle)|\(title)", category: category, source: source,
+                                   app: appName, title: title, privacy: privacy, text: text,
+                                   activelyEngaged: activelyEngaged, now: now) {
             let shotImage = shot.image
             let safeURL = privacy == .incognito ? nil : url
             Task { [weak self] in
@@ -800,6 +796,7 @@ final class ScreenWatcher: ObservableObject {
         continuityCourseHint = nil
         cache.removeAll()
         lastRead.removeAll()
+        visionCheckedAt.removeAll()
     }
 
     func save(sync: Bool = false) {
@@ -1631,12 +1628,99 @@ final class ScreenWatcher: ObservableObject {
         return clf
     }
 
-    /// Grok's reading of a window (`CoachEpisodeStore`, ~20 s after the
-    /// capture) fills in what the on-device labeler left blank or unsure, for
-    /// that window's recent snapshots and the next 30 min of them. It never
-    /// overrides an on-device label; disagreements are logged for tuning in
-    /// `Focus/screen-cloud-disagreements.jsonl`.
+    /// Grok's reading of a window (`CoachEpisodeStore` ~20 s after capture, or
+    /// `disambiguateWithVision` live) fills blank/uncertain samples and upgrades
+    /// unverified local 3B `model`/`held`/`thread` guesses so categories & auto-switch
+    /// work reliably during bootstrap and unfamiliar tasks. Never overrides user
+    /// answers (`you`) or deterministic rules.
     private var cloudLabels: [String: (category: String, at: Date)] = [:]
+    private var visionCheckedAt: [String: Date] = [:]
+
+    private static func isSoftModelSource(_ source: String?) -> Bool {
+        source == nil || source == "model" || source == "held" || source == "thread"
+    }
+
+    private var isBootstrapSensingPeriod: Bool {
+        if Self.memory.count < 40 { return true }
+        let profileStore = WorkspaceProfileStore.shared
+        return !profileStore.isLegacyPersonalInstall
+            && Date().timeIntervalSince(profileStore.profile.updatedAt) < 7 * 86400
+    }
+
+    private func shouldRunLiveGrokVision(windowKey: String, category: String?, source: String?, app: String, title: String,
+                                         privacy: ScreenJournal.Privacy, text: String, activelyEngaged: Bool, now: Date) -> Bool {
+        guard Coach.client != nil, activelyEngaged,
+              (privacy == .notBrowser || privacy == .regular),
+              !ScreenClassificationPolicy.showsNoTask(app: app, title: title),
+              !CoachEpisode.containsSecret(text),
+              !visionDisambiguating else { return false }
+        let bootstrap = isBootstrapSensingPeriod
+        let minGap: TimeInterval = bootstrap ? 45 : 90
+        guard now.timeIntervalSince(lastVisionDisambiguationAt) >= minGap else { return false }
+        if category == nil || labelUncertain { return true }
+        guard Self.isSoftModelSource(source) else { return false }
+        if let checked = visionCheckedAt[windowKey] {
+            return bootstrap && now.timeIntervalSince(checked) >= 1200
+        }
+        return true
+    }
+
+    private func applyCloudCorrection(category: String, course: String? = nil, reason: String,
+                                      bundle: String, title: String, since: Date,
+                                      disagreementRow: ScreenJournal.Row? = nil) {
+        var changed = false
+        for i in samples.indices where samples[i].bundleID == bundle && samples[i].title == title
+            && samples[i].date >= since {
+            let old = samples[i].category
+            if old == nil || samples[i].uncertain || Self.isSoftModelSource(samples[i].source) {
+                if let row = disagreementRow, let old, old != category, samples[i].date.timeIntervalSince(since) < 2 {
+                    Self.logDisagreement(row: row, local: old, cloud: category)
+                }
+                if old != category || samples[i].uncertain {
+                    samples[i].category = category
+                    samples[i].uncertain = false
+                    samples[i].reason = reason
+                    changed = true
+                }
+                if samples[i].source != "cloud" {
+                    samples[i].source = "cloud"
+                    changed = true
+                }
+            } else if let row = disagreementRow, let old, old != category, samples[i].date.timeIntervalSince(since) < 2 {
+                Self.logDisagreement(row: row, local: old, cloud: category)
+            }
+            if let course, samples[i].course == nil {
+                samples[i].course = course
+                samples[i].courseBasis = ScreenCourse.Basis.model.rawValue
+            }
+        }
+        for i in spans.indices.reversed() {
+            guard spans[i].end > since else { break }
+            if spans[i].bundleID == bundle, spans[i].title == title,
+               spans[i].category == nil || spans[i].uncertain == true || Self.isSoftModelSource(spans[i].source) {
+                if spans[i].category != category || spans[i].uncertain == true || spans[i].source != "cloud" {
+                    spans[i].category = category
+                    spans[i].uncertain = false
+                    spans[i].source = "cloud"
+                    changed = true
+                }
+                if let course, spans[i].course == nil {
+                    spans[i].course = course
+                    spans[i].courseBasis = ScreenCourse.Basis.model.rawValue
+                }
+            }
+        }
+        if changed, let snap = lastSnapshot, snap.date >= since,
+           (snap.title == title || snap.title.hasPrefix("\(title) · ")) {
+            lastSnapshot = Snapshot(
+                date: snap.date, app: snap.app, bundle: snap.bundle, title: snap.title,
+                text: snap.text, others: snap.others, category: category, summary: snap.summary,
+                source: "cloud reading", active: snap.active, seconds: snap.seconds,
+                reason: reason, uncertain: false
+            )
+        }
+        if changed, let last = samples.last { onSample?(last) }
+    }
 
     func cloudLabel(_ category: String, for row: ScreenJournal.Row) {
         // 11/10: an alumni transfer panel on Zoom became 88 min of Recruiting from Grok
@@ -1647,48 +1731,14 @@ final class ScreenWatcher: ObservableObject {
         let key = "\(row.bundle)|\(row.title)"
         cloudLabels[key] = (category, Date())
         cloudLabels = cloudLabels.filter { Date().timeIntervalSince($0.value.at) < 1800 }
-        let cloudIsFocus = !FocusCategories.isLife(category) && category != "Break" && category != "Class"
-        var filled = false
-        for i in samples.indices where samples[i].bundleID == row.bundle && samples[i].title == row.title
-            && samples[i].date >= row.at.addingTimeInterval(-1) {
-            let localWasWeakModelLife = samples[i].source == "model"
-                && (samples[i].category == "Admin" || samples[i].category == "Leisure")
-                && cloudIsFocus
-            if samples[i].category == nil || samples[i].uncertain {
-                samples[i].category = category
-                samples[i].uncertain = false
-                samples[i].source = "cloud"
-                samples[i].reason = "Grok's reading of this window"
-                filled = true
-            } else if samples[i].category != category {
-                if samples[i].date.timeIntervalSince(row.at) < 2 {
-                    Self.logDisagreement(row: row, local: samples[i].category ?? "", cloud: category)
-                }
-                // Upgrade weak unconfirmed 3B model life-category guesses (Admin/Leisure) when Grok sees real focus work,
-                // while never overriding user-learned ("you") or deterministic ("rule"/"hard-rule") labels.
-                if localWasWeakModelLife {
-                    samples[i].category = category
-                    samples[i].uncertain = false
-                    samples[i].source = "cloud"
-                    samples[i].reason = "Grok corrected local \(row.category ?? "life") guess"
-                    filled = true
-                }
-            }
-        }
-        for i in spans.indices.reversed() {
-            guard spans[i].end > row.at else { break }
-            let localWasWeakModelLife = spans[i].source == "model"
-                && (spans[i].category == "Admin" || spans[i].category == "Leisure")
-                && cloudIsFocus
-            if spans[i].bundleID == row.bundle, spans[i].title == row.title,
-               spans[i].category == nil || spans[i].uncertain == true || localWasWeakModelLife {
-                spans[i].category = category
-                spans[i].uncertain = false
-                spans[i].source = "cloud"
-                filled = true
-            }
-        }
-        if filled, let last = samples.last { onSample?(last) }
+        applyCloudCorrection(
+            category: category,
+            reason: "Grok's reading of this window",
+            bundle: row.bundle,
+            title: row.title,
+            since: row.at.addingTimeInterval(-1),
+            disagreementRow: row
+        )
     }
 
     /// Relabels saved screen spans overlapping `[start, end)` and clears mismatched study notes,
@@ -1743,8 +1793,11 @@ final class ScreenWatcher: ObservableObject {
         let candidates = candidateCategories()
         let now = Date()
         let onDevicePolicySource: ScreenClassificationPolicy.Source =
-            (labelSource.hasPrefix("your earlier answer") || labelSource == "your Focus project rule"
-             || labelSource == "personal media app"
+            (labelSource.hasPrefix("your earlier answer")
+             || labelSource == "your rule" || labelSource == "remote rule"
+             || labelSource == "your Focus project rule"
+             || labelSource == "personal media app" || labelSource == "news site"
+             || labelSource == "social feed" || labelSource == "email rule"
              || ["LeetCode practice site", "coding practice site", "journal app", "visible ML study rule"].contains(labelSource)
              || labelSource.hasPrefix("learned classifier"))
             ? .learned
@@ -1765,14 +1818,12 @@ final class ScreenWatcher: ObservableObject {
             return (ctxMatch.category, result.1)
         }
 
-        // 2. Recent Grok cloud reading (fills uncertain/blank OR rescues weak model life-category guess).
-        let cloudCanUpgrade = result.0 == nil || labelUncertain
-            || (onDevicePolicySource == .model && (result.0 == "Admin" || result.0 == "Leisure"))
+        // 2. Recent Grok cloud reading (fills blank/uncertain OR overrides unverified local model/held guesses).
+        let cloudCanUpgrade = result.0 == nil || labelUncertain || onDevicePolicySource != .learned
         if cloudCanUpgrade, !ScreenClassificationPolicy.showsNoTask(app: app, title: title),
            !ScreenClassificationPolicy.isEmptyAssistantScreen(app: app, title: title, text: text),
            let cloud = cloudLabels["\(bundle)|\(title)"],
            now.timeIntervalSince(cloud.at) < 1800, candidates.contains(cloud.category),
-           (result.0 == nil || labelUncertain || !FocusCategories.isLife(cloud.category)),
            ScreenClassificationPolicy.cloudLabelFits(category: cloud.category, app: app, title: title, text: text) {
             labelSource = "cloud reading of this window"
             labelReason = "Grok's reading of this window"
@@ -1830,12 +1881,16 @@ final class ScreenWatcher: ObservableObject {
             }
         } catch { return }
 
-        guard let judgment = SessionContinuity.parseVisionJudgment(reply.json),
-              judgment.confidence != "low",
+        let key = "\(bundle)|\(title)"
+        guard let judgment = SessionContinuity.parseVisionJudgment(reply.json) else { return }
+        visionCheckedAt[key] = Date()
+        if visionCheckedAt.count > 400 {
+            visionCheckedAt = visionCheckedAt.filter { Date().timeIntervalSince($0.value) < 1800 }
+        }
+        guard judgment.confidence != "low",
               let cat = judgment.category, candidates.contains(cat),
               ScreenClassificationPolicy.cloudLabelFits(category: cat, app: app, title: title, text: ocr) else { return }
 
-        let key = "\(bundle)|\(title)"
         cloudLabels[key] = (cat, Date())
         cloudLabels = cloudLabels.filter { Date().timeIntervalSince($0.value.at) < 1800 }
 
@@ -1848,36 +1903,16 @@ final class ScreenWatcher: ObservableObject {
             }
         }
 
+        let summaryReason = judgment.what.isEmpty ? "Grok vision check" : judgment.what
         sessionContinuity.observeConfirmed(category: cat, course: resolvedCourse, app: app, title: title, text: judgment.what + " " + ocr, at: Date())
-        var filled = false
-        for i in samples.indices where samples[i].bundleID == bundle && samples[i].title == title
-            && samples[i].date >= now.addingTimeInterval(-1) {
-            if samples[i].category == nil || samples[i].uncertain {
-                samples[i].category = cat
-                samples[i].uncertain = false
-                samples[i].source = "cloud"
-                samples[i].reason = judgment.what.isEmpty ? "Fast vision check" : judgment.what
-                if let resolvedCourse, samples[i].course == nil {
-                    samples[i].course = resolvedCourse
-                    samples[i].courseBasis = ScreenCourse.Basis.model.rawValue
-                }
-                filled = true
-            }
-        }
-        for i in spans.indices.reversed() {
-            guard spans[i].end > now else { break }
-            if spans[i].bundleID == bundle, spans[i].title == title, spans[i].category == nil || spans[i].uncertain == true {
-                spans[i].category = cat
-                spans[i].uncertain = false
-                spans[i].source = "cloud"
-                if let resolvedCourse, spans[i].course == nil {
-                    spans[i].course = resolvedCourse
-                    spans[i].courseBasis = ScreenCourse.Basis.model.rawValue
-                }
-                filled = true
-            }
-        }
-        if filled, let last = samples.last { onSample?(last) }
+        applyCloudCorrection(
+            category: cat,
+            course: resolvedCourse,
+            reason: summaryReason,
+            bundle: bundle,
+            title: title,
+            since: now.addingTimeInterval(-1)
+        )
     }
 
     nonisolated private static func downscaledJPEG(_ image: CGImage, maxDimension: CGFloat, quality: CGFloat) -> Data? {

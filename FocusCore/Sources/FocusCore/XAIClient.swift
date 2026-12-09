@@ -130,7 +130,19 @@ public enum XAIKey {
     public static let service = "com.magnus.focus.xai"
     private static let account = "xai-api-key"
 
+    public static var hasKeychainKey: Bool {
+        loadKeychain() != nil
+    }
+
+    public static var hasBundledKey: Bool {
+        loadBundled() != nil
+    }
+
     public static func load() -> String? {
+        loadKeychain() ?? loadBundled()
+    }
+
+    private static func loadKeychain() -> String? {
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -142,6 +154,16 @@ public enum XAIKey {
               let s = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !s.isEmpty else { return nil }
         return s
+    }
+
+    private static func loadBundled() -> String? {
+        guard let raw = Bundle.main.object(forInfoDictionaryKey: "FocusBundledXAIKey") as? String else { return nil }
+        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty,
+              let data = Data(base64Encoded: clean),
+              let decoded = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !decoded.isEmpty else { return nil }
+        return decoded
     }
 
     @discardableResult

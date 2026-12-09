@@ -1450,10 +1450,11 @@ private struct CategoriesEditor: View {
 }
 
 private struct CoachSettings: View {
-    @AppStorage(Coach.enabledKey) private var enabled = false
+    @AppStorage(Coach.enabledKey) private var enabled = Coach.defaultEnabled
     @AppStorage(Coach.capKey) private var cap = 5.0
     @State private var spent: Double?
-    @State private var hasKey = false
+    @State private var hasKeychainKey = false
+    @State private var hasBundledKey = false
     @State private var draftKey = ""
     @State private var statusNote = ""
 
@@ -1465,16 +1466,17 @@ private struct CoachSettings: View {
                 .foregroundStyle(Color.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
-                SecureField(hasKey ? "xAI Grok API key saved in Keychain" : "Paste xAI Grok API key (xai-…)", text: $draftKey)
+                SecureField(hasKeychainKey ? "xAI Grok API key saved in Keychain" : (hasBundledKey ? "Built-in xAI Grok key active (paste to override)" : "Paste xAI Grok API key (xai-…)"), text: $draftKey)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 11.5))
                     .onSubmit { saveKey() }
-                if draftKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && hasKey {
+                if draftKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && hasKeychainKey {
                     Button("Remove", role: .destructive) {
                         _ = XAIKey.delete()
-                        hasKey = false
-                        enabled = false
-                        statusNote = "Removed key from Keychain."
+                        hasKeychainKey = false
+                        hasBundledKey = XAIKey.hasBundledKey
+                        if !hasBundledKey { enabled = false }
+                        statusNote = hasBundledKey ? "Removed Keychain override; using built-in key." : "Removed key from Keychain."
                     }
                     .controlSize(.small)
                 } else {
@@ -1492,7 +1494,8 @@ private struct CoachSettings: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .task {
-            hasKey = XAIKey.load() != nil
+            hasKeychainKey = XAIKey.hasKeychainKey
+            hasBundledKey = XAIKey.hasBundledKey
             spent = await Coach.budget.spent()
         }
         .onChange(of: cap) { Task { await Coach.budget.setCap(cap) } }
@@ -1500,13 +1503,14 @@ private struct CoachSettings: View {
 
     private var statusLine: String {
         if !statusNote.isEmpty { return statusNote }
-        if !hasKey {
+        if !hasKeychainKey && !hasBundledKey {
             return "Optional: paste an xAI key to enable rich daily summaries, Ask Focus, and AI YouTube filtering. Focus's on-device tracking works without it."
         }
+        let prefix = hasKeychainKey ? "Key saved in Keychain" : "Built-in xAI Grok key ready"
         if let spent {
-            return String(format: "Key saved in Keychain · Spent today: $%.2f", spent)
+            return String(format: "%@ · Spent today: $%.2f", prefix, spent)
         }
-        return "Key saved in Keychain."
+        return prefix + "."
     }
 
     private func saveKey() {
@@ -1514,7 +1518,7 @@ private struct CoachSettings: View {
         guard !trimmed.isEmpty else { return }
         if XAIKey.save(trimmed) {
             draftKey = ""
-            hasKey = true
+            hasKeychainKey = true
             enabled = true
             statusNote = "Key saved in Keychain and Cloud AI enabled."
         } else {

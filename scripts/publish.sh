@@ -54,7 +54,7 @@ if [ -z "${NOTARY_PROFILE:-}" ] && [ -z "${SKIP_NOTARIZE:-}" ]; then
     echo "Using Keychain notarization profile: $NOTARY_PROFILE"
 fi
 
-VERSION="$VERSION" NOTARY_PROFILE="${NOTARY_PROFILE:-}" ./scripts/release.sh
+FOCUS_STRIP_EMBEDDED_XAI_KEY=1 VERSION="$VERSION" NOTARY_PROFILE="${NOTARY_PROFILE:-}" ./scripts/release.sh
 
 OUT_DIR="$PWD/.build/release-dist.noindex"
 DMG="$OUT_DIR/Focus.dmg"

@@ -5,9 +5,12 @@ import FocusCore
 /// daily dollar cap shared by every call.
 enum Coach {
     static let capKey = "coachDailyCapUSD"
-    /// Off until the user turns it on (Settings → Coach, or the morning recall).
     static let enabledKey = "coachCloudEnabled"
-    static var enabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
+    /// On by default whenever an xAI key (Keychain or bundled) is available; user can still toggle off.
+    static var defaultEnabled: Bool { XAIKey.load() != nil }
+    static var enabled: Bool {
+        UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? defaultEnabled
+    }
 
     static let consent = "Sends screen text, window titles and some screenshots to xAI (Grok) to write your day summaries, morning questions and answers in Ask Focus. Messages, Mail, Passwords, incognito and unconfirmed browser windows are never sent. xAI keeps API requests 30 days for abuse review and doesn't train on them."
 

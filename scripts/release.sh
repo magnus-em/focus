@@ -19,6 +19,10 @@ VERSION="${VERSION:-2.0.0}"
 BUILD_NUMBER="${BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 BUNDLE_ID="${BUNDLE_ID:-com.seismos.focus}"
 SOCIAL_URL="${FOCUS_SOCIAL_URL:-$(grep -v '^[[:space:]]*#' config/social-url.txt 2>/dev/null | tr -d '[:space:]' || true)}"
+BUNDLED_XAI_KEY=""
+if [ "${FOCUS_STRIP_EMBEDDED_XAI_KEY:-0}" != "1" ] && [ -s "config/xai-key.txt" ]; then
+    BUNDLED_XAI_KEY="$(grep -v '^[[:space:]]*#' config/xai-key.txt 2>/dev/null | tr -d '[:space:]' | base64 | tr -d '\n' || true)"
+fi
 DOWNLOAD_URL="${FOCUS_DOWNLOAD_URL:-https://github.com/magnus-em/focus/releases/latest/download/Focus.dmg}"
 SIGN_IDENTITY="${FOCUS_RELEASE_IDENTITY:-$(security find-identity -v -p codesigning | grep 'Developer ID Application' | head -1 | sed -E 's/.*"(.*)"/\1/')}"
 
@@ -77,6 +81,8 @@ cat > "$APP/Contents/Info.plist" <<EOF
     <string>AppIcon</string>
     <key>FocusSocialServerURL</key>
     <string>$SOCIAL_URL</string>
+    <key>FocusBundledXAIKey</key>
+    <string>$BUNDLED_XAI_KEY</string>
     <key>FocusDownloadURL</key>
     <string>$DOWNLOAD_URL</string>
     <key>CFBundleURLTypes</key>

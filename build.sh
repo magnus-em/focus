@@ -52,6 +52,10 @@ iconutil -c icns /tmp/AppIcon.iconset -o "$APP_DIR/Resources/AppIcon.icns"
 cp Focus.entitlements "$APP_DIR/Resources/"
 
 SOCIAL_URL="${FOCUS_SOCIAL_URL:-$(grep -v '^[[:space:]]*#' config/social-url.txt 2>/dev/null | tr -d '[:space:]' || true)}"
+BUNDLED_XAI_KEY=""
+if [ "${FOCUS_STRIP_EMBEDDED_XAI_KEY:-0}" != "1" ] && [ -s "config/xai-key.txt" ]; then
+    BUNDLED_XAI_KEY="$(grep -v '^[[:space:]]*#' config/xai-key.txt 2>/dev/null | tr -d '[:space:]' | base64 | tr -d '\n' || true)"
+fi
 
 cat > "$APP_DIR/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -76,6 +80,8 @@ cat > "$APP_DIR/Info.plist" <<EOF
     <string>AppIcon</string>
     <key>FocusSocialServerURL</key>
     <string>$SOCIAL_URL</string>
+    <key>FocusBundledXAIKey</key>
+    <string>$BUNDLED_XAI_KEY</string>
     <key>FocusDownloadURL</key>
     <string>https://github.com/magnus-em/focus/releases/latest/download/Focus.dmg</string>
     <key>CFBundleURLTypes</key>
