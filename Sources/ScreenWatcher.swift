@@ -444,6 +444,7 @@ final class ScreenWatcher: ObservableObject {
         d["memory"] = Self.memory
         d["recentTasks"] = taskContext.promptContext()
         d["workingContext"] = WorkContextStore.shared.debugSnapshot()
+        d["windows"] = DashboardWindowController.debugWindowsJSON()
         if let data = try? JSONSerialization.data(withJSONObject: d, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: fileURL.deletingLastPathComponent().appendingPathComponent("screen-debug.json"))
         }

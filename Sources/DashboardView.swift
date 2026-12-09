@@ -152,13 +152,33 @@ class DashboardWindowController: NSObject, ObservableObject, NSWindowDelegate {
         window = w
     }
 
-    /// Builds the main Focus window. Keeps default `NSHostingController.sizingOptions`
-    /// so macOS 26 `NavigationSplitView` stays pinned to the window's content bounds
-    /// instead of overflowing symmetrically above and below the frame (`sizingOptions = []`
-    /// detached the split view from window resizing on macOS 26).
+    /// Hosts the SwiftUI dashboard inside a frame-pinned AppKit container with
+    /// `NSHostingController.sizingOptions = []`, preventing macOS 26 SwiftUI
+    /// layout passes from overriding `NSWindow` bounds or overflowing top/bottom.
+    private final class PinnedContentController: NSViewController {
+        private let child: NSViewController
+        init(child: NSViewController) {
+            self.child = child
+            super.init(nibName: nil, bundle: nil)
+        }
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+        override func loadView() {
+            let container = NSView(frame: NSRect(x: 0, y: 0, width: 1240, height: 840))
+            container.clipsToBounds = true
+            addChild(child)
+            child.view.translatesAutoresizingMaskIntoConstraints = true
+            child.view.autoresizingMask = [.width, .height]
+            child.view.frame = container.bounds
+            container.addSubview(child.view)
+            self.view = container
+        }
+    }
+
     static func makeWindow<V: View>(rootView: V, autosave: Bool = true) -> NSWindow {
         let vc = NSHostingController(rootView: rootView)
-        let w = NSWindow(contentViewController: vc)
+        vc.sizingOptions = []
+        let container = PinnedContentController(child: vc)
+        let w = NSWindow(contentViewController: container)
         w.title = "Focus"
         w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         w.setContentSize(NSSize(width: 1240, height: 840))
@@ -166,7 +186,16 @@ class DashboardWindowController: NSObject, ObservableObject, NSWindowDelegate {
         w.isReleasedWhenClosed = false
         if autosave {
             w.setFrameAutosaveName("FocusMainWindow")
-            if !w.setFrameUsingName("FocusMainWindow") { w.center() }
+            if !w.setFrameUsingName("FocusMainWindow") {
+                w.center()
+            } else if let visible = w.screen?.visibleFrame {
+                var frame = w.frame
+                frame.size.width = min(max(frame.size.width, 900), visible.width)
+                frame.size.height = min(max(frame.size.height, 600), visible.height)
+                frame.origin.x = min(max(frame.origin.x, visible.minX), visible.maxX - frame.size.width)
+                frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - frame.size.height)
+                if frame != w.frame { w.setFrame(frame, display: true) }
+            }
         } else {
             w.center()
         }
@@ -176,6 +205,45 @@ class DashboardWindowController: NSObject, ObservableObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         navigation.isVisible = false
         ReaderStore.shared.flush()
+    }
+
+    @MainActor
+    static func debugWindowsJSON() -> [[String: Any]] {
+        func rect(_ r: NSRect) -> String {
+            String(format: "(%.1f, %.1f, %.1f, %.1f)", r.origin.x, r.origin.y, r.size.width, r.size.height)
+        }
+        func dumpView(_ v: NSView, depth: Int) -> [String: Any] {
+            var info: [String: Any] = [
+                "class": String(describing: type(of: v)),
+                "frame": rect(v.frame),
+                "bounds": rect(v.bounds),
+                "clips": v.clipsToBounds,
+                "tamic": v.translatesAutoresizingMaskIntoConstraints,
+                "fitting": String(format: "%.1fx%.1f", v.fittingSize.width, v.fittingSize.height),
+                "intrinsic": String(format: "%.1fx%.1f", v.intrinsicContentSize.width, v.intrinsicContentSize.height),
+            ]
+            if depth < 8 && !v.subviews.isEmpty {
+                info["subviews"] = v.subviews.map { dumpView($0, depth: depth + 1) }
+            }
+            return info
+        }
+        return NSApp.windows.filter { $0.isVisible || $0.title == "Focus" }.map { w in
+            var row: [String: Any] = [
+                "number": w.windowNumber,
+                "title": w.title,
+                "visible": w.isVisible,
+                "autosave": w.frameAutosaveName,
+                "frame": rect(w.frame),
+                "contentLayoutRect": rect(w.contentLayoutRect),
+                "screen": w.screen.map { rect($0.frame) } ?? "none",
+                "visibleScreen": w.screen.map { rect($0.visibleFrame) } ?? "none",
+                "vc": w.contentViewController.map { String(describing: type(of: $0)) } ?? "none",
+            ]
+            if let cv = w.contentView {
+                row["contentView"] = dumpView(cv, depth: 0)
+            }
+            return row
+        }
     }
 }
 
@@ -350,7 +418,6 @@ struct DashboardView: View {
     let openReview: () -> Void
     let openOnboarding: (() -> Void)?
 
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @StateObject private var dayModel = DayStoryModel()
     @State private var lastChange: DayChange?
     @State private var showTrackedLog = false
@@ -601,13 +668,27 @@ struct DashboardView: View {
     }
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
+        HStack(spacing: 0) {
             sidebar
-                .navigationSplitViewColumnWidth(min: 205, ideal: 228, max: 264)
-        } detail: {
+                .frame(width: 228)
+                .frame(maxHeight: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(.regularMaterial)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                        )
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.leading, 8)
+                .padding(.vertical, 8)
+
             detailContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
         }
-        .navigationSplitViewStyle(.balanced)
+        .background(Color(nsColor: .windowBackgroundColor))
         .frame(minWidth: 900, maxWidth: .infinity, minHeight: 600, maxHeight: .infinity)
         .onAppear {
             liveState.setVisible(navigation.isVisible)

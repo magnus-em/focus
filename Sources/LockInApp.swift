@@ -303,7 +303,7 @@ struct FocusApp: App {
                     initialDestination: "Today"
                 )
                 .modelContainer(focusContainer)
-                let realWindow = DashboardWindowController.makeWindow(rootView: view, autosave: true)
+                let realWindow = DashboardWindowController.makeWindow(rootView: view, autosave: false)
                 DesignGallery.present(realWindow, name: name, dark: dark)
             case "dashboard", "dashboard-review", "dashboard-trends", "dashboard-week", "dashboard-calendar", "dashboard-classic",
                  "dashboard-circle", "dashboard-courses", "dashboard-recruiting",
