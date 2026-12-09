@@ -328,7 +328,7 @@ final class SocialFeedPolicyTests: XCTestCase {
     func testVideosAreNeverErrandsOrReading() {
         for title in ["(581) I Told My AI Job Interviewer I Love You - YouTube", "(583) Saturday Night Live - YouTube 🔊"] {
             XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Admin", app: "Google Chrome", title: title, text: "").category, "Leisure", title)
-            XCTAssertNil(ScreenClassificationPolicy.evaluate(category: "Reading", app: "Google Chrome", title: title, text: "").category, title)
+            XCTAssertNotEqual(ScreenClassificationPolicy.evaluate(category: "Reading", app: "Google Chrome", title: title, text: "").category, "Reading", title)
         }
         XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "SWE", app: "Google Chrome",
             title: "(579) File Descriptors 1: Overview - YouTube 🔊", text: "").category, "SWE")
@@ -910,5 +910,28 @@ final class SocialFeedPolicyTests: XCTestCase {
         let problem = ScreenClassificationPolicy.evaluate(category: "Coursework", app: "Google Chrome", title: "Problem Set 6 - CPSC 3231",
                                                           text: "Implement the cache simulator. Due Friday.")
         XCTAssertEqual(problem.category, "Coursework")
+    }
+
+    func testDecember8VideosUnderCustomStudyCategories() {
+        for title in ["(821) Senate Hearing Cold Open - SNL - YouTube", "(821) Flight Announcement - SNL - YouTube 🔊",
+                      "(821) Horse Girl's Dream - SNL - YouTube 🔊"] {
+            XCTAssertEqual(ScreenClassificationPolicy.evaluate(category: "Research", app: "Google Chrome", title: title, text: "").category, "Leisure", title)
+        }
+        for title in ["(821) iPhone Duo: After the Hype, Is It STILL Worth It? - YouTube",
+                      "(821) Seriously, There's Nowhere on Earth Like INDIA - YouTube"] {
+            let d = ScreenClassificationPolicy.evaluate(category: "Research", app: "Google Chrome", title: title, text: "YouTube video about CPU caches.")
+            XCTAssertNil(d.category, title)
+        }
+        let cache = ScreenClassificationPolicy.evaluate(category: "Research", app: "Google Chrome", title: "(818) How Cache Works Inside a CPU - YouTube 🔊", text: "")
+        XCTAssertEqual(cache.category, "Research")
+        let guitar = ScreenClassificationPolicy.evaluate(category: "Guitar", app: "Google Chrome", title: "Beginner guitar lesson: barre chords - YouTube", text: "")
+        XCTAssertEqual(guitar.category, "Guitar")
+        for title in ["(818) How CPUs Run Functions - YouTube", "(818) How Cache Works Inside a CPU - YouTube"] {
+            XCTAssertNil(ScreenClassificationPolicy.evaluate(category: "Leisure", app: "Google Chrome", title: title, text: "").category, title)
+        }
+        let duo = ScreenClassificationPolicy.evaluate(category: "Leisure", app: "Google Chrome", title: "(818) iPhone Duo - WATER TEST! - YouTube", text: "")
+        XCTAssertEqual(duo.category, "Leisure")
+        let learned = ScreenClassificationPolicy.evaluate(category: "Research", app: "Google Chrome", title: "(821) Some talk - YouTube", text: "", source: .learned)
+        XCTAssertEqual(learned.category, "Research")
     }
 }

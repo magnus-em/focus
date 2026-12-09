@@ -55,6 +55,10 @@ public enum ScreenClassificationPolicy {
             isNewsVideo(title: i.title, text: i.text)
                 ? Decision(category: "Leisure", reason: "Watching a news clip or broadcast", uncertain: false) : nil
         },
+        Rule(id: "comedy-video", stage: .hardInvariant) { i in
+            isEntertainmentVideo(title: i.title) && isComedyShow(title: i.title)
+                ? Decision(category: "Leisure", reason: "A comedy sketch or late-night clip", uncertain: false) : nil
+        },
         Rule(id: "journal-app", stage: .hardInvariant) { i in
             isJournalApp(app: i.app)
                 ? Decision(category: "Journaling", reason: "A journal app", uncertain: false) : nil
@@ -175,6 +179,21 @@ public enum ScreenClassificationPolicy {
             return (showsCareerTitle(i.title) && WorkspaceTaxonomy.active.tagNames.contains("Recruiting") && supportsRecruiting(title: i.title, text: i.text))
                 ? Decision(category: "Recruiting", reason: "A page about jobs or careers, not study", uncertain: false)
                 : Decision(category: nil, reason: "A page about jobs or careers is not \(c)", uncertain: true)
+        },
+        // 12/8 (custom categories): SNL sketches, a Senate-hearing clip, iPhone Duo reviews and a travel video were
+        // Research (summaries copied from the recent task, "YouTube video about CPU caches"), auto-switching Leisure → Research 4×.
+        Rule(id: "model-study-video-no-subject", stage: .modelGuard) { i in
+            guard i.source != .learned, let c = i.category, c != "Recruiting", c != "Break", c != "Class",
+                  !FocusCategories.isLife(c), isVideo(title: i.title), !isYouTubeHome(title: i.title),
+                  !isTechnicalVideo(title: i.title, text: i.text), !videoNamesCategory(c, title: i.title) else { return nil }
+            return Decision(category: nil, reason: "A video whose title names no \(c) subject is not \(c)", uncertain: true)
+        },
+        // 12/8: "How CPUs Run Functions" and "How Cache Works Inside a CPU" were Leisure for 6 min mid-study
+        // and switched Research → Leisure; the same video was Research ten minutes later.
+        Rule(id: "model-technical-video-not-leisure", stage: .modelGuard) { i in
+            (i.source == .model && i.category == "Leisure" && isVideo(title: i.title) && !isEntertainmentVideo(title: i.title)
+             && !isNewsVideo(title: i.title, text: i.text) && (showsProgrammingSubject(i.title) || supportsMLStudy(title: i.title, text: "")))
+                ? Decision(category: nil, reason: "A programming or computer-systems video may be study; it needs a fresh label", uncertain: true) : nil
         },
         Rule(id: "model-interview-mail", stage: .modelGuard) { i in
             guard WorkspaceTaxonomy.active.tagNames.contains("Recruiting"),
@@ -553,7 +572,7 @@ public enum ScreenClassificationPolicy {
         return ["program", "code", "coding", "coder", "software", "python", "java", "typescript", "rust", "golang", "swift",
                 "compiler", "assembly", "algorithm", "linux", "unix", "kernel", "git", "debug", "api",
                 "backend", "frontend", "computer", "cs50", "database", "sql", "leetcode", "pointer", "malloc", "thread",
-                "concurren", "memory", "cache", "descriptor", "syscall", "process", "shell", "socket", "ipc",
+                "concurren", "memory", "cache", "cpu", "descriptor", "syscall", "process", "shell", "socket", "ipc",
                 "filesystem", "bash", "terminal", "vim", "devops", "docker", "react", "tutorial", "engineer"]
             .contains { containsWordBeginning($0, in: title) }
     }
@@ -635,14 +654,35 @@ public enum ScreenClassificationPolicy {
 
     public static func isTechnicalVideo(title: String, text: String = "") -> Bool {
         guard isVideo(title: title), !isYouTubeHome(title: title), !isNewsVideo(title: title, text: text) else { return false }
-        let t = normalized(String(title.prefix(240)))
-        if ["saturday night live", "movie trailer", "i told my ai job interviewer", "caught with", "bodycam",
-            "comedy", "vlog", "prank", "podcast"].contains(where: t.contains) {
-            return false
-        }
+        if isEntertainmentVideo(title: title) { return false }
         return showsProgrammingSubject(title) || supportsMLStudy(title: title, text: "")
             || showsMathSubject(title: title, text: "")
             || showsScienceSubject(title: title, text: text)
+    }
+
+    static func isEntertainmentVideo(title: String) -> Bool {
+        guard isVideo(title: title) else { return false }
+        let t = normalized(String(title.prefix(240)))
+        return isComedyShow(title: title)
+            || ["movie trailer", "i told my ai job interviewer", "caught with", "bodycam", "vlog", "prank", "podcast"]
+                .contains(where: t.contains)
+    }
+
+    static func isComedyShow(title: String) -> Bool {
+        let t = normalized(String(title.prefix(240)))
+        if ["saturday night live", "comedy", "late night with", "the tonight show", "jimmy kimmel", "late show with",
+            "weekend update", "cold open"].contains(where: t.contains) { return true }
+        return t.range(of: #"(?:^|[\s(|\-])snl(?:$|[\s)|\-])"#, options: .regularExpression) != nil
+    }
+
+    /// A custom category can be about anything (guitar, cooking); a video whose title names it or one of its subjects fits.
+    static func videoNamesCategory(_ category: String, title: String) -> Bool {
+        let t = normalized(String(title.prefix(240)))
+        var subjects = [normalized(category)]
+        if let def = WorkspaceTaxonomy.active.definition(for: category) {
+            subjects += def.appPriors.map(normalized).filter { $0.count >= 4 && !$0.contains(".") && !$0.contains(" ") }
+        }
+        return subjects.contains { $0.count >= 3 && containsWordBeginning($0, in: t) }
     }
 
     public static func isVideo(title: String) -> Bool {
