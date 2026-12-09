@@ -24,7 +24,7 @@ class OnboardingWindowController: ObservableObject {
         w.title = "Welcome to Focus"
         w.titleVisibility = .hidden
         w.titlebarAppearsTransparent = false
-        w.setContentSize(NSSize(width: 680, height: 660))
+        w.setContentSize(NSSize(width: 680, height: 715))
         w.minSize = NSSize(width: 620, height: 600)
         w.styleMask = [.titled, .closable]
         w.isReleasedWhenClosed = false
@@ -53,6 +53,7 @@ struct OnboardingView: View {
     @State private var categoryInputError: String? = nil
     @State private var draftDescription: String = ""
     @State private var synthesizedPlan: TaxonomyEvolver.InitialPlan?
+    @State private var draftDailyGoalHours: Int = DeepFocusGuidance.cognitiveCeilingHours
     @State private var draftInviteCode: String = ""
     @State private var screenPermissionGranted = CGPreflightScreenCaptureAccess()
     @State private var requestedScreenAccess = false
@@ -75,6 +76,7 @@ struct OnboardingView: View {
     private static let draftWorkKey = "onboarding.draftWorkPresets"
     private static let draftCustomWorkKey = "onboarding.draftCustomWork"
     private static let draftPlanKey = "onboarding.draftPlan"
+    private static let draftGoalKey = "onboarding.draftDailyGoalHours"
 
     private static let workPresetChoices: [(name: String, hint: String)] = [
         ("Research", "Papers, simulations, derivations, lab work"),
@@ -195,6 +197,7 @@ struct OnboardingView: View {
         d.set(draftClasses, forKey: Self.draftClassesKey)
         d.set(selectedWorkPresets, forKey: Self.draftWorkKey)
         d.set(customExtraCategories, forKey: Self.draftCustomWorkKey)
+        d.set(draftDailyGoalHours, forKey: Self.draftGoalKey)
         if let plan, let data = try? JSONEncoder().encode(plan) {
             d.set(data, forKey: Self.draftPlanKey)
         }
@@ -217,6 +220,10 @@ struct OnboardingView: View {
         if let savedCustom = d.stringArray(forKey: Self.draftCustomWorkKey) {
             customExtraCategories = savedCustom
         }
+        let savedGoal = d.integer(forKey: Self.draftGoalKey)
+        if savedGoal >= 1 && savedGoal <= 12 {
+            draftDailyGoalHours = savedGoal
+        }
         if let data = d.data(forKey: Self.draftPlanKey),
            let plan = try? JSONDecoder().decode(TaxonomyEvolver.InitialPlan.self, from: data) {
             synthesizedPlan = plan
@@ -236,6 +243,7 @@ struct OnboardingView: View {
         d.removeObject(forKey: Self.draftWorkKey)
         d.removeObject(forKey: Self.draftCustomWorkKey)
         d.removeObject(forKey: Self.draftPlanKey)
+        d.removeObject(forKey: Self.draftGoalKey)
     }
 
     // MARK: - Actions
@@ -319,7 +327,8 @@ struct OnboardingView: View {
         guard !finishing else { return }
         finishing = true
         Task { @MainActor in
-            let plan = synthesizedPlan ?? currentPlan
+            var plan = synthesizedPlan ?? currentPlan
+            plan.dailyGoalHours = draftDailyGoalHours
             profileStore.finishOnboardingFromPlan(plan, userDescription: trimmedDescription, settings: settings)
             clearDraft()
             social.onOnboardingCompleted()
@@ -970,6 +979,48 @@ struct OnboardingView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
+
+                Divider().opacity(0.45)
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Daily focus goal")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text(DeepFocusGuidance.shortNote)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 10)
+                    HStack(spacing: 6) {
+                        Button {
+                            if draftDailyGoalHours > 1 { draftDailyGoalHours -= 1 }
+                        } label: {
+                            Image(systemName: "minus")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .frame(width: 24, height: 24)
+                                .background(Circle().fill(Color.primary.opacity(0.07)))
+                        }
+                        .buttonStyle(.plainHit)
+                        .disabled(draftDailyGoalHours <= 1)
+
+                        Text("\(draftDailyGoalHours)h")
+                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .frame(minWidth: 26, alignment: .center)
+
+                        Button {
+                            if draftDailyGoalHours < 12 { draftDailyGoalHours += 1 }
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .frame(width: 24, height: 24)
+                                .background(Circle().fill(Color.primary.opacity(0.07)))
+                        }
+                        .buttonStyle(.plainHit)
+                        .disabled(draftDailyGoalHours >= 12)
+                    }
+                }
             }
             .padding(14)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.04)))

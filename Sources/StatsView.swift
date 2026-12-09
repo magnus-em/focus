@@ -117,13 +117,18 @@ struct StatsView: View {
                         .foregroundStyle(goal > 0 && d.hours >= goal ? Color.good : Color.primary.opacity(0.28))
                         .cornerRadius(4)
                 }
+                if goal > 0 && Int(goal.rounded()) != DeepFocusGuidance.cognitiveCeilingHours {
+                    RuleMark(y: .value("4h cognitive limit", DeepFocusGuidance.cognitiveCeilingHours))
+                        .foregroundStyle(Color.secondary.opacity(0.25))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 3]))
+                }
                 if goal > 0 {
                     RuleMark(y: .value("Goal", goal))
                         .foregroundStyle(Color.secondary.opacity(0.6))
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 }
             }
-            .chartYScale(domain: 0...max(goal, days.map(\.hours).max() ?? 0, 1))
+            .chartYScale(domain: 0...max(goal, Double(DeepFocusGuidance.cognitiveCeilingHours), days.map(\.hours).max() ?? 0, 1))
             .chartYAxis {
                 AxisMarks(position: .leading, values: [0]) { _ in AxisGridLine() }
             }

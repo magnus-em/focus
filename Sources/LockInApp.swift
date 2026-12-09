@@ -393,7 +393,7 @@ struct FocusApp: App {
             case "onboarding", "onboarding-0", "onboarding-1", "onboarding-2", "onboarding-3", "onboarding-4", "onboarding-5":
                 let stepNum = Int(name.split(separator: "-").last.map(String.init) ?? "") ?? 0
                 DesignGallery.show(OnboardingView(settings: appSettings, initialStep: stepNum, onFinish: { _ in }),
-                                   name: name, dark: dark, size: NSSize(width: 680, height: 660))
+                                   name: name, dark: dark, size: NSSize(width: 680, height: 715))
             case "reader":
                 DesignGallery.show(ReaderView(), name: name, dark: dark, size: NSSize(width: 1180, height: 800))
             case "learned-labels":

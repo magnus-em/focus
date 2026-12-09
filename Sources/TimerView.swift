@@ -517,7 +517,11 @@ struct TimerView: View {
                 }
             }
             .frame(width: 76, height: 76)
-            .help(met ? "Today's \(settings.dailyGoal)h goal is met" : "Focus today toward your \(settings.dailyGoal)h goal")
+            .help(met
+                  ? "Today's \(settings.dailyGoal)h goal is met\(settings.dailyGoal == DeepFocusGuidance.cognitiveCeilingHours ? " — near the ~4h cognitive limit for deep learning" : "")"
+                  : (settings.dailyGoal == DeepFocusGuidance.cognitiveCeilingHours
+                     ? "Focus today toward your 4h goal (~4h is the cognitive limit for deep learning)"
+                     : "Focus today toward your \(settings.dailyGoal)h goal"))
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(hm(todayFocusMinutes)) focus today\(met ? ", goal met" : ", goal \(settings.dailyGoal) hours")")
         }

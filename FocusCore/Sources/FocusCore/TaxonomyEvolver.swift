@@ -236,7 +236,7 @@ public enum TaxonomyEvolver {
             ))
         }
 
-        let goalHours = extractGoalHours(from: low) ?? (hasAcademicResearch ? 5 : 4)
+        let goalHours = extractGoalHours(from: low) ?? DeepFocusGuidance.cognitiveCeilingHours
         let watchOut = extractWatchOutFor(from: low)
         let buckets = normalizedBucketNames(from: picks)
         let persona = trimmed.isEmpty

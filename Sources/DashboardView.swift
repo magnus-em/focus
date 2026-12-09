@@ -1971,6 +1971,7 @@ private struct SidebarTimerCard: View {
                                 .foregroundStyle(mins >= goal ? Color.good : Color.secondaryText)
                         }
                     }
+                    .help(DeepFocusGuidance.shortNote)
                 }
             }
 

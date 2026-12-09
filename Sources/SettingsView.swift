@@ -331,6 +331,10 @@ struct SettingsView: View {
                 IntervalRow(label: "Single block length", value: $settings.workMinutes, range: 5...90, step: 5, unit: "min")
             }
             IntRow(label: "Daily goal", value: $settings.dailyGoal, range: 0...12, suffix: "h", zeroLabel: "Off")
+            Text(DeepFocusGuidance.settingsNote(forDailyGoalHours: settings.dailyGoal))
+                .font(.system(size: 11))
+                .foregroundStyle(Color.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
             Divider().opacity(0.45)
             IntRow(label: "Pomodoro total", value: $settings.pomodoroTotalMinutes, range: 15...180, suffix: "m")
             IntRow(label: "Break every", value: $settings.pomodoroIntervalMinutes, range: 0...90, suffix: "m", zeroLabel: "None")

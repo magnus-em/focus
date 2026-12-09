@@ -320,6 +320,7 @@ struct DayCalendarPage: View {
                         }
                     }
                     .frame(width: 140, height: 5)
+                    .help(DeepFocusGuidance.shortNote)
                 }
                 Text(goalLine)
                     .font(.system(size: 12)).foregroundStyle(Color.secondaryText)
@@ -391,7 +392,11 @@ struct DayCalendarPage: View {
         if goal <= 0 {
             base = "Tracked on your timer"
         } else if focusMinutes >= goal {
-            base = "\(goalHours.formatted())h daily goal met"
+            if Int(goalHours.rounded()) == DeepFocusGuidance.cognitiveCeilingHours {
+                base = "4h goal met · ~4h cognitive limit"
+            } else {
+                base = "\(goalHours.formatted())h daily goal met"
+            }
         } else {
             base = "\(durationText(minutes: goal - focusMinutes)) left of \(goalHours.formatted())h goal"
         }
@@ -421,24 +426,34 @@ struct DayCalendarPage: View {
     /// The last two weeks of focus, one bar a day: the way back to "last Wednesday".
     private var dayStrip: some View {
         let goal = goalHours * 60
-        let top = max(goal, strip.map(\.minutes).max() ?? 0, 60)
+        let ceiling = Double(DeepFocusGuidance.cognitiveCeilingHours * 60)
+        let isStandardLimit = Int(goalHours.rounded()) == DeepFocusGuidance.cognitiveCeilingHours
+        let top = max(goal, ceiling, strip.map(\.minutes).max() ?? 0, 60)
         let barHeight: CGFloat = 40
         return VStack(alignment: .leading, spacing: 6) {
             Text("Focus, last 14 days").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondaryText)
-                .help("The line on each bar is your \(goalHours.formatted())h goal; green bars met it")
+                .help("The line on each bar is your \(goalHours.formatted())h goal\(isStandardLimit ? " (cognitive science puts the daily limit of deep learning focus around 4h)" : "; faint tick marks 4h") — green bars met it")
             HStack(alignment: .bottom, spacing: 2) {
                 ForEach(strip) { d in
                     let selected = calendar.isDate(d.date, inSameDayAs: day)
                     Button { selectDay(d.date) } label: {
                         VStack(spacing: 3) {
                             ZStack(alignment: .bottom) {
-                                Capsule().fill(Color.primary.opacity(0.06)).frame(width: 10, height: barHeight)
-                                Capsule().fill(d.minutes >= goal ? Color.good : (d.minutes > 0 ? Color.primary.opacity(selected ? 0.75 : 0.4) : Color.primary.opacity(0.14)))
+                                Capsule().fill(Color.primary.opacity(0.06)).frame(width: 10, height: 40)
+                                Capsule().fill(goal > 0 && d.minutes >= goal ? Color.good : (d.minutes > 0 ? Color.primary.opacity(selected ? 0.75 : 0.4) : Color.primary.opacity(0.14)))
                                     .frame(width: 10, height: d.minutes > 0 ? max(4, barHeight * CGFloat(min(d.minutes / top, 1))) : 2)
                             }
                             .overlay(alignment: .bottom) {
-                                Rectangle().fill(Color.secondaryText.opacity(0.6)).frame(width: 16, height: 1)
-                                    .offset(y: -barHeight * CGFloat(goal / top))
+                                ZStack(alignment: .bottom) {
+                                    if !isStandardLimit && top >= ceiling {
+                                        Rectangle().fill(Color.secondaryText.opacity(0.26)).frame(width: 14, height: 1)
+                                            .offset(y: -barHeight * CGFloat(ceiling / top))
+                                    }
+                                    if goal > 0 {
+                                        Rectangle().fill(Color.secondaryText.opacity(0.6)).frame(width: 16, height: 1)
+                                            .offset(y: -barHeight * CGFloat(goal / top))
+                                    }
+                                }
                             }
                             Text(d.date.formatted(.dateTime.weekday(.narrow)))
                                 .font(.system(size: 11, weight: selected ? .semibold : .regular))

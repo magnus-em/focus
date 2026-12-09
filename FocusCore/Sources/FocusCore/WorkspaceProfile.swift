@@ -453,7 +453,7 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
                 bucketNames: ["School", "Focus", "Projects"],
                 categories: focus + standardLifeCategories,
                 personaSummary: "A university student balancing coursework, exams, and deep focus stretches.",
-                defaultDailyGoalHours: 5,
+                defaultDailyGoalHours: 4,
                 deepStretchTargetMinutes: 45,
                 openWindowOnLaunch: true,
                 enableFocusProjectAdminRule: false,
@@ -490,7 +490,7 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
                 bucketNames: ["Engineering", "Design & Planning", "Learning"],
                 categories: focus + standardLifeCategories,
                 personaSummary: "A software engineer optimizing for long, uninterrupted deep coding blocks.",
-                defaultDailyGoalHours: 5,
+                defaultDailyGoalHours: 4,
                 deepStretchTargetMinutes: 50,
                 openWindowOnLaunch: true,
                 enableFocusProjectAdminRule: false,
@@ -527,7 +527,7 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
                 bucketNames: ["Analysis", "Deliverables", "Research"],
                 categories: focus + standardLifeCategories,
                 personaSummary: "A finance/consulting professional focused on high-output analytical and client work.",
-                defaultDailyGoalHours: 6,
+                defaultDailyGoalHours: 4,
                 deepStretchTargetMinutes: 45,
                 openWindowOnLaunch: true,
                 enableFocusProjectAdminRule: false,
@@ -564,7 +564,7 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
                 bucketNames: ["Writing", "Experiments", "Literature"],
                 categories: focus + standardLifeCategories,
                 personaSummary: "A graduate researcher balancing papers and derivations, simulations and code, coursework/literature, and seminars.",
-                defaultDailyGoalHours: 5,
+                defaultDailyGoalHours: 4,
                 deepStretchTargetMinutes: 50,
                 openWindowOnLaunch: true,
                 enableFocusProjectAdminRule: false,
@@ -632,7 +632,7 @@ public struct WorkspaceProfile: Codable, Equatable, Sendable {
             personaSummary: isLegacy
                 ? "A Yale CS student preparing for quant, ML, and SWE interviews while balancing systems and math coursework."
                 : "A technical student or engineer balancing coursework, deep projects, and SWE/Quant/ML interview prep.",
-            defaultDailyGoalHours: 5,
+            defaultDailyGoalHours: 4,
             deepStretchTargetMinutes: 45,
             openWindowOnLaunch: !isLegacy,
             enableFocusProjectAdminRule: isLegacy,
@@ -839,5 +839,21 @@ public enum Tier0ScreenClassifier {
                 || urlLow.range(of: pattern, options: .regularExpression) != nil
         }
         return appLow.contains(prior) || (!urlLow.isEmpty && urlLow.contains(prior)) || titleLow.contains(prior)
+    }
+}
+
+/// Shared copy & target for the ~4h cognitive ceiling on deep focused learning.
+public enum DeepFocusGuidance {
+    public static let cognitiveCeilingHours = 4
+    public static let shortNote = "Cognitive science puts the real daily limit of deep focus while learning around 4 hours."
+
+    public static func settingsNote(forDailyGoalHours hours: Int) -> String {
+        if hours <= 0 {
+            return "Daily goal bar is off. Cognitive science puts the real daily limit of deep focus while learning around 4 hours."
+        }
+        if hours <= cognitiveCeilingHours {
+            return "Default is 4h — cognitive science puts the real daily limit of deep focus while learning around 4 hours."
+        }
+        return "Cognitive science suggests ~4h/day is near the true limit for deep learning focus — adjust anytime."
     }
 }
