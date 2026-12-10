@@ -262,6 +262,9 @@ struct FocusApp: App {
         }
         let profileStore = WorkspaceProfileStore.shared
         BrowserBridge.syncChromeExtensionIfInstalledOnVersionBump()
+        if Bundle.main.bundleIdentifier == "com.seismos.focus" {
+            XAIKey.persistBundledToKeychainIfNeeded()
+        }
         SocialStore.shared.start(timerManager: timer, sessionStore: store, settings: appSettings)
         TrackingRulesStore.shared.start()
         TaxonomyEvolutionStore.shared.start(settings: appSettings)

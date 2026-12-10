@@ -149,4 +149,9 @@ final class XAIClientTests: XCTestCase {
             if case .ledgerUnreadable = p {} else { XCTFail("\(p)") }
         }
     }
+
+    func testPersistBundledReturnsFalseWhenNoBundledKeyExists() {
+        XCTAssertFalse(XAIKey.hasBundledKey)
+        XCTAssertFalse(XAIKey.persistBundledToKeychainIfNeeded())
+    }
 }

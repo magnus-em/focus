@@ -142,6 +142,16 @@ public enum XAIKey {
         loadKeychain() ?? loadBundled()
     }
 
+    /// Saves a build-time bundled key (`FocusBundledXAIKey`) into the Mac's login Keychain
+    /// once on non-sandboxed installs so future silent GitHub `AppUpdater` releases
+    /// (which strip `FocusBundledXAIKey` from public artifacts) keep Grok working automatically.
+    @discardableResult
+    public static func persistBundledToKeychainIfNeeded() -> Bool {
+        guard ProcessInfo.processInfo.environment["FOCUS_SANDBOX"] != "1" else { return false }
+        guard !hasKeychainKey, let bundled = loadBundled() else { return false }
+        return save(bundled)
+    }
+
     private static func loadKeychain() -> String? {
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
