@@ -1481,6 +1481,8 @@ final class SocialStore: ObservableObject {
         if !state.wagers.isEmpty { pods[idx].wagers = state.wagers }
         if let goal = state.weeklyGoal { pods[idx].weeklyGoal = goal }
         if let serverMembers = state.members {
+            let serverIds = Set(serverMembers.map(\.userId))
+            pods[idx].members.removeAll { $0.userId != userId && !serverIds.contains($0.userId) }
             for sm in serverMembers where sm.userId != userId {
                 if let mIdx = pods[idx].members.firstIndex(where: { $0.userId == sm.userId }) {
                     // Only refresh offline baselines; live WebSocket presences carry real-time status & elapsed time.

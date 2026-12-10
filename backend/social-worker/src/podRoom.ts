@@ -76,7 +76,24 @@ export class PodRoom {
     const podId = request.headers.get("X-Focus-Pod-Id") ?? "default";
     const privacyTier = Number(request.headers.get("X-Focus-Privacy-Tier") ?? "2");
     const pactOptIn = request.headers.get("X-Focus-Pact-Opt-In") === "1";
+    const validIdsHeader = request.headers.get("X-Focus-Valid-Member-Ids");
     if (!userId) return new Response("Missing user identity", { status: 401 });
+
+    if (validIdsHeader) {
+      const validIds = new Set(validIdsHeader.split(",").map((s) => s.trim()).filter(Boolean));
+      if (validIds.size > 0) {
+        let pruned = false;
+        for (const existingId of Array.from(this.members.keys())) {
+          if (!validIds.has(existingId)) {
+            this.members.delete(existingId);
+            pruned = true;
+          }
+        }
+        if (pruned) {
+          await this.persist();
+        }
+      }
+    }
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);

@@ -692,15 +692,20 @@ export default {
       const podId = wsMatch[1];
       let privacyTier = 2;
       let pactOptIn = false;
+      let validMemberIds: string[] = [];
       if (env.DB) {
-        const member = await env.DB.prepare(
-          "SELECT privacy_tier, pact_opt_in FROM pod_members WHERE pod_id = ? AND user_id = ?"
-        )
-          .bind(podId, identity.userId)
-          .first<{ privacy_tier: number; pact_opt_in: number }>();
+        const [member, allMembers] = await Promise.all([
+          env.DB.prepare("SELECT privacy_tier, pact_opt_in FROM pod_members WHERE pod_id = ? AND user_id = ?")
+            .bind(podId, identity.userId)
+            .first<{ privacy_tier: number; pact_opt_in: number }>(),
+          env.DB.prepare("SELECT user_id FROM pod_members WHERE pod_id = ?")
+            .bind(podId)
+            .all<{ user_id: string }>(),
+        ]);
         if (!member) return Response.json({ error: "Not a member of this Pod" }, { status: 403 });
         privacyTier = member.privacy_tier;
         pactOptIn = member.pact_opt_in === 1;
+        validMemberIds = allMembers.results.map((m) => m.user_id).filter(Boolean);
       }
 
       const id = env.POD_ROOM.idFromName(`pod:${podId}`);
@@ -711,6 +716,9 @@ export default {
       forwardHeaders.set("X-Focus-Pod-Id", podId);
       forwardHeaders.set("X-Focus-Privacy-Tier", String(privacyTier));
       forwardHeaders.set("X-Focus-Pact-Opt-In", pactOptIn ? "1" : "0");
+      if (validMemberIds.length > 0) {
+        forwardHeaders.set("X-Focus-Valid-Member-Ids", validMemberIds.join(","));
+      }
       return stub.fetch(new Request(request.url, { headers: forwardHeaders }));
     }
 

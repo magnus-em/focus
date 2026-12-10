@@ -53,7 +53,76 @@ private func runOneShotMigration() {
         let recovered = FocusMigration.recoverOrphanSessions(container: focusContainer)
         if recovered > 0 { print("[FocusMigration] startup recovered \(recovered) orphan session(s) for CK sync") }
     }
+    #if FOCUS_LOCAL
+    if LocalFeatures.isEnabled {
+        cleanLeakedSiblingTestRowsOnce(container: focusContainer)
+    }
+    #endif
 }
+
+#if FOCUS_LOCAL
+private func cleanLeakedSiblingTestRowsOnce(container: ModelContainer) {
+    let key = "didCleanSiblingTestLeakDec9_v1"
+    guard !UserDefaults.standard.bool(forKey: key) else { return }
+    let leakedSessionIDs: Set<UUID> = Set([
+        "091A91E5-FDCD-455D-A14B-69AEB0E88796",
+        "CED9EE29-EB55-473A-96F8-B9DA6168A6E7",
+        "768B1105-18A9-4DDD-88F3-7CDFF180A480",
+        "682F8A61-05C5-4F67-87A8-E42D5D1927D0",
+        "B1532437-9A80-46E1-9963-296D09BE34BC",
+        "A877F63D-2614-4BF6-A582-93EA4008554A",
+        "18744F8C-83F4-42CB-A34C-BB4961D9276F",
+        "B94FE1C4-4B9D-4530-9702-3B8EFE2114E7",
+        "F55DEA34-6E5F-44A3-B42F-730A1EAAA225",
+        "FA1A1A62-5289-41A0-80CC-B28FF2B39C9F",
+        "383D2AA3-EB70-4826-B9E4-DEDDC6E5F418",
+        "75BD4FC0-3F33-4931-B95C-43543BDB50A0",
+        "7BE4218E-E40A-4A22-904D-BD2FB65707E3",
+        "F0848247-D500-4DC5-84C9-CD0A507AFCAE",
+        "C2E47B69-055C-41E7-B1B9-3ABF479524E4",
+        "E2104CEB-DFEA-4A8D-8A24-E1566F4667D9",
+        "865D9E7C-9EBC-4BF4-95EF-B1BC42200176",
+        "9B52849C-161F-4432-85ED-10DFAA4FD748",
+        "386A69AF-D1B9-4C64-A59C-1AB35870FB3F",
+        "A4ED30CB-B532-4642-9CBD-BD404F431023",
+        "1214AA2A-C62E-47B3-81AA-D26786BBC466",
+        "BB45163A-0D64-42B7-9392-04D146DEDF86",
+    ].compactMap(UUID.init(uuidString:)))
+    let relabelMap: [UUID: String] = [
+        UUID(uuidString: "DF8BDB67-9E0F-461A-83CF-7883966CDDFF")!: "HW",
+        UUID(uuidString: "9C731544-CDA8-413C-A77C-C1A6D46BBE5B")!: "HW",
+        UUID(uuidString: "7A4C1261-27C8-431B-9257-196C1391478A")!: "LeetCode",
+        UUID(uuidString: "AA425680-2974-4B87-B362-2D0E12745647")!: "SWE",
+        UUID(uuidString: "39DB7D22-B661-428A-B03A-A31258214416")!: "HW",
+        UUID(uuidString: "A5953F21-E5E6-4C87-B99A-6F70AC6B6333")!: "SWE",
+        UUID(uuidString: "F8BB7056-26FA-4CAC-8F4D-0E58B23D7AA0")!: "LeetCode",
+    ]
+    let ctx = ModelContext(container)
+    do {
+        let sessions = try ctx.fetch(FetchDescriptor<StoredWorkSession>())
+        var changed = 0
+        for s in sessions {
+            if leakedSessionIDs.contains(s.id) {
+                ctx.delete(s)
+                changed += 1
+            } else if let fixedLabel = relabelMap[s.id] {
+                s.label = fixedLabel
+                changed += 1
+            }
+        }
+        let timerStates = try ctx.fetch(FetchDescriptor<StoredTimerState>())
+        for ts in timerStates where ts.deviceID == "5679F092-2A77-4288-A7BA-317169CFBB2B" {
+            ctx.delete(ts)
+            changed += 1
+        }
+        if changed > 0 { try ctx.save() }
+        UserDefaults.standard.set(true, forKey: key)
+        if changed > 0 { print("[FocusMigration] cleaned \(changed) leaked test rows/labels via ModelContext") }
+    } catch {
+        print("[FocusMigration] cleanLeakedSiblingTestRowsOnce failed: \(error)")
+    }
+}
+#endif
 
 @main
 struct FocusApp: App {
