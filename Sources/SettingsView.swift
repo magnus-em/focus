@@ -1543,7 +1543,7 @@ struct ChromeExtensionSetupView: View {
                     .fill(connected ? Color.good : Color.attention)
                     .frame(width: 7, height: 7)
                 Text(bridge.listenError.map { "Chrome bridge failed: \($0)" }
-                     ?? (connected ? "Chrome extension connected" : (compact ? "Optional: connect Chrome extension (20s)" : "Chrome extension not connected yet")))
+                     ?? (connected ? "Chrome extension connected" : "Connect the Chrome extension"))
                     .font(.system(size: compact ? 13 : 12, weight: .semibold))
                 Spacer()
                 if connected {
@@ -1552,37 +1552,19 @@ struct ChromeExtensionSetupView: View {
                         .foregroundStyle(Color.good)
                 }
             }
-            Text("Adds exact Chrome/Arc/Brave tab URLs, YouTube main feed & Shorts hiding, site blocking, dark pages, and Save to Reading List.")
+            Text("Core part of Focus — powers exact Chrome tab URLs, YouTube feed & Shorts hiding, distraction blocking, dark pages, and Save to Reading List.")
                 .font(.system(size: 11))
                 .foregroundStyle(Color.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             if !connected || !compact {
                 HStack(spacing: 8) {
-                    Button("1. Open extension folder") {
+                    Button("Open extension folder") {
                         if let folder = BrowserBridge.prepareChromeExtensionFolder() {
                             NSWorkspace.shared.activateFileViewerSelecting([folder])
-                            note = "Finder selected ChromeExtension. Drag that folder onto chrome://extensions in Chrome (with Developer mode on)."
+                            note = "Finder highlighted the ChromeExtension folder — that folder is the extension. Open Chrome, go to chrome://extensions (Developer mode on), and drag that folder onto the webpage."
                         } else {
                             note = "Bundled ChromeExtension folder not found in this build."
                         }
-                    }
-                    .controlSize(.small)
-                    Button("2. Copy chrome://extensions & open Chrome") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString("chrome://extensions", forType: .string)
-                        let bids = ["com.google.Chrome", "company.thebrowser.Browser", "com.brave.Browser"]
-                        if let bid = bids.first(where: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }),
-                           let browserURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid) {
-                            let cfg = NSWorkspace.OpenConfiguration()
-                            cfg.activates = true
-                            NSWorkspace.shared.openApplication(at: browserURL, configuration: cfg) { app, _ in
-                                Task { @MainActor in
-                                    (app ?? NSRunningApplication.runningApplications(withBundleIdentifier: bid).first)?.activate()
-                                }
-                            }
-                            NSRunningApplication.runningApplications(withBundleIdentifier: bid).first?.activate()
-                        }
-                        note = "Copied chrome://extensions — press ⌘L then ⌘V in Chrome, turn on Developer mode (top right), and drop ChromeExtension onto the tab."
                     }
                     .controlSize(.small)
                 }
@@ -1592,7 +1574,7 @@ struct ChromeExtensionSetupView: View {
                         .foregroundStyle(Color.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if !connected {
-                    Text("Turn on Developer mode at chrome://extensions, then drag the ChromeExtension folder onto Chrome (or click Load unpacked). Updates sync automatically.")
+                    Text("1. Click Open extension folder — the folder highlighted in Finder is the extension.\n2. Open Chrome, go to chrome://extensions, and turn on Developer mode (top right).\n3. Drag that folder directly onto the chrome://extensions webpage. Future updates sync automatically.")
                         .font(.system(size: 10.5))
                         .foregroundStyle(Color.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
