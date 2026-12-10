@@ -1570,8 +1570,17 @@ struct ChromeExtensionSetupView: View {
                     Button("2. Copy chrome://extensions & open Chrome") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString("chrome://extensions", forType: .string)
-                        if let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") {
-                            NSWorkspace.shared.openApplication(at: chrome, configuration: .init())
+                        let bids = ["com.google.Chrome", "company.thebrowser.Browser", "com.brave.Browser"]
+                        if let bid = bids.first(where: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }),
+                           let browserURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid) {
+                            let cfg = NSWorkspace.OpenConfiguration()
+                            cfg.activates = true
+                            NSWorkspace.shared.openApplication(at: browserURL, configuration: cfg) { app, _ in
+                                Task { @MainActor in
+                                    (app ?? NSRunningApplication.runningApplications(withBundleIdentifier: bid).first)?.activate()
+                                }
+                            }
+                            NSRunningApplication.runningApplications(withBundleIdentifier: bid).first?.activate()
                         }
                         note = "Copied chrome://extensions — press ⌘L then ⌘V in Chrome, turn on Developer mode (top right), and drop ChromeExtension onto the tab."
                     }
